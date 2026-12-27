@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.os.Looper
+import android.view.KeyEvent
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.screenshottest.AppStyle
@@ -66,6 +67,27 @@ class HistorySheetReachTest {
 
         assertFalse(sheet.dialog?.isShowing == true)
         assertEquals(HistoryBottomSheetDialog.ACTION_DISMISSED, actions.last())
+    }
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.DEVICE)
+    fun theSliderIsMarkedOnlyWhileAKeyboardHasIt() = withSheet(fontScale = 1f) { sheet, _ ->
+        load(sheet)
+        val robot = HistorySheetRobot(sheet)
+        robot.setTouched(true)
+        val unmarked = robot.sliderPicture()
+
+        robot.focusSlider()
+        assertFalse("the slider shows no focus", unmarked.sameAs(robot.sliderPicture()))
+
+        robot.setTouched(true)
+        assertTrue("the mark stays after a touch", unmarked.sameAs(robot.sliderPicture()))
+
+        robot.setTouched(false)
+        assertFalse("a key brings no mark back", unmarked.sameAs(robot.sliderPicture()))
+
+        robot.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue("the mark stays without the focus", unmarked.sameAs(robot.sliderPicture()))
     }
 
     private fun assertControlsOnScreen() = withSheet(fontScale = 2f) { sheet, _ ->

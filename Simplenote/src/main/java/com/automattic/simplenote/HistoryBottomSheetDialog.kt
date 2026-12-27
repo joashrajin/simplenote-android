@@ -57,6 +57,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         savedInstanceState: Bundle?,
     ): View {
         val actions = HistorySheetActions(
+            currentPosition = { viewModel?.sliderPosition ?: 0 },
             onPositionChange = ::showPosition,
             onCancel = ::cancel,
             onRestore = ::restore,

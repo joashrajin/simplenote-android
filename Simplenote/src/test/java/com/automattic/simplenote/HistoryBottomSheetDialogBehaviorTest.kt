@@ -378,6 +378,67 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertEquals(4, robot.position)
     }
 
+    // The slider's own values are Floats, which are not exact at every number of versions
+    @Test
+    fun aTalkBackStepMovesOneVersionAtAnyNumberOfVersions() {
+        val sheet = showSheet()
+        val robot = HistorySheetRobot(sheet)
+        for (older in 1..30) {
+            val revisions = (0 until older).map { note("rev-$it", "Version $it", 2024, Calendar.JANUARY, it + 1) }
+            sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
+
+            val backwards = List(older) {
+                robot.scroll(forward = false)
+                robot.position
+            }
+            val forwards = List(older) {
+                robot.scroll(forward = true)
+                robot.position
+            }
+
+            assertEquals("$older older versions", (older - 1 downTo 0).toList(), backwards)
+            assertEquals("$older older versions", (1..older).toList(), forwards)
+        }
+    }
+
+    @Test
+    fun aSecondArrowKeyBeforeTheNextFrameCountsFromTheFirst() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 5))
+        robot.moveTo(3)
+        robot.focusSlider()
+        updatedContents.clear()
+
+        robot.pressBeforeNextFrame(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT)
+
+        assertEquals(1, robot.position)
+        assertEquals(listOf("Version 2", "Version 1"), updatedContents)
+    }
+
+    @Test
+    fun anArrowKeyBackBeforeTheNextFrameReturnsToTheSameVersion() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 5))
+        robot.moveTo(3)
+        robot.focusSlider()
+        updatedContents.clear()
+
+        robot.pressBeforeNextFrame(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+
+        assertEquals(3, robot.position)
+        assertEquals(listOf("Version 2", "Version 3"), updatedContents)
+    }
+
+    @Test
+    fun aSecondTalkBackStepBeforeTheNextFrameCountsFromTheFirst() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 5))
+        robot.moveTo(3)
+        updatedContents.clear()
+
+        robot.scrollTwiceBeforeNextFrame(forward = false)
+
+        assertEquals(1, robot.position)
+        assertEquals(listOf("Version 2", "Version 1"), updatedContents)
+    }
+
     @Test
     @Config(qualifiers = "ar-ldrtl")
     fun aDragRunsTheOtherWayRightToLeft() {

@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -22,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import kotlin.math.roundToInt
 
@@ -106,9 +109,61 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
         idle()
     }
 
+    /** Two of TalkBack's steps that both arrive before the sheet draws its next frame. */
+    fun scrollTwiceBeforeNextFrame(forward: Boolean) {
+        val action = if (forward) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        val provider = accessibility()
+        val id = slider.id
+        repeat(2) { provider.performAction(id, action, null) }
+        idle()
+    }
+
+    /** Keys that all arrive before the sheet draws its next frame. */
+    fun pressBeforeNextFrame(vararg keyCodes: Int) {
+        val dialog = sheet.requireDialog()
+        keyCodes.forEach {
+            dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, it))
+            dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, it))
+        }
+        idle()
+    }
+
+    /** The screen is touched, or a key moves the focus. */
+    fun setTouched(isTouched: Boolean) {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(isTouched)
+        // Robolectric's instrumentation does not tell the views, which the window's root does after a touch or a key
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            sheet.requireDialog().window!!.decorView.parent,
+            "ensureTouchMode",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, isTouched),
+        )
+        idle()
+    }
+
+    /** The slider as the sheet draws it now. */
+    fun sliderPicture(): Bitmap {
+        val bounds = slider.boundsInWindow
+        val view = sheet.requireView()
+        val location = IntArray(2)
+        view.getLocationInWindow(location)
+        val all = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(all))
+        return Bitmap.createBitmap(
+            all,
+            bounds.left.roundToInt() - location[0],
+            bounds.top.roundToInt() - location[1],
+            bounds.width.roundToInt(),
+            bounds.height.roundToInt(),
+        )
+    }
+
     /** Gives the slider the focus of a keyboard. */
     fun focusSlider() {
-        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        setTouched(false)
         slider.config[SemanticsActions.RequestFocus].action!!.invoke()
         idle()
         assertTrue("the slider did not take the focus", isSliderFocused)

@@ -1,5 +1,6 @@
 package com.automattic.simplenote.compose
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +19,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -28,6 +42,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -40,9 +55,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.automattic.simplenote.R
-import kotlin.math.ceil
-import kotlin.math.floor
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 internal object HistorySheetTags {
     const val LOADING = "history_loading"
@@ -66,7 +81,16 @@ internal data class HistorySheetState(
     val canRestore: Boolean = false,
 )
 
+// How far from a whole number a Float of the slider can be, and the most that one step of TalkBack's can ask for
+private const val ROUNDING_ERROR = 0.001f
+private const val ONE_STEP_AT_MOST = 1.5f
+
+private val FocusRingSpace = 4.dp
+private val FocusRingWidth = 2.dp
+
 internal class HistorySheetActions(
+    /** Where the slider is now, which can be ahead of what is drawn. */
+    val currentPosition: () -> Int,
     val onPositionChange: (Int) -> Unit,
     val onCancel: () -> Unit,
     val onRestore: () -> Unit,
@@ -122,7 +146,7 @@ private fun Versions(state: HistorySheetState, actions: HistorySheetActions, mod
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
-        VersionSlider(state, actions.onPositionChange)
+        VersionSlider(state, actions)
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -143,20 +167,25 @@ private fun Versions(state: HistorySheetState, actions: HistorySheetActions, mod
     }
 }
 
-/** One stop for each version. Only the user's moves reach [onPositionChange], never a change of [state]. */
+/** One stop for each version. Only the user's moves reach [actions], never a change of [state]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VersionSlider(state: HistorySheetState, onPositionChange: (Int) -> Unit) {
+private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions) {
     val name = stringResource(R.string.history)
     val forwards = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val focusManager = LocalFocusManager.current
+    val inputModeManager = LocalInputModeManager.current
+    val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
+    val focusColor = MaterialTheme.colorScheme.primary
     // A slider with a single older version has no steps, so keys and TalkBack move it by whole positions here.
     Slider(
         value = state.position.toFloat(),
-        onValueChange = { onPositionChange(it.roundToInt()) },
+        onValueChange = { actions.onPositionChange(it.roundToInt()) },
         modifier = Modifier
             .padding(horizontal = RowHorizontalPadding)
             .testTag(HistorySheetTags.SLIDER)
+            .onFocusChanged { isFocused = it.isFocused }
             .onPreviewKeyEvent { event ->
                 val isDown = event.type == KeyEventType.KeyDown
                 val step = when (event.key) {
@@ -174,24 +203,51 @@ private fun VersionSlider(state: HistorySheetState, onPositionChange: (Int) -> U
                     else -> return@onPreviewKeyEvent false
                 }
                 if (isDown) {
-                    onPositionChange((state.position + step).coerceIn(0, state.versions))
+                    actions.onPositionChange((actions.currentPosition() + step).coerceIn(0, state.versions))
                 }
                 true
             }
             .semantics {
                 contentDescription = name
                 state.date?.let { stateDescription = it }
+                // TalkBack steps from the drawn value, which may not be a whole number or the current position
                 setProgress { target ->
-                    val whole = if (target > state.position) ceil(target) else floor(target)
-                    val position = whole.toInt().coerceIn(0, state.versions)
-                    if (position != state.position) {
-                        onPositionChange(position)
+                    val current = actions.currentPosition()
+                    val asked = target - state.position
+                    val isOneStep = abs(asked) > ROUNDING_ERROR && abs(asked) < ONE_STEP_AT_MOST
+                    val position = if (isOneStep) current + sign(asked).toInt() else target.roundToInt()
+                    val reached = position.coerceIn(0, state.versions)
+                    if (reached != current) {
+                        actions.onPositionChange(reached)
                     }
-                    position != state.position
+                    reached != current
                 }
             },
         valueRange = 0f..state.versions.coerceAtLeast(1).toFloat(),
         steps = (state.versions - 1).coerceAtLeast(0),
+        interactionSource = interactionSource,
+        // Material marks no focus on a slider
+        thumb = {
+            SliderDefaults.Thumb(
+                interactionSource = interactionSource,
+                modifier = Modifier.drawBehind {
+                    if (isFocused && inputModeManager.inputMode == InputMode.Keyboard) {
+                        drawFocusRing(focusColor)
+                    }
+                },
+            )
+        },
         track = { SliderDefaults.Track(sliderState = it, drawStopIndicator = null, drawTick = { _, _ -> }) },
+    )
+}
+
+private fun DrawScope.drawFocusRing(color: Color) {
+    val space = FocusRingSpace.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(-space, -space),
+        size = Size(size.width + space * 2, size.height + space * 2),
+        cornerRadius = CornerRadius(size.width / 2 + space),
+        style = Stroke(FocusRingWidth.toPx()),
     )
 }

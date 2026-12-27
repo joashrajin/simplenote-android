@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import androidx.test.platform.app.InstrumentationRegistry
 import com.automattic.simplenote.HistoryBottomSheetDialog
 import com.automattic.simplenote.HistorySheetRobot
 import com.automattic.simplenote.TagsActivity
@@ -100,6 +101,14 @@ class HistorySheetScreenshotTest {
     fun rightToLeft() = capture(AppStyle.DEFAULT, darkMode = false, goldenName = "history_sheet_light_default_rtl")
 
     @Test
+    fun lightDefaultFocused() = capture(
+        AppStyle.DEFAULT,
+        darkMode = false,
+        goldenName = "history_sheet_light_default_focused",
+        keyboard = true,
+    )
+
+    @Test
     fun loading() = capture(
         AppStyle.DEFAULT,
         darkMode = false,
@@ -121,7 +130,10 @@ class HistorySheetScreenshotTest {
         goldenName: String,
         result: RevisionsResult? = versions(),
         position: Int = 1,
+        keyboard: Boolean = false,
     ) {
+        // Opened by touch, as from the menu, unless a keyboard then takes the slider
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->
             lateinit var sheet: HistoryBottomSheetDialog
             scenario.onActivity { activity ->
@@ -131,7 +143,13 @@ class HistorySheetScreenshotTest {
             }
             ScreenshotHarness.settle()
             if (result is RevisionsResult.Success) {
-                scenario.onActivity { HistorySheetRobot(sheet).moveTo(position) }
+                scenario.onActivity {
+                    val robot = HistorySheetRobot(sheet)
+                    robot.moveTo(position)
+                    if (keyboard) {
+                        robot.focusSlider()
+                    }
+                }
                 ScreenshotHarness.settle()
             }
             captureScreenRoboImage(ScreenshotHarness.goldenFilePath(goldenName))

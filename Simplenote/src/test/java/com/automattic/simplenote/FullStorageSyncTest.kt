@@ -498,6 +498,43 @@ class FullStorageSyncTest {
         assertEquals("typed since", storedText())
     }
 
+    @Test
+    fun aLateSaveDoesNotBringBackANoteWhoseIndexesAloneCouldNotBeDeleted() {
+        startWithTrashedNote()
+        val held = notes().getNewest(KEY)
+        failing.add("unindex")
+        deleteForGood()
+        app.waitUntil("the server answers the deletion") {
+            serverContent() == null && app.allWaitingChanges().isEmpty() && !app.isWriting()
+        }
+        failing.clear()
+
+        held.apply { content = "typed late" }.save()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertFalse(rowExists(KEY))
+        assertNull(serverContent())
+        assertEquals(emptyList<Throwable>(), uncaught)
+    }
+
+    @Test
+    fun aSaveAfterTheFirstOfTwoDeletesFoundNoRoomDoesNotBringTheNoteBack() {
+        startWithTrashedNote()
+        val held = notes().getNewest(KEY)
+        val delete = CountDownLatch(1)
+        holdDelete = delete
+        held.delete()
+        held.delete()
+
+        delete.countDown()
+        app.waitUntil("the second delete is done") { !rowExists(KEY) && !app.isWriting() }
+        held.apply { content = "typed since" }.save()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertFalse(rowExists(KEY))
+        assertNull(serverContent())
+    }
+
     private fun startWithTrashedNote() {
         startWithSyncedNote("synced")
         notes().getNewest(KEY).apply { isDeleted = true }.save()
@@ -960,14 +997,23 @@ class FullStorageSyncTest {
         }
 
         override fun delete(note: T) {
+            // The first delete waits for this, and then finds no room.
+            holdDelete?.let { latch ->
+                holdDelete = null
+                latch.await(10, TimeUnit.SECONDS)
+                throw SQLiteFullException("database or disk is full")
+            }
             failIf("delete")
             store.delete(note)
+            // As when the row is deleted and its indexes can't be.
+            failIf("unindex")
         }
     }
 
     // The first save of a note other than [KEY] waits for this once its row is written.
     @Volatile
     private var holdCopySave: CountDownLatch? = null
+    private var holdDelete: CountDownLatch? = null
 
     private fun faultyGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {

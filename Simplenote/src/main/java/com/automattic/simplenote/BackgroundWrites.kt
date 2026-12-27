@@ -636,8 +636,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
                 if (isServerWrite()) {
                     storedFromServer(name, delete)
-                } else if (!wroteWithRoom(delete)) {
-                    (note as? Note)?.onDeleteFailed()
+                } else if (!wroteWithRoom(delete) && note is Note && hasRow(name, note.simperiumKey)) {
+                    // The row is deleted before its indexes, which alone can find no room.
+                    note.onDeleteFailed()
                 }
             }
         }

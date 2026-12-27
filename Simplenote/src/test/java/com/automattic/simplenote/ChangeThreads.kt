@@ -17,6 +17,19 @@ fun SyncedApp.awaitChangeThread(bucket: String) = waitUntil("Simperium's $bucket
 
 fun SyncedApp.awaitChangeThreads() = buckets.keys.forEach(::awaitChangeThread)
 
+/**
+ * Wakes the thread of [processor], a ChangeProcessor, if it sleeps with messages or saves queued. Simperium misses
+ * what reaches the thread as it goes to sleep, and looks again only when more arrives or a sent change is due again.
+ */
+fun wakeIfMissed(processor: Any) {
+    val hasQueued = listOf("mRemoteQueue", "mLocalQueue").any {
+        ReflectionHelpers.getField<Collection<Any>>(processor, it).isNotEmpty()
+    }
+    if (hasQueued && ReflectionHelpers.getField<Thread?>(processor, "mThread")?.isAsleepInChangeProcessor() == true) {
+        ReflectionHelpers.callInstanceMethod<Unit>(processor, "start")
+    }
+}
+
 /** In the wait of its own loop, not in one for the main thread or on a test's latch. */
 fun Thread.isAsleepInChangeProcessor(): Boolean = state == Thread.State.WAITING &&
     stackTrace.firstOrNull { it.className != "java.lang.Object" }

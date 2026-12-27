@@ -317,6 +317,12 @@ class SyncedEditor {
         }
     }
 
+    /** Until a change is sent and the change thread sleeps again: Simperium can miss what arrives as it does. */
+    fun waitUntilSent() = waitUntil("the change is sent") {
+        ReflectionHelpers.getField<Map<Any, Any>>(changeProcessor(), "mPendingChanges").isNotEmpty() &&
+            isChangeThreadAsleep()
+    }
+
     /** Lets everything run: the editor hears of changes, autosaves and sends, and the server answers. */
     fun settle() {
         changesToEditor.release()

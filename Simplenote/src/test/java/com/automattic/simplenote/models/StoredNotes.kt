@@ -48,6 +48,14 @@ class StoredNotes(autoVacuum: Int = 1) {
     fun reindex() = database.rawQuery("SELECT key FROM objects ORDER BY rowid", null).use { it.strings() }
         .forEach { key -> save(key, JSONObject(data(key))) }
 
+    /** Each save writes the note's text again, as the reindex does. */
+    fun pileUp(words: Int = 0) = repeat(600) { save ->
+        val properties = properties(save % 60)
+        val more = (0 until words).joinToString(" ") { "word${save}x$it" }
+        properties.put(Note.CONTENT_PROPERTY, "${properties.getString(Note.CONTENT_PROPERTY)} $more")
+        save("note${save % 60}", properties)
+    }
+
     fun data(key: String): String =
         database.rawQuery("SELECT data FROM objects WHERE key = ?", arrayOf(key)).use { it.strings().single() }
 

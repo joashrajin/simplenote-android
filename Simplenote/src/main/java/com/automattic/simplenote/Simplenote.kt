@@ -35,6 +35,7 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
+import com.simperium.android.DatabaseMaintenance
 import com.simperium.android.WebSocketManager
 import com.simperium.client.ChannelProvider.HeartbeatListener
 import dagger.hilt.EntryPoint
@@ -80,6 +81,9 @@ class Simplenote : Application(), HeartbeatListener {
 
     @Inject
     internal lateinit var syncStatusRepository: SyncStatusRepository
+
+    @Inject
+    internal lateinit var databaseMaintenance: DatabaseMaintenance
 
     override fun onCreate() {
         super.onCreate()
@@ -215,6 +219,7 @@ class Simplenote : Application(), HeartbeatListener {
             }
 
             isInBackground = true
+            val hide = databaseMaintenance.onHidden()
 
             // Give the buckets some time to finish sync, then stop them
             Handler(Looper.getMainLooper()).postDelayed({
@@ -233,6 +238,11 @@ class Simplenote : Application(), HeartbeatListener {
 
                 mBuckets.preferences.stop()
                 AppLog.add(AppLog.Type.SYNC, "Stopped preference bucket (Simplenote)")
+            }, TEN_SECONDS_MILLIS.toLong())
+
+            // As late, and after the saves made on the way out: it holds the database, which they need.
+            Handler(Looper.getMainLooper()).postDelayed({
+                mBuckets.notes.whenAllStored { databaseMaintenance.run(hide) }
             }, TEN_SECONDS_MILLIS.toLong())
 
             val syncWorkRequest = PeriodicWorkRequest.Builder(
@@ -305,9 +315,11 @@ class Simplenote : Application(), HeartbeatListener {
             AppLog.add(AppLog.Type.SYNC, "Started tag bucket ($activitySimpleName)")
         }
 
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
+            databaseMaintenance.onShown()
 
         override fun onActivityStarted(activity: Activity) {
+            databaseMaintenance.onShown()
             currentActivity = activity
             startedActivities++
         }

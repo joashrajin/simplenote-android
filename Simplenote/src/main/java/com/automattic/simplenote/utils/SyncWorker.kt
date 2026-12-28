@@ -103,6 +103,10 @@ class SyncWorker(
         val maintenance = (applicationContext as Simplenote).databaseMaintenance
         val signal = maintenance.onSyncedUnseen() ?: return onEnd()
         maintenanceSignal = signal
+        // A stop just before this found no signal to cancel.
+        if (isStopped) {
+            signal.cancel()
+        }
         handler.postDelayed({
             signal.cancel()
             onEnd()

@@ -146,6 +146,13 @@ class SyncWorkerTest {
     }
 
     @Test
+    fun aStopWhileTheBucketsStopLeavesTheMaintenanceOut() {
+        Mockito.doAnswer { markWorkerStopped() }.`when`(noteBucket).stop()
+
+        assertLeftAlone { syncedWorker() }
+    }
+
+    @Test
     fun cancellingTheWorkCancelsTheMaintenance() {
         assertLeftAlone { assertTrue(syncedWorker().cancel(false)) }
     }

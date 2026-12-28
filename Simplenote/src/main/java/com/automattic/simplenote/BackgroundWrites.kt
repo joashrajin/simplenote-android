@@ -264,11 +264,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // The synced copy that the last one from the server replaced, on the thread that stores it.
     private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
 
-    // The synced copy that a change thread has stored for a change, until it stores the change version after the row.
-    private val storing = ThreadLocal<Ghost>()
-
-    // The latest version of each note that this process has applied a change up to, by bucket and key.
-    private val applied = ConcurrentHashMap<Pair<String, String>, Int>()
+    // The version of each synced copy that this process has stored, by bucket and key.
+    private val storedVersions = ConcurrentHashMap<Pair<String, String>, Int>()
 
     @Volatile
     private var isSyncPaused = false
@@ -466,7 +463,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             behind.clear()
             catchingUp.clear()
             ownChanges.clear()
-            applied.clear()
+            storedVersions.clear()
             deletedByServer.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
@@ -788,7 +785,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // login waits for every one before it syncs, so it must end normally, also when the logout comes halfway.
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
             currentTask.get()?.isDownload = true
-            storing.remove()
             if (ghost != null) noteApplied(ghost)
             writeUnlessLoggedOut {
                 // Version 0 is that of a new entity, which is created here.
@@ -803,9 +799,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         // An earlier one can't arrive again.
                         ownChanges[bucket?.name.orEmpty() to ghost.simperiumKey]?.keys
                             ?.removeAll { it < ghost.version }
-                        if (Thread.currentThread().name == CHANGE_THREAD_PREFIX + bucket?.name) storing.set(ghost)
+                        noteStored(bucket, ghost)
                     }
-                } else if (!wroteWithRoom { ghosts.saveGhost(bucket, ghost) } && isNewHere(ghost)) {
+                } else if (wroteWithRoom { ghosts.saveGhost(bucket, ghost) }) {
+                    noteStored(bucket, ghost)
+                } else if (isNewHere(ghost)) {
                     // Only a note is kept and saved again without room. For the rest the caller has to know.
                     if (bucket?.name != Note.BUCKET_NAME) {
                         onWriteDropped()
@@ -813,6 +811,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     }
                 }
             }
+        }
+
+        private fun noteStored(bucket: Bucket<*>?, ghost: Ghost?) {
+            if (ghost != null) storedVersions[bucket?.name.orEmpty() to ghost.simperiumKey] = ghost.version
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
@@ -825,8 +827,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 noteDropped(key)
                 // A note made again under this key counts its versions from the start.
                 ownChanges.remove(bucket?.name.orEmpty() to key)
-                applied.remove(bucket?.name.orEmpty() to key)
-                storing.remove()
+                storedVersions.remove(bucket?.name.orEmpty() to key)
             }
             writeUnlessLoggedOut {
                 val delete = { ghosts.deleteGhost(bucket, key) }
@@ -842,8 +843,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     // Without a list of missed changes this is the end of a download, which has it all.
                     val name = bucket?.name.orEmpty()
                     if (catchingUp[name]?.let { it.version ?: version } == version) catchingUp.remove(name)
-                    storing.get()?.let { applied[name to it.simperiumKey] = it.version }
-                    storing.remove()
                     // Outside the change threads this is the end of a download.
                     currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
                 }
@@ -1260,9 +1259,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
 
-        // What Simperium asked for as it couldn't apply a change, by the request, with the changes of the note that
-        // waited to be sent then.
-        private val rejected = ConcurrentHashMap<String, List<LocalChange>>()
+        // What Simperium asked for as it couldn't apply a change, by the request: for each time it asked, the changes
+        // of the note that waited to be sent then. Guarded by itself.
+        private val rejected = mutableMapOf<String, MutableList<List<LocalChange>>>()
 
         override fun onConnect(connection: Connection) = unlessDisconnected {
             val guarded = guard(connection)
@@ -1321,22 +1320,33 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val thread = threads[channel]?.takeIf { it == Thread.currentThread().name } ?: return
             val key = request.substringAfter(':').removePrefix(ENTITY_COMMAND).substringBeforeLast('.')
             val bucketName = thread.removePrefix(CHANGE_THREAD_PREFIX)
-            rejected[request] = waitingChangesOf(bucketName).filter { it.change.key == key }
+            val waiting = waitingChangesOf(bucketName).filter { it.change.key == key }
+            synchronized(rejected) { rejected.getOrPut(request) { mutableListOf() }.add(waiting) }
         }
 
         /**
-         * Whether the answer is for a version that the note is at or past already, asked for as a change that was sent
-         * twice can't be applied again. It isn't passed on, and what waited to be sent of the note is queued again.
+         * Whether the answer to a change that couldn't be applied is for a version that the synced copy is past, or for
+         * the one it is at since this process stored it, as when a change is sent twice. It isn't passed on, and what
+         * waited to be sent of the note is queued again.
          */
-        private fun isForAppliedVersion(thread: String, answer: String): Boolean {
+        private fun isForStoredVersion(thread: String, answer: String): Boolean {
             val request = answer.substringBefore('\n')
-            val dropped = rejected.remove(request) ?: return false
+            val isAsked = synchronized(rejected) { request in rejected }
+            // An open load gets its answer first, and the one for the change follows.
+            if (!isAsked || revisions.isForALoad(request)) return false
+
+            val dropped = synchronized(rejected) {
+                val times = rejected.getValue(request)
+                times.removeAt(0).also { if (times.isEmpty()) rejected.remove(request) }
+            }
             val content = request.substringAfter(':').removePrefix(ENTITY_COMMAND)
             val bucketName = thread.removePrefix(CHANGE_THREAD_PREFIX)
             val key = content.substringBeforeLast('.')
             val version = content.substringAfterLast('.').toIntOrNull() ?: return false
-            val isApplied = (applied[bucketName to key] ?: 0) >= version && ghostVersion(bucketName, key) >= version
-            if (!isApplied || revisions.isForALoad(request)) return false
+            val synced = ghostVersion(bucketName, key)
+            val isStored = synced > version ||
+                synced == version && (storedVersions[bucketName to key] ?: 0) >= version
+            if (!isStored) return false
 
             dropped.forEach { it.isDropped = true }
             queueDroppedChangesAgain(bucketName)
@@ -1449,7 +1459,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
-            if (command.startsWith(ENTITY_COMMAND) && isForAppliedVersion(thread, message)) {
+            if (command.startsWith(ENTITY_COMMAND) && isForStoredVersion(thread, message)) {
                 // Counted as answered, so that a later answer is not taken for this one.
                 revisions.receive(message) {}
             } else {

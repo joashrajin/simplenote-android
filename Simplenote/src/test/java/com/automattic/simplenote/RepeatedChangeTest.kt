@@ -23,6 +23,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -228,6 +230,201 @@ class RepeatedChangeTest {
         app.start()
 
         assertSynced(2, THEIRS)
+    }
+
+    @Test
+    fun takesNoVersionOlderThanItsCopy() {
+        answerItsEditBeforeTheOlderVersion()
+
+        server.sendHeldEntities()
+
+        assertSynced(3, THEIRS.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoOlderVersionWhileALaterEditIsUnanswered() {
+        answerItsEditBeforeTheOlderVersion()
+        server.holdsChanges = true
+        server.requests.clear()
+        edit(THEIRS.mine() + "more\n")
+        waitForRequest("c:{")
+
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        assertSynced(4, THEIRS.mine() + "more\n")
+        assertStillSyncs()
+    }
+
+    @Test
+    fun syncsEachWordOnceOverLaterReconnects() {
+        answerItsEditBeforeTheOlderVersion()
+        server.sendHeldEntities()
+        settle()
+        val words = mutableListOf(" mine", " theirs")
+        server.holdsMissedChanges = false
+
+        for (round in 1..4) {
+            app.disconnect()
+            edit(app.content(KEY) + "mine$round.\n")
+            elsewhere("theirs$round.\n" + serverNote()!!.second)
+            server.requests.clear()
+            app.reconnect()
+            app.waitUntil("the other text of round $round arrives") { "theirs$round." in app.content(KEY).orEmpty() }
+            settle()
+            // A later save, as the next key press makes.
+            edit(app.content(KEY) + "more$round.\n")
+            app.waitUntil("round $round is synced") {
+                "more$round." in serverNote()!!.second && isNothingWaiting()
+            }
+            settle()
+            words += listOf("mine$round.", "theirs$round.", "more$round.")
+        }
+
+        fun counts(text: String?) = words.associateWith { word -> text.orEmpty().split(word).size - 1 }
+        val once = words.associateWith { 1 }
+        assertEquals("server, row", listOf(once, once), listOf(counts(serverNote()!!.second), counts(app.content(KEY))))
+        assertEquals("synced copy", serverNote(), copy())
+    }
+
+    @Test
+    fun takesNoOlderVersionWhenAnEarlierProcessStoredItsCopy() {
+        startWithTheNote()
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        push(first, second)
+        waitUntilApplied(second)
+        app.kill()
+        app = newApp()
+        server.requests.clear()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        settle()
+        server.holdsEntities = true
+        server.requests.clear()
+
+        push(first)
+        waitForRequest("e:$KEY.2")
+        server.sendHeldEntities()
+
+        assertSynced(3, THEIRS_TOO)
+        assertStillSyncs()
+    }
+
+    @Test
+    fun syncsALaterEditWhenItsOwnAnsweredChangeComesAgain() {
+        startWithTheNote()
+        edit(START.mine())
+        assertSynced(2, START.mine())
+        val own = server.await { server.account(ACCOUNT).changesOf("note").last() }
+        server.holdsChanges = true
+        server.requests.clear()
+        edit(START.mine() + "more\n")
+        waitForRequest("c:{")
+        server.holdsEntities = true
+
+        push(own)
+        waitForRequest("e:$KEY.2")
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        assertSynced(3, START.mine() + "more\n")
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNeitherAnswerWhenOneVersionIsAskedForTwice() {
+        startWithTheNote()
+        val (first) = elsewhere(THEIRS)
+        push(first)
+        waitUntilApplied(first)
+        server.holdsChanges = true
+        edit(THEIRS.mine())
+        waitForRequest("c:{")
+        server.holdsEntities = true
+
+        push(first, first)
+        app.waitUntil("the version is asked for twice") { server.requests.count { "e:$KEY.2" in it } == 2 }
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        assertSynced(3, THEIRS.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoOlderVersionThatHistoryAsksForAtTheSameTime() {
+        startWithTheNote()
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        push(first, second)
+        waitUntilApplied(second)
+        server.holdsChanges = true
+        edit(THEIRS_TOO.mine())
+        waitForRequest("c:{")
+        server.holdsEntities = true
+        val isComplete = AtomicBoolean()
+        loadHistory(CopyOnWriteArrayList(), isComplete)
+        waitForRequest("e:$KEY.2")
+
+        push(first)
+        app.waitUntil("the version is asked for twice") { server.requests.count { "e:$KEY.2" in it } == 2 }
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        app.waitUntil("History has its versions") { isComplete.get() }
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoVersionWhileItsChangeIsStillBeingApplied() {
+        val release = CountDownLatch(1)
+        val isHeld = AtomicBoolean()
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
+                    if (isHeld.get() && bucket?.name == "note") release.await(10, TimeUnit.SECONDS)
+                    ghosts.setChangeVersion(bucket, version)
+                }
+            }
+        }
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        reconnectWithoutWhatWasMissed()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        isHeld.set(true)
+
+        push(together(first, second))
+        app.waitUntil("the copy is stored") { copy()?.first == 3 }
+        server.sendHeldEntities()
+        settle()
+        isHeld.set(false)
+        release.countDown()
+
+        assertSynced(4, THEIRS_TOO.mine())
+    }
+
+    // The order measured against the server: a change, the same again, then the answer to the edit made meanwhile.
+    private fun answerItsEditBeforeTheOlderVersion() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        reconnectWithoutWhatWasMissed()
+        server.holdsChanges = true
+        push(first)
+        waitForRequest("c:{")
+        push(first)
+        waitForRequest("e:$KEY.2")
+        server.sendHeldChanges()
+        app.waitUntil("the edit is answered") { copy() == 3 to THEIRS.mine() && isNothingWaiting() }
     }
 
     private fun loadHistory(versions: MutableList<Int>, isComplete: AtomicBoolean) = note().getRevisions(

@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteFullException
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.getNewestOf
+import com.automattic.simplenote.models.getUnstored
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
@@ -38,6 +40,9 @@ class NoteWithoutSyncedCopyTest {
     private var heldDelete: CountDownLatch? = null
 
     @Volatile
+    private var heldSave: CountDownLatch? = null
+
+    @Volatile
     private var failsNextDelete = false
 
     // Whether the row was still there when the ghosts were emptied.
@@ -47,6 +52,7 @@ class NoteWithoutSyncedCopyTest {
     @After
     fun stopThreads() {
         heldDelete?.countDown()
+        heldSave?.countDown()
         app.kill()
         server.stop()
     }
@@ -161,6 +167,35 @@ class NoteWithoutSyncedCopyTest {
     }
 
     @Test
+    fun aHeldNoteDoesNotTakeAStoredRowWrittenAfterADeletionElsewhere() {
+        start()
+        val held = notes().getNewest(KEY)
+        deleteElsewhere()
+        app.waitUntil("the deletion is stored") { !rowExists() && !hasSyncedCopy() && !app.isWriting() }
+
+        saveLate(held)
+        app.waitUntil("the save is reported") { notes().getUnstored(KEY) == null }
+
+        assertThrows(BucketObjectMissingException::class.java) { notes().getNewestOf(held) }
+    }
+
+    @Test
+    fun aHeldNoteDoesNotTakeASaveStillOnItsWayAfterADeletionElsewhere() {
+        start()
+        val held = notes().getNewest(KEY)
+        deleteElsewhere()
+        app.waitUntil("the deletion is stored") { !rowExists() && !hasSyncedCopy() && !app.isWriting() }
+        val release = holdRowSave()
+
+        held.content = "late"
+        held.save()
+
+        assertEquals("late", notes().getUnstored(KEY)?.content)
+        assertThrows(BucketObjectMissingException::class.java) { notes().getNewestOf(held) }
+        release()
+    }
+
+    @Test
     fun aRowDeleteThatRunsBeforeTheMarkLeavesNone() {
         start()
         val held = notes().getNewest(KEY)
@@ -237,6 +272,11 @@ class NoteWithoutSyncedCopyTest {
     )
 
     private fun <T : Syncable> holdingStore(store: BucketStore<T>) = object : BucketStore<T> by store {
+        override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+            if (note is Note) heldSave?.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            store.save(note, key, json, indexes)
+        }
+
         override fun delete(note: T) {
             if (note is Note) {
                 heldDelete?.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -254,6 +294,12 @@ class NoteWithoutSyncedCopyTest {
             if (bucket?.name == Note.BUCKET_NAME) rowAtGhostReset = rowExists()
             ghosts.resetBucket(bucket)
         }
+    }
+
+    private fun holdRowSave(): () -> Unit {
+        val latch = CountDownLatch(1)
+        heldSave = latch
+        return { latch.countDown() }
     }
 
     private fun holdRowDelete(): () -> Unit {

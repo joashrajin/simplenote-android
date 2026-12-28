@@ -697,19 +697,29 @@ fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -
 
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
-fun Bucket<Note>.getNewest(key: String): Note =
-    // The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
-    getUnstored(key) ?: nullIfTooLong { getStored(key) } ?: throw BucketObjectMissingException()
+fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: getStoredOrThrow(key)
+
+// The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
+private fun Bucket<Note>.getStoredOrThrow(key: String): Note =
+    nullIfTooLong { getStored(key) } ?: throw BucketObjectMissingException()
 
 /**
  * As [getNewest], for a caller that has held the note since before and may save it. One that had a synced copy then and
  * has none now counts as missing: a save that was still on its way when another device deleted it wrote its row again,
  * and a save of that row would be sent as a new note.
  */
-fun Bucket<Note>.getNewestOf(held: Note): Note = getNewest(held.simperiumKey).also {
-    if (held.version > 0 && nullIfTooLong { containsKey(held.simperiumKey) } == false) {
-        throw BucketObjectMissingException()
+fun Bucket<Note>.getNewestOf(held: Note): Note {
+    val key = held.simperiumKey
+    val unstored = getUnstored(key)
+    val note = unstored ?: getStoredOrThrow(key)
+
+    if (held.version > 0) {
+        // A stored copy says so itself. Asking the bucket reads the whole synced copy again, at every save.
+        val hasNone = if (unstored == null) note.isWithoutSyncedCopy else nullIfTooLong { containsKey(key) } == false
+        if (hasNone) throw BucketObjectMissingException()
     }
+
+    return note
 }
 
 /**

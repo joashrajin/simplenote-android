@@ -380,8 +380,13 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Whether this was read from a row that has no synced copy. A copy of the note doesn't say. */
+    internal var isWithoutSyncedCopy = false
+        private set
+
     /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
     internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        isWithoutSyncedCopy = true
         setBucket(bucket)
         setGhost(Ghost(simperiumKey, 0, JSONObject()))
     }

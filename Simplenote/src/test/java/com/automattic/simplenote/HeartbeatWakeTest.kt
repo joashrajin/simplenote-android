@@ -201,7 +201,7 @@ class HeartbeatWakeTest {
         RobolectricTestSync.awaitQuiet()
     }
 
-    // A thread can sleep through an answer too, and Simperium then sends the change again. So the answers are kept until
+    // A thread can sleep through an answer too, and Simperium then sends the change again. The answers are kept until
     // every thread sleeps. Not until every bucket has sent: one held back for the download goes five seconds later.
     private fun SyncedApp.assertEachSentOnce(account: String, send: () -> Unit) {
         val sentBefore = sentCount()

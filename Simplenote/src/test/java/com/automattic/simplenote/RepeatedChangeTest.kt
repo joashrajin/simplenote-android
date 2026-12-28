@@ -2,10 +2,14 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.content.Context
+import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
+import com.simperium.client.BucketSchema
+import com.simperium.client.Change
+import com.simperium.client.Channel
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.util.JSONDiff
@@ -14,6 +18,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * The server can send a change that has been applied already, around a reconnect. Simperium can't apply it again and
@@ -38,6 +44,7 @@ class RepeatedChangeTest {
     private val server = FakeSimperiumServer().apply { transformsOldChanges = true }
     private val apps = mutableListOf<SyncedApp>()
     private var ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it }
+    private var queueFault: (Channel.Serializer) -> Channel.Serializer = { it }
     private lateinit var app: SyncedApp
 
     @After
@@ -283,10 +290,7 @@ class RepeatedChangeTest {
             words += listOf("mine$round.", "theirs$round.", "more$round.")
         }
 
-        fun counts(text: String?) = words.associateWith { word -> text.orEmpty().split(word).size - 1 }
-        val once = words.associateWith { 1 }
-        assertEquals("server, row", listOf(once, once), listOf(counts(serverNote()!!.second), counts(app.content(KEY))))
-        assertEquals("synced copy", serverNote(), copy())
+        assertEachOnce(words)
     }
 
     @Test
@@ -312,34 +316,9 @@ class RepeatedChangeTest {
         assertStillSyncs()
     }
 
-    // The row has an edit that the server doesn't, and the copy is at the version that the answer is for.
     @Test
     fun keepsAnUnsentEditWhenAnEarlierProcessStoredTheVersionItAsksFor() {
-        startWithTheNote()
-        app.disconnect()
-        edit(START.mine())
-        val (first) = elsewhere(THEIRS)
-        server.holdsChanges = true
-        app.reconnect()
-        app.waitUntil("the change is merged into the edit") {
-            copy() == 2 to THEIRS && app.content(KEY) == THEIRS.mine()
-        }
-        app.kill()
-        server.loseHeldChanges()
-        app = newApp()
-        server.requests.clear()
-        app.start()
-        waitForRequest("\"name\":\"note\"")
-        settle()
-
-        push(first)
-        waitForRequest("e:$KEY.2")
-        settle()
-        assertEquals("row", THEIRS.mine(), app.content(KEY))
-        server.holdsChanges = false
-        server.sendHeldChanges()
-
-        assertSynced(3, THEIRS.mine())
+        leaveAnUnsentEditAtTheVersionOfTheCopy(isRecorded = true)
     }
 
     @Test
@@ -368,6 +347,210 @@ class RepeatedChangeTest {
         server.sendHeldChanges()
 
         assertSynced(3, START.mine() + "more\n")
+    }
+
+    @Test
+    fun keepsANoteMadeAgainAfterItsQueuedDeletionWasSent() {
+        startWithTheNote()
+        app.disconnect()
+        note().get(KEY).delete()
+        app.waitUntil("the note is deleted") { app.content(KEY) == null && app.queuedChanges("note").size == 1 }
+        val (first) = elsewhere(THEIRS)
+        reconnectWithoutWhatWasMissed()
+        push(first, first)
+        waitForRequest("e:$KEY.2")
+        server.sendHeldEntities()
+        app.waitUntil("the note is deleted on the server") { serverNote() == null && isNothingWaiting() }
+        server.holdsEntities = false
+        server.holdsMissedChanges = false
+        settle()
+
+        push(elsewhere(START).single())
+        app.waitUntil("the note is made again") { copy() == 1 to START && app.content(KEY) == START }
+        val (again) = elsewhere(THEIRS)
+        push(again)
+        waitUntilApplied(again)
+        push(again)
+        waitForRequest("e:$KEY.2")
+        settle()
+
+        assertEquals("server, row", (2 to THEIRS) to THEIRS, serverNote() to app.content(KEY))
+    }
+
+    @Test
+    fun takesTheNewerOfTwoAnswersThatAreStoredAtOnce() {
+        val isWriting = AtomicBoolean()
+        val secondAsked = CountDownLatch(1)
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun getGhostVersion(bucket: Bucket<*>?, key: String?): Int {
+                    if (isWriting.get() && bucket?.name == "note") secondAsked.countDown()
+                    return ghosts.getGhostVersion(bucket, key)
+                }
+
+                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
+                    if (bucket?.name == "note" && ghost.version == 3 && !isWriting.getAndSet(true)) {
+                        secondAsked.await(3, TimeUnit.SECONDS)
+                    }
+                    ghosts.saveGhost(bucket, ghost)
+                }
+            }
+        }
+        startWithTheNote()
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        val (_, fourth) = elsewhere(THEIRS_TOO + "five\n", THEIRS_TOO + "five\nsix\n")
+        server.holdsEntities = true
+        push(second)
+        push(fourth)
+        waitForRequest("e:$KEY.3")
+        waitForRequest("e:$KEY.5")
+        server.holdsEntities = false
+
+        server.sendHeldEntities()
+
+        assertSynced(5, THEIRS_TOO + "five\nsix\n")
+    }
+
+    @Test
+    fun storesNoCopyAheadOfItsRowWhileAChangeIsApplied() {
+        val isHeld = AtomicBoolean()
+        val release = CountDownLatch(1)
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
+                    if (isHeld.get() && bucket?.name == "note") release.await(10, TimeUnit.SECONDS)
+                    ghosts.setChangeVersion(bucket, version)
+                }
+            }
+        }
+        startWithTheNote()
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.holdsEntities = true
+        push(second)
+        waitForRequest("e:$KEY.3")
+        val read = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        note().addOnBeforeUpdateObjectListener { _, _ ->
+            if (read.count > 0) {
+                read.countDown()
+                resume.await(10, TimeUnit.SECONDS)
+            }
+        }
+        val indexed = CountDownLatch(1)
+        val written = CountDownLatch(1)
+        note().schema.addIndex(
+            BucketSchema.Indexer<BucketObject> { note ->
+                if (note.getProperty("content") == THEIRS_TOO && indexed.count > 0) {
+                    indexed.countDown()
+                    written.await(5, TimeUnit.SECONDS)
+                }
+                emptyList()
+            },
+        )
+        push(first)
+        assertTrue("the change is being applied", read.await(10, TimeUnit.SECONDS))
+        isHeld.set(true)
+
+        server.sendHeldEntities()
+        indexed.await(3, TimeUnit.SECONDS)
+        resume.countDown()
+        settle()
+        written.countDown()
+        settle()
+        release.countDown()
+
+        assertSynced(3, THEIRS_TOO)
+    }
+
+    @Test
+    fun keepsRunningWhenADroppedEditCannotLeaveTheQueueForLackOfRoom() {
+        val isFull = AtomicBoolean()
+        queueFault = { queue ->
+            object : Channel.Serializer by queue {
+                override fun onDequeueChange(change: Change) {
+                    if (isFull.get()) throw SQLiteFullException("database or disk is full")
+                    queue.onDequeueChange(change)
+                }
+            }
+        }
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        reconnectWithoutWhatWasMissed()
+        push(first, first)
+        waitForRequest("e:$KEY.2")
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, failure -> failures.add(failure) }
+        try {
+            isFull.set(true)
+            server.sendHeldEntities()
+            settle()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler)
+        }
+
+        assertEquals(emptyList<Throwable>(), failures)
+    }
+
+    @Test
+    fun finishesAReloadThatAsksForAVersionWhichAChangeAlsoAsksFor() {
+        startWithTheNote()
+        app.disconnect()
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.await { server.account(ACCOUNT).changesOf("note").clear() }
+        server.holdsEntities = true
+        server.requests.clear()
+        app.reconnect()
+        waitForRequest("e:$KEY.3")
+        push(first, second)
+        app.waitUntil("the changes are applied") { copy() == 3 to THEIRS_TOO }
+        server.requests.clear()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.holdsEntities = false
+
+        server.sendHeldEntities()
+
+        app.waitUntil("the reload is finished") { app.channel("note").haveCompleteIndex() }
+        assertSynced(3, THEIRS_TOO)
+    }
+
+    // As after an update of the app: the version that the row was written for is not on record.
+    @Test
+    fun keepsAnUnsentEditWhenAnEarlierBuildStoredTheVersionItAsksFor() {
+        leaveAnUnsentEditAtTheVersionOfTheCopy(isRecorded = false)
+    }
+
+    @Test
+    fun sendsAnEditWhoseAnswerWasLostWithTheConnection() {
+        missAChange()
+
+        app.disconnect()
+        server.holdsMissedChanges = false
+        server.holdsEntities = false
+        app.reconnect()
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsAnEditWhenTheVersionThatAChangeAskedForIsUnknown() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.await { server.account(ACCOUNT).versions.remove(Triple("note", KEY, 3)) }
+        reconnectWithoutWhatWasMissed()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.holdsEntities = false
+
+        server.sendHeldEntities()
+
+        assertSynced(4, THEIRS_TOO.mine())
     }
 
     @Test
@@ -578,11 +761,208 @@ class RepeatedChangeTest {
         app.waitUntil("the change is read") { isRead.get() }
 
         release()
-        app.waitUntil("the newer version is stored") { copy() == 3 to THEIRS_TOO }
+        settle()
+        assertEquals("stored while a change is applied", 1, copy()?.first)
         resume.countDown()
 
         assertSynced(3, THEIRS_TOO)
         assertStillSyncs()
+    }
+
+    @Test
+    fun repairsARowThatAProcessLeftBehindItsSyncedCopy() {
+        val isStuck = AtomicBoolean()
+        val stored = CountDownLatch(1)
+        val end = CountDownLatch(1)
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
+                    ghosts.saveGhost(bucket, ghost)
+                    if (bucket?.name == "note" && ghost.version == 2 && isStuck.compareAndSet(false, true)) {
+                        stored.countDown()
+                        end.await(30, TimeUnit.SECONDS)
+                    }
+                }
+            }
+        }
+        startWithTheNote()
+        val (first) = elsewhere(THEIRS)
+        push(first)
+        assertTrue("the copy is stored", stored.await(10, TimeUnit.SECONDS))
+        killWithItsChangeThread()
+        assertEquals("the row is behind", START, app.content(KEY))
+
+        app = newApp()
+        app.start()
+
+        assertSynced(2, THEIRS)
+        assertStillSyncs()
+    }
+
+    @Test
+    fun keepsAnEditTypedAfterAProcessEndedOverItsOwnAcknowledgedChange() {
+        val isArmed = AtomicBoolean()
+        val stored = CountDownLatch(1)
+        val end = CountDownLatch(1)
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
+                    if (bucket?.name == "note" && isArmed.compareAndSet(true, false)) {
+                        stored.countDown()
+                        end.await(30, TimeUnit.SECONDS)
+                    }
+                    ghosts.setChangeVersion(bucket, version)
+                }
+            }
+        }
+        startWithTheNote()
+        isArmed.set(true)
+        edit(START.mine())
+        assertTrue("the answer is being stored", stored.await(10, TimeUnit.SECONDS))
+        killWithItsChangeThread()
+        assertEquals("synced copy, row", (2 to START.mine()) to START.mine(), copy() to app.content(KEY))
+
+        server.holdsMissedChanges = true
+        server.holdsChanges = true
+        server.requests.clear()
+        app = newApp()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        edit(START.mine() + "more\n")
+        server.holdsMissedChanges = false
+        server.sendHeldAnswers()
+        waitForRequest("e:$KEY.2")
+        settle()
+        assertEquals("row", START.mine() + "more\n", app.content(KEY))
+        server.holdsChanges = false
+        server.sendHeldChanges()
+
+        assertSynced(3, START.mine() + "more\n")
+        assertStillSyncs()
+    }
+
+    @Test
+    fun keepsAnUnsentEditWhenAMarkOfAnEarlierVersionIsLeft() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        server.holdsChanges = true
+        app.reconnect()
+        app.waitUntil("the change is merged into the edit") {
+            copy() == 2 to THEIRS && app.content(KEY) == THEIRS.mine()
+        }
+        app.kill()
+        server.loseHeldChanges()
+        mark(1)
+        app = newApp()
+        server.requests.clear()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        settle()
+
+        push(first)
+        waitForRequest("e:$KEY.2")
+        settle()
+
+        assertEquals("row", THEIRS.mine(), app.content(KEY))
+        assertSynced(3, THEIRS.mine())
+    }
+
+    // As 2.40 after a step back from a later version.
+    @Test
+    fun leavesTheRecordAloneForTheLibraryByItself() {
+        startWithTheNote()
+        val (first) = elsewhere(THEIRS)
+        push(first)
+        waitUntilApplied(first)
+        mark(2)
+        app.kill()
+        server.requests.clear()
+        app = SyncedApp(context, server, isGuarded = false).also { apps.add(it) }
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+
+        val (second) = elsewhere(THEIRS_TOO)
+        push(second)
+
+        app.waitUntil("the change is stored") { copy() == 3 to THEIRS_TOO && app.content(KEY) == THEIRS_TOO }
+        assertEquals("the record", listOf("note $KEY 2"), marks())
+    }
+
+    @Test
+    fun keepsNoRecordOfRowsThroughALogout() {
+        startWithTheNote()
+        mark(1)
+
+        app.logOut()
+
+        assertEquals("the record", emptyList<String>(), marks())
+    }
+
+    @Test
+    fun syncsWhenTheRecordOfUnwrittenRowsCantBeUsed() {
+        startWithTheNote()
+        app.execSql("DROP TABLE IF EXISTS unwritten_rows")
+        app.execSql("CREATE TABLE unwritten_rows (other TEXT)")
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        reconnectWithoutWhatWasMissed()
+
+        push(first, first)
+        waitForRequest("e:$KEY.2")
+        server.sendHeldEntities()
+
+        assertSynced(3, THEIRS.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun letsTheMainThreadGoOnWhileAnAnswerWaitsForTheChangeLock() {
+        val long = "x".repeat(450_000) + "\n"
+        startWithTheNote()
+        val (first) = elsewhere(long)
+        push(first)
+        waitUntilApplied(first)
+        app.disconnect()
+        edit(long.mine())
+        val (second) = elsewhere(long + "theirs\n")
+        reconnectWithoutWhatWasMissed()
+        push(second, second)
+        waitForRequest("e:$KEY.3")
+        val processor = ReflectionHelpers.getField<Any>(app.channel("note"), "mChangeProcessor")
+        val lock = ReflectionHelpers.getField<Any>(processor, "mLock")
+        val isHeld = AtomicBoolean()
+        val held = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val holder = thread {
+            synchronized(lock) {
+                isHeld.set(true)
+                held.countDown()
+                done.await(20, TimeUnit.SECONDS)
+                isHeld.set(false)
+            }
+        }
+        assertTrue("the lock is taken", held.await(10, TimeUnit.SECONDS))
+        server.sendHeldEntities()
+        app.waitUntil("the answer waits for the lock") {
+            Thread.getAllStackTraces().keys.any { it.state == Thread.State.BLOCKED }
+        }
+
+        val note = note().get(KEY)
+        note.setProperty("content", long.mine() + "typed\n")
+        note.save()
+        note().get(KEY).apply { setProperty("deleted", true) }.save()
+        app.disconnect()
+        app.start()
+        note().get(KEY).delete()
+        app.logOut()
+
+        val didNotWait = isHeld.get()
+        done.countDown()
+        holder.join()
+        assertTrue("the main thread waited for the lock", didNotWait)
     }
 
     @Test
@@ -685,6 +1065,134 @@ class RepeatedChangeTest {
         return Triple({ latches.forEach { it.countDown() } }, first, second)
     }
 
+    @Test
+    fun storesANewerVersionThatItMergesIntoAnEditedRow() {
+        missAChange()
+
+        server.sendHeldEntities()
+
+        // With nothing more typed, the edit that waited is sent.
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun syncsAnEditThatTheServerAppliesAfterTheNewerVersion() {
+        startWithTheNote()
+        server.holdsChanges = true
+        edit(START.mine())
+        waitForRequest("c:{")
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.holdsEntities = true
+        push(second)
+        waitForRequest("e:$KEY.3")
+
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun syncsAnEditOnceThatTheNewerVersionAlreadyHas() {
+        startWithTheNote()
+        server.holdsAnswers = true
+        edit(START.mine())
+        app.waitUntil("the server has the edit") { serverNote() == 2 to START.mine() }
+        val (first) = elsewhere(THEIRS.mine())
+        server.holdsEntities = true
+        push(first)
+        waitForRequest("e:$KEY.3")
+
+        server.sendHeldEntities()
+        settle()
+        server.holdsAnswers = false
+        server.sendHeldAnswers()
+
+        assertSynced(3, THEIRS.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun syncsEachWordOnceOverLaterMissedChanges() {
+        startWithTheNote()
+        val words = mutableListOf<String>()
+
+        for (round in 1..3) {
+            app.disconnect()
+            edit(app.content(KEY) + "mine$round.\n")
+            val (_, second) = elsewhere(
+                "missed$round.\n" + serverNote()!!.second,
+                "theirs$round.\nmissed$round.\n" + serverNote()!!.second,
+            )
+            reconnectWithoutWhatWasMissed()
+            push(second)
+            waitForRequest("e:$KEY.${second.getInt("ev")}")
+            server.sendHeldEntities()
+            app.waitUntil("the text of round $round arrives") { "theirs$round." in app.content(KEY).orEmpty() }
+            settle()
+            server.holdsMissedChanges = false
+            edit(app.content(KEY) + "more$round.\n")
+            app.waitUntil("round $round is synced") {
+                "more$round." in serverNote()!!.second && isNothingWaiting()
+            }
+            settle()
+            words += listOf("mine$round.", "missed$round.", "theirs$round.", "more$round.")
+        }
+
+        assertEachOnce(words)
+    }
+
+    // A change that the app was never told of, then one it can't apply, with an edit that waits.
+    private fun missAChange() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        reconnectWithoutWhatWasMissed()
+        push(second)
+        waitForRequest("e:$KEY.3")
+    }
+
+    // The row has an edit that the server doesn't, and the copy is at the version that the answer is for.
+    private fun leaveAnUnsentEditAtTheVersionOfTheCopy(isRecorded: Boolean) {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        server.holdsChanges = true
+        app.reconnect()
+        app.waitUntil("the change is merged into the edit") {
+            copy() == 2 to THEIRS && app.content(KEY) == THEIRS.mine()
+        }
+        app.kill()
+        server.loseHeldChanges()
+        if (!isRecorded) app.execSql("DROP TABLE IF EXISTS unwritten_rows")
+        app = newApp()
+        server.requests.clear()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        settle()
+
+        push(first)
+        waitForRequest("e:$KEY.2")
+        settle()
+        assertEquals("row", THEIRS.mine(), app.content(KEY))
+        server.holdsChanges = false
+        server.sendHeldChanges()
+
+        assertSynced(3, THEIRS.mine())
+    }
+
+    private fun assertEachOnce(words: List<String>) {
+        fun counts(text: String?) = words.associateWith { word -> text.orEmpty().split(word).size - 1 }
+        val once = words.associateWith { 1 }
+        assertEquals("server, row", listOf(once, once), listOf(counts(serverNote()!!.second), counts(app.content(KEY))))
+        assertEquals("synced copy", serverNote(), copy())
+    }
+
     // The order measured against the server: a change, the same again, then the answer to the edit made meanwhile.
     private fun answerItsEditBeforeTheOlderVersion() {
         startWithTheNote()
@@ -726,7 +1234,35 @@ class RepeatedChangeTest {
         server.requests.clear()
     }
 
-    private fun newApp() = SyncedApp(context, server, ghostFault = ghostFault).also { apps.add(it) }
+    // The interrupted wait of a change thread that a test holds ends the thread where it stands, as a process would.
+    private fun killWithItsChangeThread() {
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, _ -> }
+        try {
+            app.kill()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler)
+        }
+    }
+
+    private fun mark(version: Int) {
+        app.execSql(
+            "CREATE TABLE IF NOT EXISTS unwritten_rows " +
+                "(bucket TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (bucket, key))",
+        )
+        app.execSql("INSERT OR REPLACE INTO unwritten_rows VALUES ('note', '$KEY', $version)")
+    }
+
+    private fun marks(): List<String> = runCatching {
+        app.database.rawQuery("SELECT bucket, key, version FROM unwritten_rows", null).use { rows ->
+            generateSequence { rows.takeIf { it.moveToNext() } }
+                .map { "${it.getString(0)} ${it.getString(1)} ${it.getInt(2)}" }
+                .toList()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun newApp() =
+        SyncedApp(context, server, queueFault = queueFault, ghostFault = ghostFault).also { apps.add(it) }
 
     @Suppress("UNCHECKED_CAST")
     private fun note() = app.buckets.getValue("note") as Bucket<BucketObject>
@@ -804,6 +1340,7 @@ class RepeatedChangeTest {
         // Time for an answer that is still on its way.
         settle()
         assertEquals("server, synced copy, row", expected, state())
+        assertEquals("rows left to write", emptyList<String>(), marks())
     }
 
     private fun assertStillSyncs() {

@@ -16,4 +16,14 @@ class ProguardRulesTest {
 
         assertTrue("proguard-rules.pro is missing `$rule`", rule in rules)
     }
+
+    // Without these names answers are stored unguarded, and nothing else would fail: only a release build is obfuscated.
+    @Test
+    fun theLockOfSimperiumsChangeThreadKeepsItsName() {
+        listOf(
+            "com.simperium.client.Channel\$ChangeProcessor mChangeProcessor;",
+            "-keepclassmembers class com.simperium.client.Channel\$ChangeProcessor {",
+            "java.lang.Object mLock;",
+        ).forEach { assertTrue("proguard-rules.pro is missing `$it`", it in rules) }
+    }
 }

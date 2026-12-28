@@ -51,6 +51,9 @@ interface ChangeThreadWrites {
      * it can still be there.
      */
     fun isDeletedByServer(key: String): Boolean
+
+    /** What the answer to a change that couldn't be applied brings, while its task stores the note of [key]. */
+    fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost?
 }
 
 /**
@@ -420,15 +423,19 @@ class NoteWriteQueue private constructor(
      * It also takes a list from one side whole, so the lists are merged again entry by entry.
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
-        val taken = note.takeMergeBase() ?: return keepRowOfOwnAdd(note, properties)
-        val base = mergeBase(note, taken, note.content)
+        val answer = changeThreadWrites?.answerBeingStored(bucket, note.simperiumKey)
+        val taken = note.takeMergeBase()
+        // An answer is merged without onBeforeUpdateObject, into a row that still has its synced copy.
+        val before = (if (answer == null) taken else note.syncedGhost) ?: return keepRowOfOwnAdd(note, properties)
+        val theirs = answer ?: note.syncedGhost ?: return
+        val base = mergeBase(note, before, note.content, theirs)
         note.mergedAgainst = base
-        val areListsEdited = mergeEntries(base, note, properties)
+        val areListsEdited = mergeEntries(base, note, properties, theirs)
         var isTextEdited = false
 
         if (!note.isTextFromEditor) {
             val ours = note.content
-            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours, theirs))
             isTextEdited = ours != base.content
         }
 
@@ -456,8 +463,8 @@ class NoteWriteQueue private constructor(
      * Without room for the synced copy of an answer, our own change arrives again as if another device had made it.
      * There is nothing to take from it, as [ours] has it or has changed it since.
      */
-    private fun mergeBase(note: Note, base: Ghost, ours: String): Ghost {
-        val theirs = note.syncedGhost ?: return base
+    private fun mergeBase(note: Note, base: Ghost, ours: String, theirs: Ghost? = note.syncedGhost): Ghost {
+        theirs ?: return base
         val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version) ?: return base
         // It can have another device's change under it, which [ours] then lost in a clash.
         return if (source != base.version && ours == base.content) base else theirs
@@ -529,8 +536,8 @@ class NoteWriteQueue private constructor(
     }
 
     /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
-    private fun mergedContent(note: Note, base: Ghost, ours: String): String {
-        val theirs = note.syncedGhost.content
+    private fun mergedContent(note: Note, base: Ghost, ours: String, from: Ghost? = note.syncedGhost): String {
+        val theirs = from.content
         return carryEdits(base.content, ours, theirs) ?: theirs.also { keepAsNewNote(note, base.version, ours) }
     }
 

@@ -55,7 +55,7 @@ class SimperiumPreferencesRepository @Inject constructor(
     // logout resets.
     private val analyticsSnapshot = AtomicBoolean(readAnalyticsEnabledOrKept())
 
-    // The last tap, until the server sends something. Simperium's pool can run the save of an earlier one last
+    // The last tap, until the server sends something. The save of an earlier one can be reported after it
     @Volatile
     private var tapped: Boolean? = null
 
@@ -131,7 +131,7 @@ class SimperiumPreferencesRepository @Inject constructor(
 
         private fun onSaved(preferences: Preferences) {
             val last = tapped
-            // A save of an earlier tap that ran last. With a choice waiting, restoreUnacknowledgedChoice sees to it
+            // The save of an earlier tap, reported late. With a choice waiting, restoreUnacknowledgedChoice sees to it
             if (last != null && !isUnacknowledged() && preferences.analyticsEnabled != last) {
                 setAnalyticsEnabled(last)
                 return

@@ -307,6 +307,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // On a change thread, the key whose synced copy it stored last.
     private val copyStored = ThreadLocal<String>()
 
+    // On a change thread, the key of an addition that it leaves out, see [isAddOverAnEdit].
+    private val addLeftOut = ThreadLocal<String>()
+
     @Volatile
     private var isSyncPaused = false
 
@@ -855,9 +858,29 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
         }
 
+    /**
+     * Whether [ghost] is of a note added again that has an edit still to be sent, which the note as it was made would
+     * replace. A deletion takes the synced copy with it, so a note made again after one is not this. Simperium stores
+     * version 0 of an added note, then version 1, then the row.
+     */
+    private fun isAddOverAnEdit(bucket: Bucket<*>?, ghost: Ghost): Boolean {
+        val name = bucket?.name.orEmpty()
+        val key = ghost.simperiumKey
+        if (!isChangeThreadOf(name)) return false
+        if (ghost.version == 1 && addLeftOut.get() == key) return true
+
+        addLeftOut.remove()
+        val channel = channels[CHANGE_THREAD_PREFIX + name] as? Channel
+        val isOverAnEdit = ghost.version == 0 && ghostVersion(name, key) > 0 && entity(channel, key)?.isModified == true
+        if (isOverAnEdit) addLeftOut.set(key)
+
+        return isOverAnEdit
+    }
+
     private fun storeRow(bucket: Bucket<*>?, key: String, save: () -> Unit) {
         val name = bucket?.name.orEmpty()
         if (isLeftOut(name, key)) return
+        if (isChangeThreadOf(name) && addLeftOut.get() == key) return addLeftOut.remove()
 
         save()
         val answer = answering.get()?.takeIf { it.isFor(name, key) }
@@ -943,6 +966,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             currentTask.get()?.isDownload = true
             if (ghost != null) noteApplied(ghost)
             writeUnlessLoggedOut {
+                if (ghost != null && isAddOverAnEdit(bucket, ghost)) return@writeUnlessLoggedOut
+
                 // Version 0 is that of a new entity, which is created here.
                 if (ghost != null && ghost.version > 0 && isServerWrite()) {
                     val replaced = try {

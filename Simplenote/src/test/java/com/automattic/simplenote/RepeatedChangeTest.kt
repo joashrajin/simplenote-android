@@ -966,6 +966,19 @@ class RepeatedChangeTest {
     }
 
     @Test
+    fun keepsAnUnsentEditThroughAnAddThatComesAgainOnReconnect() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        note().setChangeVersion("$ACCOUNT-0")
+
+        app.reconnect()
+
+        assertSynced(2, START.mine())
+        assertStillSyncs()
+    }
+
+    @Test
     fun storesARepeatedAddWithItsRow() {
         val add = addAndChangeTwice()
 
@@ -988,7 +1001,8 @@ class RepeatedChangeTest {
         waitForRequest("c:{")
 
         push(add)
-        app.waitUntil("the add is applied again") { copy()?.first == 1 }
+        settle()
+        assertEquals("synced copy, row", (3 to THEIRS_TOO) to THEIRS_TOO.mine(), copy() to app.content(KEY))
         server.sendHeldChanges()
 
         assertSynced(4, THEIRS_TOO.mine())

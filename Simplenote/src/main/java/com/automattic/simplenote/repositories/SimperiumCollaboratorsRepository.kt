@@ -107,9 +107,12 @@ class SimperiumCollaboratorsRepository @Inject constructor(
     private suspend fun getNote(noteId: String) = withContext(ioDispatcher) {
         return@withContext try {
             val note = notesBucket.getNewest(noteId)
-            when (note.isDeleted) {
-                true -> Either.Left(CollaboratorsActionResult.NoteInTrash)
-                false -> Either.Right(note)
+            when {
+                // As one deleted on another device whose row a late save wrote again. A tag added to that row would
+                // send it as a new note, shared with that person.
+                note.isWithoutSyncedCopy -> Either.Left(CollaboratorsActionResult.NoteDeleted)
+                note.isDeleted -> Either.Left(CollaboratorsActionResult.NoteInTrash)
+                else -> Either.Right(note)
             }
         } catch (e: BucketObjectMissingException) {
             Either.Left(CollaboratorsActionResult.NoteDeleted)

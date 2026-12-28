@@ -8,17 +8,19 @@ import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getNewestOf
 import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.repositories.CollaboratorsActionResult
+import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
-import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider.BucketStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
@@ -233,6 +235,21 @@ class NoteWithoutSyncedCopyTest {
     }
 
     @Test
+    fun aRowWrittenAfterADeletionElsewhereIsDeletedToItsCollaborators() = runBlocking {
+        start()
+        val held = notes().getNewest(KEY)
+        deleteElsewhere()
+        app.waitUntil("the deletion is stored") { !rowExists() && !hasSyncedCopy() && !app.isWriting() }
+        saveLate(held)
+        app.waitUntil("the save is reported") { notes().getUnstored(KEY) == null }
+        val collaborators = SimperiumCollaboratorsRepository(notes(), Dispatchers.Unconfined)
+
+        val result = collaborators.addCollaborator(KEY, "them@example.com")
+
+        assertEquals(CollaboratorsActionResult.NoteDeleted, result)
+    }
+
+    @Test
     fun aRowDeleteThatRunsBeforeTheMarkLeavesNone() {
         start()
         val held = notes().getNewest(KEY)
@@ -296,6 +313,12 @@ class NoteWithoutSyncedCopyTest {
         }
         app = syncedApp()
         app.logIn(ACCOUNT)
+        // Simperium indexes the bucket again in every process and then reports INDEX, after which a note deleted here
+        // no longer counts as surely deleted.
+        Thread.getAllStackTraces().keys.filter { it.name == "note-reindexer" }.forEach {
+            it.join(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS))
+            check(!it.isAlive) { "Timed out waiting until the notes are indexed" }
+        }
         app.assertSyncedWith(ACCOUNT)
         // The download stores the note twice, and the second one can still be on its way.
         app.waitUntil("the download is stored") { !app.isWriting() }

@@ -252,6 +252,15 @@ class SyncedEditor {
         server.socket.receive("note", "c:" + JSONArray(made))
     }
 
+    /** As the server can around a reconnect: the change that [edit] makes on another device arrives twice. */
+    fun changeElsewhereAndSendItTwice(edit: (String) -> String) = server.onThread {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        data.put("content", edit(data.getString("content")))
+        val change = server.change(account, "note", KEY, data)
+        server.socket.receive("note", "c:" + JSONArray(listOf(change, change)))
+    }
+
     /**
      * Makes [edit] on another device and stops once the bucket has stored it merged, before the editor hears that it
      * has: what the main thread does next can come between the two.

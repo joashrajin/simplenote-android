@@ -141,6 +141,7 @@ class NoteEditorFragment :
     Fragment(),
     Bucket.OnBeforeUpdateObjectListener<Note>,
     Bucket.OnNetworkChangeListener<Note>,
+    Bucket.OnSyncObjectListener<Note>,
     NoteEditorStreams.ChangeListener,
     TextWatcher,
     OnTagAddedListener,
@@ -1000,8 +1001,9 @@ class NoteEditorFragment :
     private fun startHearingOfChanges() {
         mNoteEditorStreams!!.startChangeCollection(this)
         mNotesBucket.addOnBeforeUpdateObjectListener(this)
-        // Stays until the editor goes: a merge can finish after the editor has stopped hearing of changes.
+        // These stay until the editor goes: a merge can finish after the editor has stopped hearing of changes.
         mNotesBucket.addOnNetworkChangeListener(this)
+        mNotesBucket.addOnSyncObjectListener(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
     }
 
@@ -1417,7 +1419,7 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.stopChangeCollection()
         mNotesBucket.removeOnBeforeUpdateObjectListener(this)
         if (mMerge == null) {
-            mNotesBucket.removeOnNetworkChangeListener(this)
+            stopHearingOfMerges()
         }
         AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
         AppLog.add(Type.SCREEN, "Destroyed (NoteEditorFragment)")
@@ -3637,6 +3639,22 @@ class NoteEditorFragment :
         }
     }
 
+    /**
+     * Simperium is done with a change from another device. It stores nothing of one that it can't apply, such as one
+     * that came twice, and then only this ends the merge. On the thread that called [onBeforeUpdateObject].
+     */
+    override fun onSyncObject(bucket: Bucket<Note>?, key: String?) {
+        val merge = mMerge ?: return
+        if (key == merge.note.simperiumKey) {
+            runOnMainAndWait { finishMerge(merge) }
+        }
+    }
+
+    private fun stopHearingOfMerges() {
+        mNotesBucket.removeOnNetworkChangeListener(this)
+        mNotesBucket.removeOnSyncObjectListener(this)
+    }
+
     private fun runOnMainAndWait(action: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             action()
@@ -3684,7 +3702,7 @@ class NoteEditorFragment :
 
         val note = mNote
         if (!isAdded) {
-            mNotesBucket.removeOnNetworkChangeListener(this)
+            stopHearingOfMerges()
         } else if (merge.isUpdateWaiting && note != null && note.simperiumKey == merge.note.simperiumKey) {
             updateNote(note)
         }

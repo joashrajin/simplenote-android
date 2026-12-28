@@ -43,8 +43,22 @@ class HoldableDispatcher : CoroutineDispatcher() {
 
     val heldCount get() = held.size
 
+    private val runningHeld = ThreadLocal<Boolean>()
+
+    /** Whether the calling thread is running something that was held here. */
+    val isRunningHeld get() = runningHeld.get() == true
+
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        if (isHolding) held.add(block) else Dispatchers.IO.dispatch(context, block)
+        if (isHolding) held.add(marked(block)) else Dispatchers.IO.dispatch(context, block)
+    }
+
+    private fun marked(block: Runnable) = Runnable {
+        runningHeld.set(true)
+        try {
+            block.run()
+        } finally {
+            runningHeld.remove()
+        }
     }
 
     /** Runs what is held here, on the calling thread. */
@@ -360,15 +374,15 @@ class SyncedEditor {
 
     private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
-    /** Runs [action] once, right after the app next reads the note from its database. */
+    /** Runs [action] once, right after something [changesToEditor] held next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {
         val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
         var isArmed = true
         val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
         val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
             val result = method.invoke(store, *args.orEmpty())
-            // The action is for the app's read. On one of Simperium's threads it would end that thread.
-            if (isArmed && method.name == "get" && !Thread.currentThread().name.startsWith("simperium.")) {
+            // Simperium and the editor also read the note by themselves, on other threads and at other times.
+            if (isArmed && method.name == "get" && changesToEditor.isRunningHeld) {
                 isArmed = false
                 action()
             }

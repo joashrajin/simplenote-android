@@ -45,6 +45,7 @@ class SheetNavigationBarTest {
 
     @Before
     fun showThreeButtonNavigation() {
+        holdSheetAnimations()
         navigationBeforeTest = navigation("getNavigationBarBehavior")
         val threeButtons = systemUi().getField("THREE_BUTTON_NAVIGATION").apply { isAccessible = true }.get(null)
         navigation("setNavigationBarBehavior", requireNotNull(threeButtons))

@@ -414,8 +414,10 @@ class AnalyticsChoiceSyncTest {
     }
 
     private fun changeElsewhere(account: String, enabled: Any) {
-        // This device's own saves first: Simperium's pool may not have run them yet.
+        // This device's own changes first. Simperium's pool may not have saved them yet, and the server can have the
+        // first of two while the second still waits for the first one's answer.
         RobolectricTestSync.awaitQuiet()
+        app.waitUntil("the server has every change") { app.allWaitingChanges().isEmpty() }
         app.awaitChangeThread(Preferences.BUCKET_NAME)
         server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, enabled) })
     }

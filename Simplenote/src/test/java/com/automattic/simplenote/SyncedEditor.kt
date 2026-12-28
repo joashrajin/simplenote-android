@@ -346,6 +346,7 @@ class SyncedEditor {
         val isQueueEmpty = listOf("mRemoteQueue", "mLocalQueue").all {
             ReflectionHelpers.getField<Collection<Any>>(processor, it).isEmpty()
         }
+        wakeIfMissed(processor)
         return isQueueEmpty && ReflectionHelpers.getField<Map<Any, Any>>(processor, "mPendingChanges").isEmpty() &&
             notes.getAllUnstored().isEmpty() && isChangeThreadAsleep()
     }

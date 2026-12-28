@@ -1145,6 +1145,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private val logins = ConcurrentHashMap<String, Int>()
         private val threads = ConcurrentHashMap<String, String>()
 
+        // The channels that got what they had missed, or the start of a download, over this connection. Only the
+        // socket's thread uses it.
+        private val answered = HashSet<String>()
+
         @Volatile
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
@@ -1276,6 +1280,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             if (channelLogin == null) {
                 pass(message)
+                if (channel == HEARTBEAT_CHANNEL) wakeChangeThreads()
             } else if (channelLogin == login) {
                 val task = Task(channelLogin, isInPool = false, isFromServer = true)
                 runAs(task) { deliver(channel, message, channelLogin) }
@@ -1297,6 +1302,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 noteAnswers(thread.removePrefix(CHANGE_THREAD_PREFIX), command)
             }
 
+            if (command.startsWith(CHANGE_COMMAND) || command.startsWith(INDEX_COMMAND)) answered.add(channel)
+
             if (download == null) {
                 unsentMarker(thread, channelLogin)?.let { receive(thread, listOf(it)) }
             } else if (command.startsWith(CHANGE_COMMAND) && download.hold(command.removePrefix(CHANGE_COMMAND))) {
@@ -1304,6 +1311,22 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
 
             pass(message)
+        }
+
+        // Simperium's thread looks for changes and only then goes to wait, so it misses what arrives in between. A
+        // heartbeat is answered once nothing has come for ten seconds, when nothing else would wake it. A channel that
+        // has not been told what it missed must not send its changes yet.
+        private fun wakeChangeThreads() {
+            if (isClosed) return
+
+            threads.forEach { (channel, thread) ->
+                val hasIndex = (channels[thread] as? Channel)?.haveCompleteIndex() == true
+
+                // There is no complete index during a download.
+                if (hasIndex && channel in answered && logins[channel] == login) {
+                    receive(thread, emptyList())
+                }
+            }
         }
 
         private fun pass(message: String) {
@@ -1333,5 +1356,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // A minute, connected.
         private const val WAITS_FOR_ANSWER = 12
         private const val ENTITY_COMMAND = "e:"
+        private const val HEARTBEAT_CHANNEL = "h"
     }
 }

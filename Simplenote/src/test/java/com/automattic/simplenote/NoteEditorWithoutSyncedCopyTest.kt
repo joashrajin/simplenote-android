@@ -1,0 +1,111 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import com.automattic.simplenote.models.getNewest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+
+/** The editor on a note that has a row and no synced copy. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class NoteEditorWithoutSyncedCopyTest {
+    private val app = SyncedEditor()
+
+    @After
+    fun close() = app.close()
+
+    @Test
+    fun whatIsTypedIsStoredAndSentOnLeaving() {
+        openNoteWithoutSyncedCopy()
+
+        app.type(" typed")
+        app.destroy()
+
+        app.waitUntil("the text reaches the server") { app.serverContent() == "$NOTE typed" }
+        app.waitUntil("the text is stored") { app.storedContent() == "$NOTE typed" }
+    }
+
+    @Test
+    fun whatIsTypedIsAutosaved() {
+        openNoteWithoutSyncedCopy()
+
+        app.type(" typed")
+        app.idleFor(Duration.ofSeconds(5))
+
+        app.waitUntil("the text reaches the server") { app.serverContent() == "$NOTE typed" }
+    }
+
+    @Test
+    fun whatIsTypedOfflineIsSentOnReconnect() {
+        openNoteWithoutSyncedCopy()
+        app.disconnect()
+
+        app.type(" typed")
+        app.destroy()
+        app.waitUntil("the text is stored") { app.storedContent() == "$NOTE typed" }
+        assertNull(app.serverContent())
+        app.reconnect()
+
+        app.waitUntil("the text reaches the server") { app.serverContent() == "$NOTE typed" }
+    }
+
+    @Test
+    fun aSaveWhileAnotherDevicesDeletionIsBeingStoredDoesNotBringTheNoteBack() {
+        app.open(NOTE)
+        app.type(" typed")
+        val release = app.holdRowDeletes()
+
+        app.deleteElsewhere()
+        app.waitWithoutTheMainThread("the synced copy is gone") { !app.notes.containsKey(SyncedEditor.KEY) }
+        // Before the editor hears of the deletion, while the row is still there.
+        app.destroy()
+        release()
+
+        app.settle()
+        assertNull(app.serverContent())
+        assertNull(app.storedContent())
+    }
+
+    // The row that another device's change brings back after a deletion made here has lost its synced copy.
+    private fun openNoteWithoutSyncedCopy() {
+        app.openList("synced")
+        app.disconnect()
+        app.notes.getNewest(SyncedEditor.KEY).delete()
+        app.waitUntil("the row is deleted") { app.storedContent() == null }
+        app.changeWhileDisconnected { it.put("content", NOTE) }
+        app.reconnect()
+        app.waitUntil("the deletion is answered") {
+            app.serverContent() == null && !app.notes.containsKey(SyncedEditor.KEY)
+        }
+        app.settle()
+        // The list. destroy() closes only one screen, which is the editor's here.
+        app.controller.pause().stop().destroy()
+
+        val intent = Intent(app.application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, SyncedEditor.KEY)
+        app.controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        app.waitUntil("the editor shows the note") {
+            app.text() == NOTE && !ReflectionHelpers.getField<Boolean>(app.pane(), "mIsLoadingNote")
+        }
+        assertEquals(NOTE, app.text())
+    }
+
+    private companion object {
+        const val NOTE = "milk"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty("org.bouncycastle.bks.enable_v1", "true")
+        }
+    }
+}

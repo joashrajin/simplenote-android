@@ -254,6 +254,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // change was made from. Kept until the note has a later synced copy.
     private val ownChanges = ConcurrentHashMap<Pair<String, String>, ConcurrentHashMap<Int, Int>>()
 
+    // The notes whose synced copy a deletion from the server has taken, see [isDeletedByServer].
+    private val deletedByServer = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    // The note whose deletion made here the server has just answered, on the thread that stores the answer.
+    private val answeredDeletion = ThreadLocal<String>()
+
     // The synced copy that the last one from the server replaced, on the thread that stores it.
     private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
 
@@ -451,6 +457,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             behind.clear()
             catchingUp.clear()
             ownChanges.clear()
+            deletedByServer.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
             synchronized(localChanges) { localChanges.values.forEach { it.message = null } }
@@ -482,6 +489,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             ] = localChange.sentAgainst
         }
     }
+
+    override fun isDeletedByServer(key: String): Boolean = key in deletedByServer
 
     // Without room the note stays with the caller's own save, which follows.
     override fun store(bucket: Bucket<Note>, note: Note) {
@@ -633,6 +642,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 change.incrementRetryCount()
             }
 
+            if (change.operation == Change.OPERATION_REMOVE) answeredDeletion.set(change.key)
             forget(change)
             // A row that stays is sent again after a restart, and the server knows it has it.
             keepingGoing { queue.onAcknowledgeChange(change) }
@@ -759,6 +769,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
             currentTask.get()?.isDownload = true
             if (ghost != null) noteApplied(ghost)
+            answeredDeletion.remove()
+            if (ghost != null && bucket?.name == Note.BUCKET_NAME) deletedByServer.remove(ghost.simperiumKey)
             writeUnlessLoggedOut {
                 // Version 0 is that of a new entity, which is created here.
                 if (ghost != null && ghost.version > 0 && isServerWrite()) {
@@ -784,6 +796,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
+            if (bucket?.name == Note.BUCKET_NAME && key != null && isServerWrite()) {
+                // The answer to a deletion made here has no row to delete. Marked before the synced copy goes, so that
+                // no read finds the row with neither.
+                if (answeredDeletion.get() != key) deletedByServer.add(key)
+                answeredDeletion.remove()
+            }
             if (key != null) {
                 noteDropped(key)
                 // A note made again under this key counts its versions from the start.

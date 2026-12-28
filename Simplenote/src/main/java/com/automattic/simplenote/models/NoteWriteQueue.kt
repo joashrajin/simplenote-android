@@ -45,6 +45,12 @@ interface ChangeThreadWrites {
      * synced copy of that may not be stored. Null otherwise.
      */
     fun sourceOfOwnChange(bucket: Bucket<Note>, key: String, version: Int): Int?
+
+    /**
+     * Whether a deletion from the server has taken the synced copy of [key]. The row is deleted on another thread, so
+     * it can still be there.
+     */
+    fun isDeletedByServer(key: String): Boolean
 }
 
 /**
@@ -257,6 +263,9 @@ class NoteWriteQueue private constructor(
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
     internal fun hasDeleted(key: String): Boolean =
         synchronized(lock) { key in deletedKeys && key !in keysBeforeIndex }
+
+    /** See [ChangeThreadWrites.isDeletedByServer]. */
+    internal fun isDeletedByServer(key: String): Boolean = changeThreadWrites?.isDeletedByServer(key) == true
 
     internal fun save(note: Note) {
         val key = note.simperiumKey
@@ -690,7 +699,24 @@ fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -
 @Throws(BucketObjectMissingException::class)
 fun Bucket<Note>.getNewest(key: String): Note =
     // The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
-    getUnstored(key) ?: nullIfTooLong { get(key) } ?: throw BucketObjectMissingException()
+    getUnstored(key) ?: nullIfTooLong { getStored(key) } ?: throw BucketObjectMissingException()
+
+/**
+ * The note's stored copy, or null if there is none. The bucket doesn't give a note that has no synced copy, so [readRow]
+ * reads that one, unless the note was deleted: then its row can still be on the way out.
+ */
+internal fun Bucket<Note>.getStored(key: String, readRow: (String) -> Note? = { readStored(it) }): Note? = try {
+    get(key)
+} catch (_: BucketObjectMissingException) {
+    val isDeleted = hasDeleted(key) || (schema as? Note.Schema)?.writeQueue?.isDeletedByServer(key) == true
+    if (isDeleted) null else readRow(key)
+}
+
+private fun Bucket<Note>.readStored(key: String): Note? {
+    // A bucket doesn't give its database, and its cursors do. One that isn't read runs no query.
+    val database = query()?.execute()?.use { it.database() } ?: return null
+    return getIfStored(database, key)
+}
 
 /** Whether [isWanted] is true for a note the query finds, or for one since a save that isn't stored yet. */
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {

@@ -23,6 +23,7 @@ import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.TestBucket
 import com.simperium.Simperium
+import com.simperium.android.GuardedAndroidClient
 import com.simperium.client.Bucket
 import dagger.Module
 import dagger.Provides
@@ -81,6 +82,14 @@ object TestDataModule {
     @Singleton
     fun providesSimperium(@ApplicationContext context: Context): Simperium =
         Simperium.newClient(BuildConfig.SIMPERIUM_APP_ID, BuildConfig.SIMPERIUM_APP_KEY, context)
+
+    // Only the Simplenote application's injector asks for it, and these tests run HiltTestApplication.
+    @Provides
+    @Singleton
+    fun providesSimperiumClient(
+        @ApplicationContext context: Context,
+        backgroundWrites: BackgroundWrites,
+    ): GuardedAndroidClient = DataModule.providesSimperiumClient(context, backgroundWrites)
 
     @Provides
     @Singleton

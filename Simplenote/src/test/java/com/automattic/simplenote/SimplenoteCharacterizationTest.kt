@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
+import android.os.CancellationSignal
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.PreferenceManager
@@ -16,6 +17,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
+import com.simperium.android.DatabaseMaintenance
 import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.User
@@ -380,6 +382,7 @@ class SimplenoteCharacterizationTest {
         checkNotNull(Simplenote::class.java.superclass).getDeclaredField("injected")
             .apply { isAccessible = true }
             .setBoolean(app, true)
+        app.databaseMaintenance = mock<DatabaseMaintenance> { on { onHidden() } doReturn CancellationSignal() }
         return app
     }
 

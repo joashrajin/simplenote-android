@@ -37,6 +37,9 @@ import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
@@ -53,6 +56,18 @@ internal fun <T> storingAtOnce(action: () -> T): T {
         action()
     } finally {
         isStoringAtOnce.remove()
+    }
+}
+
+private val isSavingInOrder = ThreadLocal<Boolean>()
+
+/** Has [save] written after the saves made this way before it. Simperium's pool writes any two in either order. */
+internal fun savingInOrder(save: () -> Unit) {
+    isSavingInOrder.set(true)
+    try {
+        save()
+    } finally {
+        isSavingInOrder.remove()
     }
 }
 
@@ -582,10 +597,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
     }.also { changeQueue = queue }
 
+    // One thread, which ends when nothing is left for it.
+    private val inOrderPool by lazy {
+        ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, LinkedBlockingQueue()).apply { allowCoreThreadTimeOut(true) }
+    }
+
     internal fun guard(executor: Executor) = Executor { runnable ->
         // What a task hands over belongs to the task's login.
         val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
         val isAtOnce = isStoringAtOnce.get() == true
+        val pool = if (isSavingInOrder.get() == true) inOrderPool else executor
         val run = Runnable {
             try {
                 runAs(task) { runnable.run() }
@@ -598,7 +619,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
         }
 
-        if (isAtOnce) run.run() else executor.execute(run)
+        if (isAtOnce) run.run() else pool.execute(run)
     }
 
     internal fun <T : Syncable> guard(store: BucketStore<T>, name: String = ""): BucketStore<T> =

@@ -31,6 +31,7 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -402,6 +403,28 @@ class SyncedEditor {
         }
         ReflectionHelpers.setField(notes, "mStorage", held)
         return { released.countDown() }
+    }
+
+    /** Keeps the bucket from deleting rows, until the returned function runs. */
+    fun holdRowDeletes(): () -> Unit {
+        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
+        val released = CountDownLatch(1)
+        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
+        val held = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
+            if (method.name == "delete") released.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+            method.invoke(store, *args.orEmpty())
+        }
+        ReflectionHelpers.setField(notes, "mStorage", held)
+        return { released.countDown() }
+    }
+
+    /** For what must be seen before the main looper runs what was posted to it. */
+    fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting until $what" }
+            Thread.sleep(10)
+        }
     }
 
     fun idle() = shadowOf(Looper.getMainLooper()).idle()

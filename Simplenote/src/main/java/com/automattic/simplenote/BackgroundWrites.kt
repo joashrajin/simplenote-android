@@ -156,14 +156,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     /** The server's answer to a change of [key] that couldn't be applied: [message] has the note as of [version]. */
-    private class EntityAnswer(
-        val bucketName: String,
-        val key: String,
-        val version: Int,
-        private val message: String,
-        val dropped: List<LocalChange>,
-        val lock: Any,
-    ) {
+    private class EntityAnswer(val asked: Rejected, val version: Int, private val message: String, val lock: Any) {
+        val bucketName = asked.bucketName
+        val key = asked.key
+
         // Nothing of it is stored.
         var isLeftOut = false
 
@@ -176,8 +172,18 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         fun isFor(bucketName: String, key: String) = bucketName == this.bucketName && key == this.key
     }
 
-    /** A version that Simperium asked for, and the changes of the note that it dropped then. */
-    private class Rejected(val request: String, val bucketName: String, val key: String, var dropped: List<LocalChange>)
+    /**
+     * A version that Simperium asked for, the changes of the note that it dropped then, the version of the synced copy
+     * then, and whether the note had a row.
+     */
+    private class Rejected(
+        val request: String,
+        val bucketName: String,
+        val key: String,
+        var dropped: List<LocalChange>,
+        val copyVersion: Int,
+        val hadRow: Boolean,
+    )
 
     /** [version] is the change version that the server's list of missed changes ends at, once that is in. */
     private class CatchUp {
@@ -721,6 +727,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
      */
     private fun store(answer: EntityAnswer, task: Runnable) {
         val channel = channels[CHANGE_THREAD_PREFIX + answer.bucketName] as? Channel
+        // Looked at before the task, which can put back the row of a note that was deleted here.
+        val isMadeAgain = isMadeAgain(answer.asked)
         answer.isLeftOut = isOvertaken(answer, channel)
 
         // A download counts what its task was given, so that runs too, and writes nothing.
@@ -733,7 +741,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
         }
 
-        queueAgain(answer.bucketName, answer.key, answer.dropped)
+        queueAgain(answer.asked, isMadeAgain)
     }
 
     // Behind the synced copy, or at its version with a row that only the task could take something from. A row that a
@@ -742,7 +750,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val synced = ghostVersion(answer.bucketName, answer.key)
         if (answer.version != synced) return answer.version < synced
 
-        val isDeleted = answer.dropped.lastOrNull()?.change?.isRemoveOperation == true
+        val isDeleted = answer.asked.dropped.lastOrNull()?.change?.isRemoveOperation == true
 
         return isDeleted || entity(channel, answer.key) != null &&
             unwrittenRows?.get(answer.bucketName, answer.key) != synced
@@ -754,24 +762,36 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         null
     }
 
+    // A row that wasn't there then, or a synced copy that counts from the start again.
+    private fun isMadeAgain(asked: Rejected): Boolean =
+        !asked.hadRow && hasRow(asked.bucketName, asked.key) ||
+            ghostVersion(asked.bucketName, asked.key) < asked.copyVersion
+
     /**
-     * Puts back what Simperium took off its queue when it couldn't apply a change of [key], as far as there is still
-     * something to send. [dropped] is what waited then, the newest last.
+     * Puts back what Simperium took off its queue when it couldn't apply the change that [asked] is for, as far as there
+     * is still something to send. A deletion made since goes out by itself, with nothing after it, and one that was
+     * dropped isn't for a note that [isMadeAgain] under its key.
      */
-    private fun queueAgain(bucketName: String, key: String, dropped: List<LocalChange>) {
+    private fun queueAgain(asked: Rejected, isMadeAgain: Boolean) {
+        val bucketName = asked.bucketName
+        val key = asked.key
         val channel = channels[CHANGE_THREAD_PREFIX + bucketName] as? Channel ?: return
         // What was sent is still in Simperium's list of those, and is answered.
-        val unsent = dropped.filter { !it.isSent && it.login == login }
+        val unsent = asked.dropped.filter { !it.isSent && it.login == login }
         val isDeletion = unsent.lastOrNull()?.change?.isRemoveOperation == true
+        val isDeletionWaiting = localChangesOf(bucketName).any {
+            it.change.key == key && it.login == login && it.change.isRemoveOperation && it !in unsent
+        }
         val entity = entity(channel, key)
         // A note without a row has been deleted since, or can't be read. What was dropped stays stored then.
-        if (!isDeletion && entity == null) return
+        if (!isDeletion && !isDeletionWaiting && entity == null) return
 
         unsent.forEach {
             forget(it.change)
             keepingGoing { changeQueue?.onDequeueChange(it.change) }
         }
 
+        if (isDeletionWaiting || isDeletion && isMadeAgain) return
         if (isDeletion) {
             channel.queueLocalDeletion(DeletedEntity(key))
         } else if (unsent.isNotEmpty() || entity?.isModified == true) {
@@ -1547,7 +1567,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val key = request.substringAfter(':').removePrefix(ENTITY_COMMAND).substringBeforeLast('.')
             val bucketName = thread.removePrefix(CHANGE_THREAD_PREFIX)
             val waiting = waitingChangesOf(bucketName).filter { it.change.key == key }
-            synchronized(rejected) { rejected.add(Rejected(request, bucketName, key, waiting)) }
+            val asked =
+                Rejected(request, bucketName, key, waiting, ghostVersion(bucketName, key), hasRow(bucketName, key))
+            synchronized(rejected) { rejected.add(asked) }
         }
 
         /**
@@ -1564,9 +1586,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             } ?: return null
             val version = request.substringAfterLast('.').toIntOrNull() ?: return null
             val lock = changeLocks[asked.bucketName] ?: return null
-            val entityAnswer = EntityAnswer(asked.bucketName, asked.key, version, answer, asked.dropped, lock)
+            val entityAnswer = EntityAnswer(asked, version, answer, lock)
 
-            if (entityAnswer.ghost == null) queueAgain(asked.bucketName, asked.key, asked.dropped)
+            // Not in the middle of what the change thread applies, which can make the note again.
+            if (entityAnswer.ghost == null) synchronized(lock) { queueAgain(asked, isMadeAgain(asked)) }
 
             return entityAnswer.takeIf { it.ghost != null }
         }
@@ -1577,7 +1600,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val answerless = synchronized(rejected) {
                 unanswered.filter { it.bucketName == bucketName && rejected.remove(it) }
             }
-            answerless.forEach { queueAgain(it.bucketName, it.key, it.dropped) }
+            val lock = changeLocks[bucketName] ?: return
+            synchronized(lock) { answerless.forEach { queueAgain(it, isMadeAgain(it)) } }
         }
 
         // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on

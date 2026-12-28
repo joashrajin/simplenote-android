@@ -160,6 +160,48 @@ class RepeatedChangeTest {
     }
 
     @Test
+    fun keepsANoteMadeAgainElsewhereWhileItsDeletionWaited() {
+        startWithTheNote()
+        app.disconnect()
+        note().get(KEY).delete()
+        app.waitUntil("the note is deleted") { app.content(KEY) == null && app.queuedChanges("note").size == 1 }
+        server.await {
+            val account = server.account(ACCOUNT)
+            server.change(account, "note", KEY, null)
+            server.change(account, "note", KEY, emptyNote().put("content", THEIRS))
+        }
+        server.requests.clear()
+
+        app.reconnect()
+        waitForRequest("e:$KEY.")
+
+        assertSynced(1, THEIRS)
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsADeletionMadeWhileADroppedEditWaitedForItsAnswer() {
+        startWithTheNote()
+        server.holdsChanges = true
+        edit(START.mine())
+        waitForRequest("c:{")
+        edit(START.mine() + "more\n")
+        val (first) = elsewhere(THEIRS)
+        server.holdsEntities = true
+        push(first, first)
+        waitForRequest("e:$KEY.2")
+
+        note().get(KEY).delete()
+        app.waitUntil("the deletion waits") { app.queuedChanges("note").any { it.isRemoveOperation } }
+        server.sendHeldEntities()
+        settle()
+        server.sendHeldChanges()
+
+        app.waitUntil("the note is deleted on the server") { serverNote() == null }
+        app.waitUntil("nothing waits") { isNothingWaiting() }
+    }
+
+    @Test
     fun givesHistoryItsVersionsMeanwhile() {
         startWithTheNote()
         app.disconnect()

@@ -2,10 +2,14 @@ package com.automattic.simplenote
 
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getNewest
 import com.simperium.android.PersistentStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.BeforeClass
 import org.junit.Test
@@ -14,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
 
 /** The editor on a note that has a row and no synced copy. */
@@ -98,13 +103,97 @@ class NoteEditorWithoutSyncedCopyTest {
         assertEquals(listOf("$NOTE typed"), app.otherNotes())
     }
 
-    private fun hasRow(): Boolean {
+    // updateNote reads the note again only after a merge that was stored.
+    @Test
+    fun anUpdateDoesNotTakeARowWrittenAfterAnotherDevicesDeletion() {
+        app.open(NOTE)
+        val held = app.notes.get(SyncedEditor.KEY)
+        deleteElsewhereAndSaveLate(held)
+        ReflectionHelpers.setField(app.pane(), "mHasStoredMerge", true)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(app.pane(), "updateNote", ClassParameter.from(Note::class.java, held))
+
+        app.settle()
+        assertNull(app.serverContent())
+    }
+
+    @Test
+    fun aRemoteChangeReadAfterTheDeletionIsNotTaken() {
+        app.open(NOTE)
+        val held = app.notes.get(SyncedEditor.KEY)
+        deleteElsewhereAndSaveLate(held)
+
+        // The read for a change that came before the deletion, which finds the row.
+        app.pane().onNoteModifiedRemotely(app.notes.getNewest(SyncedEditor.KEY))
+
+        app.settle()
+        assertNull(app.serverContent())
+    }
+
+    @Test
+    fun comingBackToARowThatHasLostItsSyncedCopyClosesTheEditor() {
+        app.open(NOTE)
+        // As when the editor missed the deletion.
+        dropSyncedCopy()
+
+        ReflectionHelpers.callInstanceMethod<Unit>(app.pane(), "showNoteChangedWhileAway")
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+    }
+
+    @Test
+    fun aRowWrittenAfterAnotherDevicesDeletionIsNotTakenForTheKeptEdits() {
+        app.open(NOTE)
+        val held = app.notes.get(SyncedEditor.KEY)
+        ReflectionHelpers.setField(app.pane(), "mKeptEditsKey", SyncedEditor.KEY)
+        assertNotNull(findKeptEdits())
+
+        deleteElsewhereAndSaveLate(held)
+
+        assertNull(findKeptEdits())
+    }
+
+    @Test
+    fun aMergeDoesNotSaveARowThatHasLostItsSyncedCopy() {
+        app.open(NOTE)
+        app.changeElsewhereUpToTheStore { "$it and eggs" }
+        // As when the bucket couldn't merge, which is when the stored copy is the one saved.
+        val merge = ReflectionHelpers.getField<Any>(app.pane(), "mMerge")
+        ReflectionHelpers.getField<Note>(merge, "note").isMerged = false
+        dropSyncedCopy()
+
+        app.settle()
+
+        // A save of the row would have given it a new synced copy, and sent it as a new note.
+        assertFalse(app.notes.containsKey(SyncedEditor.KEY))
+    }
+
+    private fun dropSyncedCopy() =
+        database().execSQL("DELETE FROM ghosts WHERE bucketName = 'note' AND simperiumKey = '${SyncedEditor.KEY}'")
+
+    private fun findKeptEdits(): Note? = ReflectionHelpers.callInstanceMethod(app.pane(), "findKeptEdits")
+
+    private fun deleteElsewhereAndSaveLate(held: Note) {
+        app.deleteElsewhere()
+        app.waitWithoutTheMainThread("the note is deleted") {
+            !app.notes.containsKey(SyncedEditor.KEY) && !hasRow()
+        }
+        held.save()
+        // Until it is reported, a read gets the queued copy and not the row.
+        app.waitWithoutTheMainThread("the row is written") {
+            hasRow() && app.notes.getAllUnstored().isEmpty()
+        }
+    }
+
+    private fun hasRow(): Boolean = database()
+        .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", SyncedEditor.KEY))
+        .use { it.moveToFirst() }
+
+    private fun database(): SQLiteDatabase {
         val guarded = ReflectionHelpers.getField<Any>(app.notes, "mStorage")
         val dataStore = ReflectionHelpers.getField<Any>(guarded, "\$\$delegate_0")
         val store = ReflectionHelpers.getField<PersistentStore>(dataStore, "this\$0")
-        return ReflectionHelpers.getField<SQLiteDatabase>(store, "mDatabase")
-            .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", SyncedEditor.KEY))
-            .use { it.moveToFirst() }
+        return ReflectionHelpers.getField(store, "mDatabase")
     }
 
     // The row that another device's change brings back after a deletion made here has lost its synced copy.

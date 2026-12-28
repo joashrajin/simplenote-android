@@ -778,7 +778,7 @@ fun Bucket<Note>.changeNotes(
         }
 
         val newest = try {
-            getNewest(note.simperiumKey)
+            getNewestOf(note)
         } catch (_: BucketObjectMissingException) {
             note.takeIf { it.simperiumKey in keysWithoutGhost }
         }

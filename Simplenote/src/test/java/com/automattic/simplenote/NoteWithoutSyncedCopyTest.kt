@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteFullException
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getNewestOf
 import com.automattic.simplenote.models.getUnstored
@@ -196,6 +197,42 @@ class NoteWithoutSyncedCopyTest {
     }
 
     @Test
+    fun aChangeToManyNotesLeavesOutARowWrittenAfterADeletionElsewhere() {
+        server.await { server.change(server.account(ACCOUNT), "note", OTHER, JSONObject().put("content", "synced")) }
+        start()
+        val held = listOf(KEY, OTHER).associateWith { notes().getNewest(it) }
+        val changed = mutableListOf<String>()
+
+        // Every note is read before the first change. The other one is deleted elsewhere, and saved late, in that.
+        notes().changeNotes(notes().query(), includeUnstored = false, isWanted = { true }) { note ->
+            changed.add(note.simperiumKey)
+            if (changed.size == 1) {
+                val other = held.keys.single { it != note.simperiumKey }
+                push(null, other)
+                app.waitUntil("the deletion is stored") {
+                    !rowExists(other) && !hasSyncedCopy(other) && !app.isWriting()
+                }
+                saveLate(held.getValue(other))
+            }
+        }
+
+        assertEquals(1, changed.size)
+    }
+
+    @Test
+    fun aChangeToManyNotesTakesOneWithoutASyncedCopy() {
+        start()
+        dropSyncedCopy()
+        val changed = mutableListOf<String>()
+
+        notes().changeNotes(notes().query(), includeUnstored = false, isWanted = { true }) {
+            changed.add(it.simperiumKey)
+        }
+
+        assertEquals(listOf(KEY), changed)
+    }
+
+    @Test
     fun aRowDeleteThatRunsBeforeTheMarkLeavesNone() {
         start()
         val held = notes().getNewest(KEY)
@@ -326,7 +363,7 @@ class NoteWithoutSyncedCopyTest {
     private fun saveLate(held: Note) {
         held.content = "late"
         held.save()
-        app.waitUntil("the row is written") { rowExists() }
+        app.waitUntil("the row is written") { rowExists(held.simperiumKey) }
         app.waitUntil("the save is over") { !app.isWriting() }
     }
 
@@ -337,12 +374,12 @@ class NoteWithoutSyncedCopyTest {
     private fun dropSyncedCopy() =
         app.execSql("DELETE FROM ghosts WHERE bucketName = 'note' AND simperiumKey = '$KEY'")
 
-    private fun rowExists() = app.database
-        .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", KEY))
+    private fun rowExists(key: String = KEY) = app.database
+        .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", key))
         .use { it.moveToFirst() }
 
-    private fun hasSyncedCopy() = app.database
-        .rawQuery("SELECT 1 FROM ghosts WHERE bucketName = ? AND simperiumKey = ?", arrayOf("note", KEY))
+    private fun hasSyncedCopy(key: String = KEY) = app.database
+        .rawQuery("SELECT 1 FROM ghosts WHERE bucketName = ? AND simperiumKey = ?", arrayOf("note", key))
         .use { it.moveToFirst() }
 
     private fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) {
@@ -353,8 +390,8 @@ class NoteWithoutSyncedCopyTest {
         }
     }
 
-    private fun push(data: JSONObject?) {
-        val change = server.await { server.change(server.account(ACCOUNT), "note", KEY, data) }
+    private fun push(data: JSONObject?, key: String = KEY) {
+        val change = server.await { server.change(server.account(ACCOUNT), "note", key, data) }
         server.push(server.account(ACCOUNT), "note", change)
     }
 
@@ -371,6 +408,7 @@ class NoteWithoutSyncedCopyTest {
     private companion object {
         const val ACCOUNT = "me"
         const val KEY = "typed"
+        const val OTHER = "other"
         const val TIMEOUT_SECONDS = 30L
 
         @JvmStatic

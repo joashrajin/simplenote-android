@@ -31,6 +31,7 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -51,6 +52,7 @@ import java.text.ParseException
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -62,6 +64,7 @@ class SimperiumNotesRepository @Inject constructor(
     private val searchDatabase: NoteSearchDatabase = NoteSearchDatabase { null },
 ) : NotesRepository {
     private val previewWrites = Mutex()
+    private val unfinishedWrites = AtomicInteger()
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
@@ -348,7 +351,22 @@ class SimperiumNotesRepository @Inject constructor(
         return note?.takeUnless { notesBucket.hasDeleted(key) }
     }
 
-    override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {
+    override fun hasUnfinishedWrites(): Boolean = unfinishedWrites.get() > 0
+
+    // A write counts from its call until its caller goes on, so also before it gets to the thread it saves on.
+    private inline fun <T> counted(write: () -> T): T {
+        unfinishedWrites.incrementAndGet()
+        return try {
+            write()
+        } finally {
+            unfinishedWrites.decrementAndGet()
+        }
+    }
+
+    private suspend fun <T> write(block: suspend CoroutineScope.() -> T): T =
+        counted { withContext(ioDispatcher, block) }
+
+    override suspend fun createNote(content: String, key: String?): Note = write {
         val note = if (key == null) notesBucket.newObject() else notesBucket.newObject(key)
         note.creationDate = Calendar.getInstance()
         note.modificationDate = note.creationDate
@@ -361,7 +379,7 @@ class SimperiumNotesRepository @Inject constructor(
         note
     }
 
-    override suspend fun saveNote(note: Note) = withContext(ioDispatcher) {
+    override suspend fun saveNote(note: Note) = write {
         note.save()
     }
 
@@ -388,7 +406,7 @@ class SimperiumNotesRepository @Inject constructor(
         return notes.any { it.simperiumKey in unsaved }
     }
 
-    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = write {
         keys.mapNotNull { key ->
             getOrSkip(key)?.also { note ->
                 if (note.isDeleted != trashed) {
@@ -421,7 +439,7 @@ class SimperiumNotesRepository @Inject constructor(
         Unit
     }
 
-    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = write {
         keys.mapNotNull { key ->
             getOrSkip(key)?.also { note ->
                 if (note.isPinned != pinned) {
@@ -442,19 +460,21 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // One at a time and in order, so that each call compares with what the one before it saved.
-    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = previewWrites.withLock {
-        withContext(ioDispatcher) {
-            getOrSkip(key)?.also { note ->
-                // Only a Markdown note has a Preview page to remember.
-                if (note.isPreviewEnabled != enabled && (!enabled || note.isMarkdownEnabled)) {
-                    note.isPreviewEnabled = enabled
-                    note.save()
+    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = counted {
+        previewWrites.withLock {
+            withContext(ioDispatcher) {
+                getOrSkip(key)?.also { note ->
+                    // Only a Markdown note has a Preview page to remember.
+                    if (note.isPreviewEnabled != enabled && (!enabled || note.isMarkdownEnabled)) {
+                        note.isPreviewEnabled = enabled
+                        note.save()
+                    }
                 }
             }
         }
     }
 
-    override suspend fun setPublished(key: String, published: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setPublished(key: String, published: Boolean) = write {
         getOrSkip(key)?.also { note ->
             note.isPublished = published
             note.save()

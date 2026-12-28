@@ -317,6 +317,12 @@ class SyncedEditor {
         }
     }
 
+    /** Until a change is sent and the change thread sleeps again: Simperium can miss what arrives as it does. */
+    fun waitUntilSent() = waitUntil("the change is sent") {
+        ReflectionHelpers.getField<Map<Any, Any>>(changeProcessor(), "mPendingChanges").isNotEmpty() &&
+            isChangeThreadAsleep()
+    }
+
     /** Lets everything run: the editor hears of changes, autosaves and sends, and the server answers. */
     fun settle() {
         changesToEditor.release()
@@ -340,6 +346,7 @@ class SyncedEditor {
         val isQueueEmpty = listOf("mRemoteQueue", "mLocalQueue").all {
             ReflectionHelpers.getField<Collection<Any>>(processor, it).isEmpty()
         }
+        wakeIfMissed(processor)
         return isQueueEmpty && ReflectionHelpers.getField<Map<Any, Any>>(processor, "mPendingChanges").isEmpty() &&
             notes.getAllUnstored().isEmpty() && isChangeThreadAsleep()
     }
@@ -351,11 +358,7 @@ class SyncedEditor {
 
     private fun changeThread(): Thread? = ReflectionHelpers.getField(changeProcessor(), "mThread")
 
-    private fun isChangeThreadAsleep(): Boolean {
-        val thread = changeThread() ?: return true
-        return thread.state == Thread.State.WAITING &&
-            thread.stackTrace.none { it.className == FutureTask::class.java.name }
-    }
+    private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
     /** Runs [action] once, right after the app next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {
@@ -364,7 +367,8 @@ class SyncedEditor {
         val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
         val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
             val result = method.invoke(store, *args.orEmpty())
-            if (isArmed && method.name == "get") {
+            // The action is for the app's read. On one of Simperium's threads it would end that thread.
+            if (isArmed && method.name == "get" && !Thread.currentThread().name.startsWith("simperium.")) {
                 isArmed = false
                 action()
             }

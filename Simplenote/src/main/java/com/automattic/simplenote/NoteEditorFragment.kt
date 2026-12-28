@@ -1076,7 +1076,7 @@ class NoteEditorFragment :
         }
 
         val note = readSettingsChangedElsewhere(openNote)
-        updateShareSheet()
+        updateSheets()
 
         if (note.isMarkdownEnabled != mIsMarkdownEnabled) {
             mIsMarkdownEnabled = note.isMarkdownEnabled
@@ -2210,11 +2210,16 @@ class NoteEditorFragment :
 
     // An editor that was rebuilt has no note yet. Its sheets were rebuilt too, and stay for the note they are about.
     private fun isLeavingNoteOfSheets(nextNoteKey: String?): Boolean =
-        listOfNotNull(mNote?.simperiumKey, mShareSheetNoteKey, historyViewModel?.noteKey).any { it != nextNoteKey }
+        listOfNotNull(
+            mNote?.simperiumKey,
+            mShareSheetNoteKey,
+            historyViewModel?.noteKey,
+            findInfoBottomSheet()?.shownNoteKey,
+        ).any { it != nextNoteKey }
 
     /**
-     * Closes the history and share sheets before the pane shows another note or none. Each sheet was opened for
-     * the note the pane showed then, and must not restore a revision into, publish or share a different one.
+     * Closes the history, share and info sheets before the pane shows another note or none. Each sheet was opened
+     * for the note the pane showed then, and must not describe, restore into, publish or share a different one.
      * Returns true if this ended a History preview, after which the note being left must not be saved.
      */
     private fun closeSheetsBeforeNoteChange(): Boolean {
@@ -2225,6 +2230,7 @@ class NoteEditorFragment :
         closeHistory()
         mShareSheetNoteKey = null
         findShareBottomSheet()?.takeIf { it.isAdded }?.dismissAllowingStateLoss()
+        findInfoBottomSheet()?.takeIf { it.isAdded }?.dismissAllowingStateLoss()
         // As onPause does: a publish still waiting for its confirmation must not flip the next note's flag.
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
         // Nor may its snackbars report on, undo or retry for the next note.
@@ -2324,7 +2330,7 @@ class NoteEditorFragment :
 
     // This editor goes and the activity stays. Nothing would answer a sheet left open over the next screen.
     private fun dismissSheetsWithoutEditor() {
-        listOf(HistoryBottomSheetDialog.TAG, ShareBottomSheetDialog.TAG).forEach { tag ->
+        listOf(HistoryBottomSheetDialog.TAG, InfoBottomSheetDialog.TAG, ShareBottomSheetDialog.TAG).forEach { tag ->
             (parentFragmentManager.findFragmentByTag(tag) as? BottomSheetDialogBase)?.dismissAllowingStateLoss()
         }
     }
@@ -2373,6 +2379,7 @@ class NoteEditorFragment :
 
                 // Update overflow popup menu.
                 requireActivity().invalidateOptionsMenu()
+                findInfoBottomSheet()?.update(mNote!!)
             }
 
             afterTextChanged(contentEditText.text)
@@ -2762,8 +2769,9 @@ class NoteEditorFragment :
         return key != null && key == mNote?.simperiumKey
     }
 
-    private fun updateShareSheet() {
+    private fun updateSheets() {
         val note = mNote ?: return
+        findInfoBottomSheet()?.update(note)
 
         if (mShareSheetNoteKey == note.simperiumKey) {
             findShareBottomSheet()?.updatePublishedState(note.isPublished, note.publishedUrl)
@@ -3537,7 +3545,7 @@ class NoteEditorFragment :
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
         updateNote(refreshed)
-        updateShareSheet()
+        updateSheets()
         updatePublishedState(true)
     }
 
@@ -3686,13 +3694,14 @@ class NoteEditorFragment :
 
         // Read before the note takes anything more, which sets it.
         val isMerged = merge.note.isMerged
-        val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, stored)
+        val base = merge.note.mergedAgainst ?: merge.ghost
+        val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, base, stored)
         // Null if what was typed doesn't fit, and then it goes to a new note.
         val content = if (isMerged) {
             // The bucket merges character by character, which can put words into the middle of other words. For a
             // merge that ends here its text isn't used: the two sides are merged again, or the note takes the other's.
             val theirs = merge.note.syncedGhost.content
-            val merged = carryEdits(merge.ghost.content, merge.content, theirs)
+            val merged = carryEdits(base.content, merge.content, theirs)
             note.content = theirs
             merged?.let { carryEdits(merge.editorContent, typed, it) }
         } else {
@@ -3734,8 +3743,8 @@ class NoteEditorFragment :
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.
-    private fun withRemoteChange(merge: Merge, stored: Note): Note {
-        val before = merge.ghost?.diffableValue ?: JSONObject()
+    private fun withRemoteChange(merge: Merge, base: Ghost?, stored: Note): Note {
+        val before = base?.diffableValue ?: JSONObject()
         val after = merge.note.syncedGhost?.diffableValue ?: return stored
         putChanges(stored, before, after)
         return stored
@@ -3934,7 +3943,7 @@ class NoteEditorFragment :
         mTwoPaneFindController?.onNoteLoaded()
         mIsLoadingNote = false
 
-        updateShareSheet()
+        updateSheets()
         reloadHistoryOfRebuiltSheet()
 
         // A change stored after this note was read and before the editor heard of changes is reported by nothing.

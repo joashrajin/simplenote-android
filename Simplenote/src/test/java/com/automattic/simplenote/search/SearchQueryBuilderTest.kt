@@ -62,6 +62,26 @@ class SearchQueryBuilderTest {
         "preview",
     )
 
+    // openTextSearch answers such a request without building its query.
+    @Test
+    fun aRequestWithoutTextNeverHasWords() {
+        val filters = listOf(NoteFilter.AllNotes, NoteFilter.Trash, NoteFilter.Untagged, NoteFilter.InTag("work"))
+
+        for (filter in filters) {
+            for (rawSearch in listOf(null, "", " ", " \t\n", "\u3000")) {
+                for (isLastTagPrefix in listOf(false, true)) {
+                    val request = NoteSearchRequest(filter, rawSearch, SortOrder.MODIFIED_DESC, true, isLastTagPrefix)
+
+                    for (query in listOf(builder.build(bucket, request), builder.buildOrder(bucket, request))) {
+                        val types = query.conditions.map { it.comparisonType }
+
+                        assertFalse("$request", Query.ComparisonType.MATCH in types)
+                    }
+                }
+            }
+        }
+    }
+
     // Filter shapes, as built by TagsAdapter.TagMenuItem.query() via the Note query helpers.
 
     @Test

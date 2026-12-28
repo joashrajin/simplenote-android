@@ -1,8 +1,12 @@
 package com.automattic.simplenote.di
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.BuildConfig
+import com.automattic.simplenote.R
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.authentication.magiclink.OkHttpMagicLinkRepository
@@ -71,7 +75,11 @@ abstract class DataModule {
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            backgroundWrites.guard(client),
+            backgroundWrites.guard(client, client.database) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, R.string.not_saved_change, Toast.LENGTH_LONG).show()
+                }
+            },
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }

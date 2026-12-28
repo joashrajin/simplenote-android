@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.EditText
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
@@ -177,9 +176,9 @@ class NotesActivityTabletTrashedNoteTest {
 
         // The user picks a revision and restores it if the sheet is still there; a closed one can only call late.
         if (sheet.isAdded) {
-            sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+            HistorySheetRobot(sheet).moveTo(1)
             idle()
-            sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+            HistorySheetRobot(sheet).tapRestore()
         } else {
             pane().onHistoryRestoreClicked()
         }
@@ -204,7 +203,7 @@ class NotesActivityTabletTrashedNoteTest {
         settle()
 
         if (sheet.isAdded) {
-            sheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+            HistorySheetRobot(sheet).tapCancel()
         } else {
             pane().onHistoryCancelClicked()
             pane().onHistoryDismissed()
@@ -233,7 +232,7 @@ class NotesActivityTabletTrashedNoteTest {
 
         // The user taps Publish if the sheet is still there; a closed one can only call late.
         if (sheet.isAdded) {
-            sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+            ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
         } else {
             pane().onSharePublishClicked()
         }
@@ -249,7 +248,7 @@ class NotesActivityTabletTrashedNoteTest {
         val nextSheet =
             pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         assertTrue(nextSheet.isAdded)
-        nextSheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        ShareSheetRobot(nextSheet).tap(ShareRow.PUBLISH)
         waitUntil("the new note is stored as published") { isMarkedForPublishing(THIRD_KEY) }
         assertFalse(isMarkedForPublishing(SECOND_KEY))
     }
@@ -262,7 +261,7 @@ class NotesActivityTabletTrashedNoteTest {
         pane().shareNote()
         idle()
         val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
-        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
         waitUntil("the open note is stored as published") { isMarkedForPublishing(SECOND_KEY) }
         settle()
 
@@ -687,7 +686,7 @@ class NotesActivityTabletTrashedNoteTest {
             }
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
         return sheet
     }

@@ -95,11 +95,13 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         }
         runCatching { settingsController?.pause()?.stop()?.destroy() }
         runCatching { controller.pause().stop().destroy() }
+        SettingsRobot.reset()
     }
 
     @Test
     fun loggingOutFromSettingsKeepsWaitingChangesOut() {
         controller.pause()
+        SettingsRobot.startDrawing()
         val settings = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
         settingsController = settings
         SettingsRobot.answerUnsyncedNotesCheck(settings.get(), hasUnsyncedNotes = true)

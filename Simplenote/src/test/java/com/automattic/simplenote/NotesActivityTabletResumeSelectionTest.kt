@@ -11,7 +11,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.SeekBar
 import androidx.appcompat.widget.SearchView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -84,6 +83,7 @@ class NotesActivityTabletResumeSelectionTest {
     @Before
     fun storeNotes() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         PreferenceManager.getDefaultSharedPreferences(application).edit()
@@ -797,7 +797,7 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(OLDER_REVISION, paneText())
         assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
 
-        sheet!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(sheet!!).tapCancel()
         settle()
 
         assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
@@ -816,12 +816,12 @@ class NotesActivityTabletResumeSelectionTest {
         settle()
 
         assertEquals(true, sheet.requireDialog().isShowing)
-        assertEquals(0, sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertEquals(0, HistorySheetRobot(sheet).position)
         assertEquals(OLDER_REVISION, paneText())
         assertEquals(SECOND_CONTENT, settledStoredContent(SECOND_KEY))
 
         // Restore saves the version the slider is at.
-        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        HistorySheetRobot(sheet).tapRestore()
         assertEquals(OLDER_REVISION, settledStoredContent(SECOND_KEY))
         assertEquals(OLDER_REVISION, paneText())
     }
@@ -864,7 +864,7 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(OLDER_REVISION, paneText())
         showUnderTheSheet(THIRD_KEY)
 
-        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        HistorySheetRobot(sheet).tapRestore()
         idle()
 
         assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
@@ -887,7 +887,7 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(THIRD_CONTENT, paneText())
 
         // The sheet still has the second note's versions, and none of them goes under the third note.
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+        HistorySheetRobot(sheet).moveTo(1)
         idle()
         assertEquals(THIRD_CONTENT, paneText())
     }
@@ -908,7 +908,7 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
         idle()
 
-        sheet.requireDialog().findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COLLABORATE)
         idle()
 
         assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
@@ -1238,9 +1238,9 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(OLDER_REVISION, paneText())
 
         returnFromHome()
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+        HistorySheetRobot(sheet).moveTo(1)
         idle()
-        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        HistorySheetRobot(sheet).tapRestore()
 
         assertEquals(FIRST_CONTENT, settledStoredContent(FIRST_KEY))
         assertEquals(NEWER_REVISION, settledStoredContent(SECOND_KEY))
@@ -1606,7 +1606,7 @@ class NotesActivityTabletResumeSelectionTest {
             }
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
     }
 

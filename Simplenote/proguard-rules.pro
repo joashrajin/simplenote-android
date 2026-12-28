@@ -40,6 +40,11 @@
 # changes between releases would make a pre-update widget tap fail to deserialize the extra.
 -keepnames class com.automattic.simplenote.analytics.AnalyticsTracker$Stat
 
+# RevisionRequests replaces this list by its name. Without it, loading a note's history twice at once can close the app.
+-keepclassmembers class com.simperium.client.Channel {
+    java.util.List revisionCollectors;
+}
+
 # Room instantiates WorkDatabase_Impl reflectively via its no-arg constructor at WorkManager
 # startup. Under AGP 9 strict full mode, Room 2.6's consumer rule (`-keep class * extends
 # androidx.room.RoomDatabase`) no longer implies `<init>()`.

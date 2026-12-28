@@ -6,7 +6,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
 import android.view.MenuItem
-import android.view.View
 import android.view.Window
 import android.widget.EditText
 import android.widget.TextView
@@ -22,6 +21,7 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -74,8 +74,8 @@ class NoteEditorActivityPublishStateTest {
 
         unpublishElsewhere()
 
-        assertEquals(View.VISIBLE, sheet.view(R.id.share_publish_button).visibility)
-        assertEquals(View.GONE, sheet.view(R.id.share_published_link_container).visibility)
+        assertTrue(ShareSheetRobot(sheet).isShown(ShareRow.PUBLISH))
+        assertNull(ShareSheetRobot(sheet).publishedUrl)
     }
 
     @Test
@@ -84,7 +84,7 @@ class NoteEditorActivityPublishStateTest {
         val sheet = openShareSheet()
 
         publishElsewhere()
-        sheet.view(R.id.share_copy_link_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COPY_LINK)
         idle()
 
         assertEquals(stored().publishedUrl, clipboardText())
@@ -101,7 +101,7 @@ class NoteEditorActivityPublishStateTest {
         controller.restart().resume()
         settle()
 
-        assertEquals(View.VISIBLE, sheet.view(R.id.share_publish_button).visibility)
+        assertTrue(ShareSheetRobot(sheet).isShown(ShareRow.PUBLISH))
     }
 
     @Test
@@ -238,8 +238,6 @@ class NoteEditorActivityPublishStateTest {
         idle()
         return controller.get().supportFragmentManager.fragments.filterIsInstance<ShareBottomSheetDialog>().single()
     }
-
-    private fun ShareBottomSheetDialog.view(id: Int): View = requireDialog().findViewById(id)
 
     private fun menuItem(id: Int): MenuItem {
         controller.get().invalidateOptionsMenu()

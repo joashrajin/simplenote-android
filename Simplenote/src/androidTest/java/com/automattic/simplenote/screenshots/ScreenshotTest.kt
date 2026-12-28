@@ -6,7 +6,15 @@ import android.util.DisplayMetrics
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.SearchView
-import androidx.recyclerview.widget.RecyclerView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.PerformException
@@ -16,13 +24,9 @@ import androidx.test.espresso.ViewInteraction
 import androidx.test.espresso.action.ViewActions
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.pressImeActionButton
-import androidx.test.espresso.action.ViewActions.swipeDown
-import androidx.test.espresso.action.ViewActions.swipeUp
 import androidx.test.espresso.action.ViewActions.typeText
 import androidx.test.espresso.assertion.ViewAssertions
-import androidx.test.espresso.contrib.RecyclerViewActions
 import androidx.test.espresso.matcher.ViewMatchers
-import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
@@ -41,8 +45,8 @@ import androidx.test.uiautomator.Until
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.SettingsScreenTags
 import com.google.android.material.textfield.TextInputLayout
-import java.util.concurrent.TimeoutException
 import org.hamcrest.Description
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
@@ -61,6 +65,7 @@ import tools.fastlane.screengrab.cleanstatusbar.BarsMode.TRANSPARENT
 import tools.fastlane.screengrab.cleanstatusbar.CleanStatusBar
 import tools.fastlane.screengrab.cleanstatusbar.IconVisibility.SHOW
 import tools.fastlane.screengrab.locale.LocaleTestRule
+import java.util.concurrent.TimeoutException
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
@@ -68,6 +73,9 @@ class ScreenshotTest {
     @JvmField
     @Rule
     val mActivityTestRule = ActivityTestRule(NotesActivity::class.java)
+
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     @Test
     fun screenshotTest() {
@@ -175,11 +183,7 @@ class ScreenshotTest {
 
         loadSettingsFromNotesList()
 
-        // The logout option is down at the bottom of the list, offscreen.
-        scrollDownSettingsScreen()
-
-        // Logout
-        selectSettingsOption(R.string.log_out, logoutPosition)
+        selectSettingsOption(SettingsScreenTags.AUTHENTICATE)
 
         // Give time to the logout to finish
         waitForViewMatching(withId(R.id.button_login), 1000)
@@ -333,14 +337,8 @@ class ScreenshotTest {
     }
 
     private fun enableDarkModeFromNotesList() {
-        loadThemeSwitcherFromNotesList()
-        // The options have no id, and I couldn't find a way to access them by their text
-        onView(childAtPosition(withId(R.id.select_dialog_listview), 1)).perform(click())
-    }
-
-    private fun loadThemeSwitcherFromNotesList() {
         loadSettingsFromNotesList()
-        loadThemeSwitcherFromSettings()
+        selectTheme(R.string.theme_dark)
     }
 
     @Suppress("unused")
@@ -439,69 +437,35 @@ class ScreenshotTest {
 
     // Settings Screen
 
-    private val themePosition = 6
-    private val logoutPosition = 14
-    private val passcodePosition = 11
-
-    private fun scrollUpSettingsScreen() {
-        // Swipe to perform a scroll, because I couldn't get a reference to a scrollable view.
-        onView(withId(R.id.preferences_container)).perform(swipeDown())
+    private fun selectSettingsOption(tag: String) {
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
-    private fun scrollDownSettingsScreen() {
-        // Swipe to perform a scroll, because I couldn't get a reference to a scrollable view.
-        onView(withId(R.id.preferences_container)).perform(swipeUp())
-    }
-
-    // Note: I couldn't find a way to get a straight reference to the item, so I was left with this
-    // brittle position based matching.
-    private fun selectSettingsOption(textId: Int, position: Int) {
-        // Also note: I had to use that withId + hasDescendant because simply using the
-        // recycler view id produced multiple views.
-        //
-        // Inspired by https://stackoverflow.com/a/37247925/809944.
-        onView(
-            allOf(
-                withId(androidx.preference.R.id.recycler_view),
-                hasDescendant(withText(textId))
-            )
-        )
-            .perform(RecyclerViewActions.actionOnItemAtPosition<RecyclerView.ViewHolder>(position, click()))
-    }
-
-    private fun loadThemeSwitcherFromSettings() {
-        // Scroll up in case we're on a 7" tablet and the option is offscreen
-        scrollUpSettingsScreen()
-        selectSettingsOption(R.string.theme, themePosition)
+    private fun selectTheme(themeName: Int) {
+        selectSettingsOption(SettingsScreenTags.THEME)
+        val name = ApplicationProvider.getApplicationContext<Context>().getString(themeName)
+        compose.onNode(hasText(name) and hasRole(Role.RadioButton)).performClick()
     }
 
     private fun enableLightModeFromSettings() {
-        loadThemeSwitcherFromSettings()
-        // The options have no id, and I couldn't find a way to access them by their text
-        onView(childAtPosition(withId(R.id.select_dialog_listview), 0)).perform(click())
+        selectTheme(R.string.theme_light)
     }
 
     private fun loadPasscodeSetterFromSettings() {
-        if (!isPhone()) {
-            // When on landscape on a 7" tablet, the option is not on screen. On the 10", scrolling
-            // doesn't disrupt the flow, but on the portrait phone screen it does.
-            scrollDownSettingsScreen()
-        }
-        selectSettingsOption(R.string.passcode_turn_on, passcodePosition)
+        selectSettingsOption(SettingsScreenTags.PASSCODE_TOGGLE)
     }
 
     private fun loadPasscodeUnsetterFromSettings() {
-        if (!isPhone()) {
-            // When on landscape on a 7" tablet, the option is not on screen. On the 10", scrolling
-            // doesn't disrupt the flow, but on the portrait phone screen it does.
-            scrollDownSettingsScreen()
-        }
-        selectSettingsOption(R.string.passcode_turn_off, passcodePosition)
+        selectSettingsOption(SettingsScreenTags.PASSCODE_TOGGLE)
     }
 
     private fun dismissSettings() {
-        onView(withContentDescription("Navigate up")).perform(click())
+        val up = ApplicationProvider.getApplicationContext<Context>()
+            .getString(androidx.appcompat.R.string.abc_action_bar_up_description)
+        compose.onNodeWithContentDescription(up).performClick()
     }
+
+    private fun hasRole(role: Role) = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
     // Passcode Screen
 

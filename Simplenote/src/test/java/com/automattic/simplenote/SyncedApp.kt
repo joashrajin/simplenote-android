@@ -234,9 +234,11 @@ class SyncedApp(
     fun receivedChanges(bucket: String): List<JSONObject> =
         copy(ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue")) { it.toList() }
 
+    /** Simperium's own pool, on which the stores are written. */
+    val pool: ThreadPoolExecutor get() = ReflectionHelpers.getField(client, "mExecutor")
+
     /** Whether a store is being written, or is about to be with what has arrived. */
     fun isWriting(): Boolean {
-        val pool = ReflectionHelpers.getField<ThreadPoolExecutor>(client, "mExecutor")
         return pool.activeCount > 0 || pool.queue.isNotEmpty() ||
             buckets.keys.any { whileNotProcessing(it) { receivedChanges(it).isNotEmpty() } }
     }

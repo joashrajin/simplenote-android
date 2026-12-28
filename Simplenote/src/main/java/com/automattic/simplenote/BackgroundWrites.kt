@@ -37,9 +37,7 @@ import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
@@ -68,6 +66,46 @@ internal fun savingInOrder(save: () -> Unit) {
         save()
     } finally {
         isSavingInOrder.remove()
+    }
+}
+
+/** Hands [pool] one task at a time, in the order given: the next when the last has ended, also if it threw. */
+private class OneAtATime(private val pool: Executor) : Executor {
+    private val waiting = ArrayDeque<Runnable>()
+    private var isBusy = false
+
+    @Synchronized
+    override fun execute(task: Runnable) {
+        if (isBusy) waiting.add(task) else hand(task)
+    }
+
+    private fun hand(task: Runnable) {
+        // Set first, as a pool may run the task before it returns.
+        isBusy = true
+        try {
+            pool.execute {
+                try {
+                    task.run()
+                } finally {
+                    handNext()
+                }
+            }
+        } catch (shutDown: RejectedExecutionException) {
+            isBusy = false
+            throw shutDown
+        }
+    }
+
+    @Synchronized
+    private fun handNext() {
+        isBusy = false
+        val next = waiting.removeFirstOrNull() ?: return
+        try {
+            hand(next)
+        } catch (_: RejectedExecutionException) {
+            // A pool that has been shut down drops what waits for it.
+            waiting.clear()
+        }
     }
 }
 
@@ -597,16 +635,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
     }.also { changeQueue = queue }
 
-    // One thread, which ends when nothing is left for it.
-    private val inOrderPool by lazy {
-        ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, LinkedBlockingQueue()).apply { allowCoreThreadTimeOut(true) }
+    internal fun guard(executor: Executor): Executor {
+        val inOrder = OneAtATime(executor)
+        return Executor { runnable -> runGuarded(runnable, executor, inOrder) }
     }
 
-    internal fun guard(executor: Executor) = Executor { runnable ->
+    private fun runGuarded(runnable: Runnable, executor: Executor, inOrder: Executor) {
         // What a task hands over belongs to the task's login.
         val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
         val isAtOnce = isStoringAtOnce.get() == true
-        val pool = if (isSavingInOrder.get() == true) inOrderPool else executor
+        val pool = if (isSavingInOrder.get() == true) inOrder else executor
         val run = Runnable {
             try {
                 runAs(task) { runnable.run() }

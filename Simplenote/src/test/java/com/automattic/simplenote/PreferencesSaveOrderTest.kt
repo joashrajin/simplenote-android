@@ -19,6 +19,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -29,13 +30,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Saves of the preferences object are stored in the order in which they are made, though Simperium hands each to a pool
- * of threads. The first write is held here, so that a later one could overtake it. Over Simperium's own client,
- * channels and database; only the server is a fake.
+ * Saves of the preferences object are stored in the order in which they are made, though Simperium writes them on a
+ * pool of threads. A write is held here, so that a later one could overtake it. Over Simperium's own client, channels
+ * and database; only the server is a fake.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -183,6 +185,67 @@ class PreferencesSaveOrderTest {
         assertEquals(emptyList<String>(), searches(stored()))
     }
 
+    // Simperium's code is not the only one that can throw in a write
+    @Test
+    fun aSaveAfterOneThatThrewIsStored() {
+        app.logOut()
+        val write = holdTheNextWrite()
+        repository.setAnalyticsEnabled(false)
+        write.awaitThread()
+        runBlocking { repository.addRecentSearch("after", 0) }
+        write.failure = IllegalStateException(BUG)
+        write.release()
+        RobolectricTestSync.awaitQuiet()
+
+        assertEquals(listOf("after"), searches(stored()))
+        assertEquals(listOf(BUG), crashes.map { it.message })
+        crashes.clear()
+    }
+
+    @Test
+    fun aShutDownPoolDropsTheSavesThatWaitAndTakesNoMore() {
+        app.logOut()
+        val write = holdTheNextWrite()
+        repository.setAnalyticsEnabled(false)
+        write.awaitThread()
+        runBlocking { repository.addRecentSearch("waiting", 0) }
+        app.pool.shutdown()
+        write.release()
+        RobolectricTestSync.awaitQuiet()
+
+        assertEquals(emptyList<String>(), searches(stored()))
+        assertThrows(RejectedExecutionException::class.java) { repository.setAnalyticsEnabled(true) }
+    }
+
+    // A download writes over a new object without merging, so a save must not pass one that waits for the pool
+    @Test
+    fun aSaveDoesNotPassADownloadThatWaits() {
+        server.await {
+            server.change(
+                server.account(ACCOUNT),
+                Preferences.BUCKET_NAME,
+                PREFERENCES_OBJECT_KEY,
+                JSONObject().put(ANALYTICS, true),
+            )
+        }
+        logInWithoutADownload()
+        val threads = List(app.pool.corePoolSize) { CountDownLatch(1) }
+        threads.forEach { thread -> app.pool.execute { thread.await() } }
+        server.releaseReplies(pauseMillis = 5)
+        app.waitUntil("the download waits") { app.pool.queue.isNotEmpty() }
+        RobolectricTestSync.awaitQuiet()
+
+        runBlocking { repository.addRecentSearch("mine", 0) }
+        RobolectricTestSync.awaitQuiet()
+        threads.first().countDown()
+        RobolectricTestSync.awaitQuiet()
+        threads.forEach { it.countDown() }
+
+        awaitSynced()
+        assertEquals(listOf("mine"), searches(stored()))
+        assertEquals(listOf("mine"), searches(onServer()))
+    }
+
     private fun logInToAnObject() {
         server.await {
             server.change(
@@ -279,6 +342,10 @@ class PreferencesSaveOrderTest {
         @Volatile
         private var isFirst = true
 
+        /** What the held write throws instead of storing. */
+        @Volatile
+        var failure: RuntimeException? = null
+
         override fun save(
             note: Preferences,
             key: String?,
@@ -289,6 +356,7 @@ class PreferencesSaveOrderTest {
                 isFirst = false
                 reached.countDown()
                 released.await()
+                failure?.let { throw it }
             }
 
             store.save(note, key, json, indexes)
@@ -302,6 +370,7 @@ class PreferencesSaveOrderTest {
     companion object {
         private const val ACCOUNT = "owner"
         private const val ANALYTICS = "analytics_enabled"
+        private const val BUG = "A bug in a write"
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
 
         // Simperium's client loads a key store of a version that Robolectric's Bouncy Castle refuses by default.

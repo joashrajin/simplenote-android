@@ -702,6 +702,17 @@ fun Bucket<Note>.getNewest(key: String): Note =
     getUnstored(key) ?: nullIfTooLong { getStored(key) } ?: throw BucketObjectMissingException()
 
 /**
+ * As [getNewest], for a caller that has held the note since before and may save it. One that had a synced copy then and
+ * has none now counts as missing: a save that was still on its way when another device deleted it wrote its row again,
+ * and a save of that row would be sent as a new note.
+ */
+fun Bucket<Note>.getNewestOf(held: Note): Note = getNewest(held.simperiumKey).also {
+    if (held.version > 0 && nullIfTooLong { containsKey(held.simperiumKey) } == false) {
+        throw BucketObjectMissingException()
+    }
+}
+
+/**
  * The note's stored copy, or null if there is none. The bucket doesn't give a note that has no synced copy, so [readRow]
  * reads that one, unless the note was deleted: then its row can still be on the way out.
  */

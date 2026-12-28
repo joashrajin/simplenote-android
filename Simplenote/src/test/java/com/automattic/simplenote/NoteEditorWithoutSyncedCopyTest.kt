@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import com.automattic.simplenote.models.getNewest
+import com.simperium.android.PersistentStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -73,6 +75,36 @@ class NoteEditorWithoutSyncedCopyTest {
         app.settle()
         assertNull(app.serverContent())
         assertNull(app.storedContent())
+    }
+
+    @Test
+    fun aRowWrittenAgainAfterAnotherDevicesDeletionIsNotSentByTheOpenEditor() {
+        app.open(NOTE)
+        app.deleteElsewhere()
+        app.waitWithoutTheMainThread("the note is deleted") {
+            !app.notes.containsKey(SyncedEditor.KEY) && app.storedContent() == null && !hasRow()
+        }
+
+        // Before the editor hears of the deletion: a tag writes the row again, and more is typed and saved.
+        app.pane().onTagAdded("first")
+        app.waitWithoutTheMainThread("the row is written") { hasRow() }
+        app.pane().onTagAdded("second")
+        app.type(" typed")
+        app.pane().saveNoteNow()
+
+        app.settle()
+        assertNull(app.serverContent())
+        // What was typed goes into a new note, as for any note deleted under its editor.
+        assertEquals(listOf("$NOTE typed"), app.otherNotes())
+    }
+
+    private fun hasRow(): Boolean {
+        val guarded = ReflectionHelpers.getField<Any>(app.notes, "mStorage")
+        val dataStore = ReflectionHelpers.getField<Any>(guarded, "\$\$delegate_0")
+        val store = ReflectionHelpers.getField<PersistentStore>(dataStore, "this\$0")
+        return ReflectionHelpers.getField<SQLiteDatabase>(store, "mDatabase")
+            .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", SyncedEditor.KEY))
+            .use { it.moveToFirst() }
     }
 
     // The row that another device's change brings back after a deletion made here has lost its synced copy.

@@ -70,6 +70,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.getNewestOf
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
@@ -1115,7 +1116,7 @@ class NoteEditorFragment :
     // onPause() does, so that no tag can be added before the list is current. Returns the note to change.
     private fun readSettingsChangedElsewhere(note: Note): Note = synchronized(mSaveLock) {
         val storedNote = try {
-            mNotesBucket.getNewest(note.simperiumKey)
+            mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             return note
         }
@@ -1237,7 +1238,7 @@ class NoteEditorFragment :
         }
 
         val storedNote = try {
-            mNotesBucket.getNewest(note.simperiumKey)
+            mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             note
         }
@@ -2176,7 +2177,7 @@ class NoteEditorFragment :
         // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
         // another editor. Show the newest save and save nothing, so the held copy cannot overwrite newer content.
         try {
-            mNote = mNotesBucket.getNewest(note.simperiumKey)
+            mNote = mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
         }
@@ -3035,12 +3036,13 @@ class NoteEditorFragment :
      * main thread or in the background, so it touches no views. Returns whether it changed the note's stored text.
      */
     private fun storeCopy(copy: SaveCopy): Boolean = synchronized(mSaveLock) {
-        if (copy.version != mSaveVersion || copy.noteKey != mNote?.simperiumKey) {
+        val held = mNote
+        if (copy.version != mSaveVersion || held == null || copy.noteKey != held.simperiumKey) {
             return false
         }
 
         try {
-            val note: Note = mNotesBucket.getNewest(copy.noteKey)
+            val note: Note = mNotesBucket.getNewestOf(held)
             mNote = note
             // A note with Markdown off can still carry the Preview tag. Dropping it on leaving would count as an edit.
             mIsPreviewEnabled = note.isPreviewEnabled && copy.newMarkdownEnabled != false

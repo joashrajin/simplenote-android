@@ -254,7 +254,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // change was made from. Kept until the note has a later synced copy.
     private val ownChanges = ConcurrentHashMap<Pair<String, String>, ConcurrentHashMap<Int, Int>>()
 
-    // The notes whose synced copy a deletion from the server has taken, see [isDeletedByServer].
+    // The notes whose synced copy a deletion from the server has taken and whose row is still to be deleted, see
+    // [isDeletedByServer].
     private val deletedByServer = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     // The note whose deletion made here the server has just answered, on the thread that stores the answer.
@@ -713,6 +714,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     // The row is deleted before its indexes, which alone can find no room.
                     note.onDeleteFailed()
                 }
+                // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
+                // of room.
+                if (note is Note) deletedByServer.remove(note.simperiumKey)
             }
         }
 
@@ -735,6 +739,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (isInsert && !hasRow(bucketName, note.simperiumKey) && note.onStoreFailed()) {
             throw StoreFailedException()
         }
+    }
+
+    // Before the synced copy goes, so that no read finds the row with neither. The row is deleted on another thread,
+    // and can be gone by now.
+    private fun markDeletedByServer(key: String) {
+        deletedByServer.add(key)
+        if (runCatching { !hasRow(Note.BUCKET_NAME, key) }.getOrDefault(false)) deletedByServer.remove(key)
     }
 
     private fun hasRow(bucketName: String, key: String): Boolean {
@@ -769,8 +780,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
             currentTask.get()?.isDownload = true
             if (ghost != null) noteApplied(ghost)
-            answeredDeletion.remove()
-            if (ghost != null && bucket?.name == Note.BUCKET_NAME) deletedByServer.remove(ghost.simperiumKey)
             writeUnlessLoggedOut {
                 // Version 0 is that of a new entity, which is created here.
                 if (ghost != null && ghost.version > 0 && isServerWrite()) {
@@ -797,9 +806,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
             if (bucket?.name == Note.BUCKET_NAME && key != null && isServerWrite()) {
-                // The answer to a deletion made here has no row to delete. Marked before the synced copy goes, so that
-                // no read finds the row with neither.
-                if (answeredDeletion.get() != key) deletedByServer.add(key)
+                // The answer to a deletion made here has no row to delete.
+                if (answeredDeletion.get() != key) markDeletedByServer(key)
                 answeredDeletion.remove()
             }
             if (key != null) {
@@ -835,6 +843,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             if (key != null) {
                 noteStartOfLogin(key)
                 noteDropped(key)
+                // A refused deletion takes no synced copy. What reads it next is a later change, such as another
+                // device's deletion.
+                if (answeredDeletion.get() == key) answeredDeletion.remove()
             }
 
             return ghosts.getGhost(bucket, key)

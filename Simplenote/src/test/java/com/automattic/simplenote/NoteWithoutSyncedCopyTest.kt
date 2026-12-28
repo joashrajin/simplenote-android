@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.database.sqlite.SQLiteFullException
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
@@ -8,7 +9,6 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Ghost
-import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider.BucketStore
@@ -23,7 +23,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 /** Which rows without a synced copy the bucket's notes are still read from. */
@@ -36,7 +38,7 @@ class NoteWithoutSyncedCopyTest {
     private var heldDelete: CountDownLatch? = null
 
     @Volatile
-    private var isSyncedCopyUnreadable = false
+    private var failsNextDelete = false
 
     // Whether the row was still there when the ghosts were emptied.
     @Volatile
@@ -135,12 +137,75 @@ class NoteWithoutSyncedCopyTest {
     }
 
     @Test
-    fun aNoteWhoseSyncedCopyCannotBeReadIsNotTakenForOneWithout() {
+    fun aNoteWhoseSyncedCopyIsTooLongToReadCountsAsMissing() {
         start()
 
-        isSyncedCopyUnreadable = true
+        app.execSql(
+            "UPDATE ghosts SET payload = '{\"content\":\"' || hex(zeroblob(2000000)) || '\"}' " +
+                "WHERE bucketName = 'note' AND simperiumKey = '$KEY'"
+        )
 
         assertThrows(BucketObjectMissingException::class.java) { notes().getNewest(KEY) }
+    }
+
+    @Test
+    fun aRowThatALateSaveWritesAfterADeletionElsewhereIsRead() {
+        start()
+        val held = notes().getNewest(KEY)
+        deleteElsewhere()
+        app.waitUntil("the deletion is stored") { !rowExists() && !hasSyncedCopy() && !app.isWriting() }
+
+        saveLate(held)
+
+        assertEquals("late", notes().getNewest(KEY).content)
+    }
+
+    @Test
+    fun aRowDeleteThatRunsBeforeTheMarkLeavesNone() {
+        start()
+        val held = notes().getNewest(KEY)
+        waitForRowDeleteWhereItIsHandedOver()
+        deleteElsewhere()
+        app.waitUntil("the deletion is stored") { !rowExists() && !hasSyncedCopy() && !app.isWriting() }
+
+        saveLate(held)
+
+        assertEquals("late", notes().getNewest(KEY).content)
+    }
+
+    @Test
+    fun aRowThatStaysBecauseItsDeleteFailedIsRead() {
+        start()
+        // The synced copy goes first. A failed delete keeps it too, if the delete is first.
+        val release = holdRowDelete()
+        failsNextDelete = true
+
+        deleteElsewhere()
+        waitWithoutTheMainThread("the synced copy is gone") { !hasSyncedCopy() }
+        release()
+        app.waitUntil("the delete is over") { !failsNextDelete && !app.isWriting() }
+
+        assertTrue(rowExists())
+        assertEquals("synced", notes().getNewest(KEY).content)
+    }
+
+    @Test
+    fun aDeletionElsewhereAfterARefusedOneHereIsStillMarked() {
+        start()
+        // The row stays, as it does when there is no room to delete it, and the server refuses the deletion.
+        failsNextDelete = true
+        server.maxChangeLength = 0
+        notes().getNewest(KEY).delete()
+        app.waitUntil("the deletion is refused") { server.sizeRefusals == 1 && app.allWaitingChanges().isEmpty() }
+        assertTrue(rowExists() && hasSyncedCopy())
+        val release = holdRowDelete()
+
+        deleteElsewhere()
+        waitWithoutTheMainThread("the synced copy is gone") { !hasSyncedCopy() }
+
+        assertTrue(rowExists())
+        assertThrows(BucketObjectMissingException::class.java) { notes().getNewest(KEY) }
+        release()
     }
 
     @Test
@@ -173,17 +238,18 @@ class NoteWithoutSyncedCopyTest {
 
     private fun <T : Syncable> holdingStore(store: BucketStore<T>) = object : BucketStore<T> by store {
         override fun delete(note: T) {
-            if (note is Note) heldDelete?.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (note is Note) {
+                heldDelete?.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                if (failsNextDelete) {
+                    failsNextDelete = false
+                    throw SQLiteFullException()
+                }
+            }
             store.delete(note)
         }
     }
 
     private fun watchedGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
-        override fun getGhost(bucket: Bucket<*>?, key: String?): Ghost {
-            if (isSyncedCopyUnreadable && key == KEY) throw GhostMissingException()
-            return ghosts.getGhost(bucket, key)
-        }
-
         override fun resetBucket(bucket: Bucket<*>?) {
             if (bucket?.name == Note.BUCKET_NAME) rowAtGhostReset = rowExists()
             ghosts.resetBucket(bucket)
@@ -194,6 +260,28 @@ class NoteWithoutSyncedCopyTest {
         val latch = CountDownLatch(1)
         heldDelete = latch
         return { latch.countDown() }
+    }
+
+    // Has the change thread wait for the row delete that it hands over, so that it is over before the synced copy goes.
+    private fun waitForRowDeleteWhereItIsHandedOver() {
+        val executor = ReflectionHelpers.getField<Executor>(notes(), "mExecutor")
+        ReflectionHelpers.setField(notes(), "mExecutor", Executor { task ->
+            val done = CountDownLatch(1)
+            executor.execute {
+                task.run()
+                done.countDown()
+            }
+            if (Thread.currentThread().name.startsWith("simperium.")) {
+                check(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "Timed out waiting for the row delete" }
+            }
+        })
+    }
+
+    private fun saveLate(held: Note) {
+        held.content = "late"
+        held.save()
+        app.waitUntil("the row is written") { rowExists() }
+        app.waitUntil("the save is over") { !app.isWriting() }
     }
 
     @Suppress("UNCHECKED_CAST")

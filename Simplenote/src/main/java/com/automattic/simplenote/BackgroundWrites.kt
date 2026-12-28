@@ -251,6 +251,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     // What a write that found no room needs.
     private var database: SQLiteDatabase? = null
+
+    private var rowVersions: RowVersions? = null
     private var onWriteDropped: () -> Unit = {}
 
     // The buckets that couldn't store something the server sent, until their channel starts again.
@@ -584,6 +586,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         onWriteDropped: () -> Unit = {},
     ): ClientFactory {
         this.database = database
+        rowVersions = database?.let(::RowVersions)
         this.onWriteDropped = onWriteDropped
 
         return object : ClientFactory by client {
@@ -694,16 +697,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     /**
-     * Runs Simperium's [task] for [answer] only if the synced copy is still behind it, or at its version but not stored
-     * by this process. A change can have been applied since the answer arrived. Otherwise what waited to be sent of the
-     * note is queued again.
+     * Runs Simperium's [task] for [answer] only if the synced copy is still behind it, or at its version but neither
+     * stored by this process nor followed by the row. A change can have been applied since the answer arrived.
+     * Otherwise what waited to be sent of the note is queued again.
      */
     private fun store(answer: EntityAnswer, task: Runnable) {
         val isChanging = changing[answer.bucketName] == answer.key
         val synced = ghostVersion(answer.bucketName, answer.key)
         val stored = storedVersions[answer.bucketName to answer.key] ?: 0
-        val isBehind = !isChanging &&
-            (synced < answer.version || synced == answer.version && stored < answer.version)
+        // At its version the task replaces the row with the server's text, which is only right for a row left behind.
+        val isBehind = !isChanging && (
+            synced < answer.version || synced == answer.version && stored < answer.version &&
+                rowVersions?.get(answer.bucketName, answer.key) != answer.version
+            )
 
         if (isBehind) {
             answer.copyVersion = synced
@@ -821,7 +827,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         unlessOvertaken(bucketName, key, 0) {
             save()
             if (isChangeThread) changing.remove(bucketName, key)
+            if (isChangeThread || answering.get()?.key == key) noteRowWritten(bucketName, key)
         }
+    }
+
+    // Without room for it, an answer for this version is passed on, as before there was a record of it.
+    private fun noteRowWritten(bucketName: String, key: String) {
+        wroteWithRoom { rowVersions?.set(bucketName, key, ghostVersion(bucketName, key)) }
     }
 
     private fun saveQueued(bucketName: String, note: Note, save: () -> Unit) {
@@ -947,6 +959,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 ownChanges.remove(bucket?.name.orEmpty() to key)
                 storedVersions.remove(bucket?.name.orEmpty() to key)
                 changing.remove(bucket?.name.orEmpty(), key)
+                wroteWithRoom { rowVersions?.remove(bucket?.name.orEmpty(), key) }
             }
             writeUnlessLoggedOut {
                 val delete = { ghosts.deleteGhost(bucket, key) }
@@ -962,7 +975,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     // Without a list of missed changes this is the end of a download, which has it all.
                     val name = bucket?.name.orEmpty()
                     if (Thread.currentThread().name == CHANGE_THREAD_PREFIX + name) {
-                        changing.remove(name)
+                        // Still there after an acknowledgement, which has no row to write: the row has what was sent.
+                        changing.remove(name)?.takeIf { it != skippedCopy.get() }?.let { noteRowWritten(name, it) }
                         skippedCopy.remove()
                     }
                     if (catchingUp[name]?.let { it.version ?: version } == version) catchingUp.remove(name)
@@ -970,6 +984,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
                 }
             }
+        }
+
+        override fun resetBucket(bucket: Bucket<*>?) {
+            wroteWithRoom { rowVersions?.removeAll(bucket?.name.orEmpty()) }
+            ghosts.resetBucket(bucket)
         }
 
         // Simperium looks for the version and then reads it, and fails if a logout deletes it in between.

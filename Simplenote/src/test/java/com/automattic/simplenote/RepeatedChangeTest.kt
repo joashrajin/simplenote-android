@@ -312,6 +312,64 @@ class RepeatedChangeTest {
         assertStillSyncs()
     }
 
+    // The row has an edit that the server doesn't, and the copy is at the version that the answer is for.
+    @Test
+    fun keepsAnUnsentEditWhenAnEarlierProcessStoredTheVersionItAsksFor() {
+        startWithTheNote()
+        app.disconnect()
+        edit(START.mine())
+        val (first) = elsewhere(THEIRS)
+        server.holdsChanges = true
+        app.reconnect()
+        app.waitUntil("the change is merged into the edit") {
+            copy() == 2 to THEIRS && app.content(KEY) == THEIRS.mine()
+        }
+        app.kill()
+        server.loseHeldChanges()
+        app = newApp()
+        server.requests.clear()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        settle()
+
+        push(first)
+        waitForRequest("e:$KEY.2")
+        settle()
+        assertEquals("row", THEIRS.mine(), app.content(KEY))
+        server.holdsChanges = false
+        server.sendHeldChanges()
+
+        assertSynced(3, THEIRS.mine())
+    }
+
+    @Test
+    fun keepsAnUnsentEditWhenItsOwnAnsweredChangeComesToALaterProcess() {
+        startWithTheNote()
+        edit(START.mine())
+        assertSynced(2, START.mine())
+        val own = server.await { server.account(ACCOUNT).changesOf("note").last() }
+        server.holdsChanges = true
+        server.requests.clear()
+        edit(START.mine() + "more\n")
+        waitForRequest("c:{")
+        app.kill()
+        server.loseHeldChanges()
+        app = newApp()
+        server.requests.clear()
+        app.start()
+        waitForRequest("\"name\":\"note\"")
+        settle()
+
+        push(own)
+        waitForRequest("e:$KEY.2")
+        settle()
+        assertEquals("row", START.mine() + "more\n", app.content(KEY))
+        server.holdsChanges = false
+        server.sendHeldChanges()
+
+        assertSynced(3, START.mine() + "more\n")
+    }
+
     @Test
     fun syncsALaterEditWhenItsOwnAnsweredChangeComesAgain() {
         startWithTheNote()

@@ -411,6 +411,222 @@ class RepeatedChangeTest {
         assertSynced(4, THEIRS_TOO.mine())
     }
 
+    @Test
+    fun takesNoVersionThatAChangeBroughtTheCopyToBeforeItsTask() {
+        val (release, first, second) = holdTheTaskOfANewerVersion {
+            server.holdsChanges = true
+            edit(START.mine())
+            waitForRequest("c:{")
+        }
+        push(together(first, second))
+        waitUntilApplied(second)
+
+        release()
+        settle()
+        server.sendHeldChanges()
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoVersionThatChangesBroughtTheCopyPastBeforeItsTask() {
+        val (release, first, second) = holdTheTaskOfANewerVersion()
+        val (third) = elsewhere(THEIRS_TOO + "third\n")
+        push(together(first, second), third)
+        waitUntilApplied(third)
+
+        release()
+
+        assertSynced(4, THEIRS_TOO + "third\n")
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoVersionWhenAChangeIsAppliedWhileItsTaskReadsTheNote() {
+        val resume = CountDownLatch(1)
+        val isHeld = AtomicBoolean()
+        val isReading = AtomicBoolean()
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun getGhost(bucket: Bucket<*>?, key: String?): Ghost {
+                    val ghost = ghosts.getGhost(bucket, key)
+                    if (isHeld.compareAndSet(true, false)) {
+                        isReading.set(true)
+                        resume.await(10, TimeUnit.SECONDS)
+                    }
+                    return ghost
+                }
+            }
+        }
+        val (release, first, second) = holdTheTaskOfANewerVersion()
+        val (third) = elsewhere(THEIRS_TOO + "third\n")
+        isHeld.set(true)
+        release()
+        app.waitUntil("the task reads the note") { isReading.get() }
+
+        push(together(first, second), third)
+        waitUntilApplied(third)
+        resume.countDown()
+
+        assertSynced(4, THEIRS_TOO + "third\n")
+        assertStillSyncs()
+    }
+
+    @Test
+    fun takesNoVersionWhileAChangeHasStoredItsCopyAndNotItsRow() {
+        val resume = CountDownLatch(1)
+        val isHeld = AtomicBoolean()
+        val isBetween = AtomicBoolean()
+        ghostFault = { ghosts ->
+            object : GhostStorageProvider by ghosts {
+                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
+                    ghosts.saveGhost(bucket, ghost)
+                    if (isHeld.compareAndSet(true, false)) {
+                        isBetween.set(true)
+                        resume.await(10, TimeUnit.SECONDS)
+                    }
+                }
+            }
+        }
+        val (release, first, second) = holdTheTaskOfANewerVersion()
+        isHeld.set(true)
+        push(together(first, second))
+        app.waitUntil("the copy is stored") { isBetween.get() }
+
+        release()
+        settle()
+        assertEquals("the row is written before the change writes it", START, app.content(KEY))
+        resume.countDown()
+
+        assertSynced(3, THEIRS_TOO)
+        assertStillSyncs()
+    }
+
+    @Test
+    fun keepsANewerCopyWhenAChangeReadBeforeItIsStored() {
+        val resume = CountDownLatch(1)
+        val isHeld = AtomicBoolean()
+        val isRead = AtomicBoolean()
+        val (release, first) = holdTheTaskOfANewerVersion()
+        note().addOnBeforeUpdateObjectListener { _, _ ->
+            if (isHeld.compareAndSet(true, false)) {
+                isRead.set(true)
+                resume.await(10, TimeUnit.SECONDS)
+            }
+        }
+        isHeld.set(true)
+        push(first)
+        app.waitUntil("the change is read") { isRead.get() }
+
+        release()
+        app.waitUntil("the newer version is stored") { copy() == 3 to THEIRS_TOO }
+        resume.countDown()
+
+        assertSynced(3, THEIRS_TOO)
+        assertStillSyncs()
+    }
+
+    @Test
+    fun storesARepeatedAddWithItsRow() {
+        val add = addAndChangeTwice()
+
+        push(add)
+        app.waitUntil("the add is applied again") { copy()?.first == 1 }
+        settle()
+
+        assertEquals("synced copy, row", 1 to START, copy())
+        assertEquals("synced copy, row", START, app.content(KEY))
+        // Not through edit, as the answer can change the row again at once.
+        note().get(KEY).apply { setProperty("content", START + "more\n") }.save()
+        app.waitUntil("only what was typed is sent") { serverNote()?.second == THEIRS_TOO + "more\n" }
+    }
+
+    @Test
+    fun syncsAnUnansweredEditThroughARepeatedAdd() {
+        val add = addAndChangeTwice()
+        server.holdsChanges = true
+        edit(THEIRS_TOO.mine())
+        waitForRequest("c:{")
+
+        push(add)
+        app.waitUntil("the add is applied again") { copy()?.first == 1 }
+        server.sendHeldChanges()
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun storesANoteThatIsMadeAgainAfterItsDeletion() {
+        addAndChangeTwice()
+        push(server.await { server.change(server.account(ACCOUNT), "note", KEY, null) })
+        app.waitUntil("the note is deleted") { app.content(KEY) == null }
+
+        push(elsewhere(START).single())
+        app.waitUntil("the note is made again") { copy() == 1 to START && app.content(KEY) == START }
+        push(elsewhere(THEIRS).single())
+
+        assertSynced(2, THEIRS)
+    }
+
+    @Test
+    fun storesANoteThatIsMadeAgainWhenItsDeletionWasMissed() {
+        addAndChangeTwice()
+        server.await { server.change(server.account(ACCOUNT), "note", KEY, null) }
+
+        push(elsewhere(START).single())
+        app.waitUntil("the note is made again") { copy() == 1 to START && app.content(KEY) == START }
+        push(elsewhere(THEIRS).single())
+
+        assertSynced(2, THEIRS)
+    }
+
+    @Test
+    fun storesOlderDataThatAReloadOfTheBucketBrings() {
+        addAndChangeTwice()
+        app.disconnect()
+        server.await {
+            val account = server.account(ACCOUNT)
+            val restored = account.versions.getValue(Triple("note", KEY, 2))
+            account.entitiesOf("note")[KEY] = FakeSimperiumServer.Entity(2, JSONObject(restored.toString()))
+            account.changesOf("note").clear()
+        }
+
+        app.reconnect()
+
+        app.waitUntil("the older version is stored") { copy() == 2 to THEIRS && app.content(KEY) == THEIRS }
+        assertStillSyncs()
+    }
+
+    // Returns the change that added the note.
+    private fun addAndChangeTwice(): JSONObject {
+        startWithTheNote()
+        val add = server.await { JSONObject(server.account(ACCOUNT).changesOf("note").first().toString()) }
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        push(first, second)
+        waitUntilApplied(second)
+
+        return add
+    }
+
+    // The copy is at version 1, the server at 3, and the answer with 3 waits for Simperium's pool. Returns what lets
+    // the pool go on, and the two changes that the app was not told of.
+    private fun holdTheTaskOfANewerVersion(before: () -> Unit = {}): Triple<() -> Unit, JSONObject, JSONObject> {
+        startWithTheNote()
+        before()
+        val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.holdsEntities = true
+        push(second)
+        waitForRequest("e:$KEY.3")
+        val latches = List(app.pool.corePoolSize) { CountDownLatch(1) }
+        latches.forEach { latch -> app.pool.execute { latch.await(20, TimeUnit.SECONDS) } }
+        server.sendHeldEntities()
+        app.waitUntil("its task waits") { app.pool.queue.size == 1 }
+
+        return Triple({ latches.forEach { it.countDown() } }, first, second)
+    }
+
     // The order measured against the server: a change, the same again, then the answer to the edit made meanwhile.
     private fun answerItsEditBeforeTheOlderVersion() {
         startWithTheNote()
@@ -464,8 +680,22 @@ class RepeatedChangeTest {
 
     /** Another device stores each of [texts] in the note. Returns the changes, which the app isn't told of. */
     private fun elsewhere(vararg texts: String): List<JSONObject> = server.await {
-        texts.map { server.change(server.account(ACCOUNT), "note", KEY, JSONObject().put("content", it)) }
+        texts.map { text ->
+            val account = server.account(ACCOUNT)
+            val data = account.entitiesOf("note")[KEY]?.data?.let { JSONObject(it.toString()) } ?: emptyNote()
+            server.change(account, "note", KEY, data.put("content", text))
+        }
     }
+
+    // With every property, as each client stores a note. Without them the app's row differs from its synced copy.
+    private fun emptyNote() = JSONObject()
+        .put("tags", JSONArray())
+        .put("systemTags", JSONArray())
+        .put("deleted", false)
+        .put("shareURL", "")
+        .put("publishURL", "")
+        .put("creationDate", 1_700_000_000)
+        .put("modificationDate", 1_700_000_000)
 
     /** As the server sends what was missed: one change for all of them, with the change version of the last. */
     private fun together(first: JSONObject, last: JSONObject): JSONObject = server.await {

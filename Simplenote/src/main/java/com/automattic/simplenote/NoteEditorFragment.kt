@@ -2098,7 +2098,7 @@ class NoteEditorFragment :
     // and a late save wrote the row again: taking that read would send it as a new note.
     private fun isWrittenAfterDeletion(read: Note): Boolean {
         val held = mNote?.takeIf { it.simperiumKey == read.simperiumKey } ?: return false
-        return held.version > 0 && read.version == 0 && !mNotesBucket.containsKey(read.simperiumKey)
+        return held.syncedVersion > 0 && read.syncedVersion == 0 && !mNotesBucket.containsKey(read.simperiumKey)
     }
 
     // Holds the lock so that no save runs between the note and the editor's text.

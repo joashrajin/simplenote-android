@@ -713,7 +713,7 @@ fun Bucket<Note>.getNewestOf(held: Note): Note {
     val unstored = getUnstored(key)
     val note = unstored ?: getStoredOrThrow(key)
 
-    if (held.version > 0) {
+    if (held.syncedVersion > 0) {
         // A stored copy says so itself. Asking the bucket reads the whole synced copy again, at every save.
         val hasNone = if (unstored == null) note.isWithoutSyncedCopy else nullIfTooLong { containsKey(key) } == false
         if (hasNone) throw BucketObjectMissingException()

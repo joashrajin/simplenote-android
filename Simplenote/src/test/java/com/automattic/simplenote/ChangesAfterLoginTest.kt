@@ -763,12 +763,25 @@ class ChangesAfterLoginTest {
             app.assertSyncedWith(account)
             val requests = server.await { server.requestsByBucket().filterKeys { it in app.buckets } }
                 .mapValues { (_, sent) -> sent.map(::withoutWhatDiffersByRun) }
-            // Simperium reads the changes from its database in no particular order.
-            if (isRestarted) requests.mapValues { (_, sent) -> sent.take(1) + sent.drop(1).sorted() } else requests
+            when {
+                // Simperium reads the changes from its database in no particular order.
+                isRestarted -> requests.mapValues { (_, sent) -> sent.take(1) + sent.drop(1).sorted() }
+                isGuarded -> requests
+                else -> requests.mapValues { (bucket, sent) ->
+                    if (bucket == "note") withMergedNoteFirst(sent, "$account-0") else sent
+                }
+            }
         }
 
         assertEquals("buckets", 4, expected.size)
         assertEquals(expected, actual)
+    }
+
+    // Without BackgroundWrites the merged note is saved, which queues its change again: behind the others, unless it
+    // has been sent by then. With them it is stored, and keeps its place.
+    private fun withMergedNoteFirst(sent: List<String>, key: String): List<String> {
+        val (merged, others) = sent.drop(1).partition { "\"id\":\"$key\"" in it }
+        return sent.take(1) + merged + others
     }
 
     // A note made here, which keeps one side of a clash, has a random key and the time it was made.

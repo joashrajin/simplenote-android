@@ -218,7 +218,9 @@ class ClosedNoteRemoteChangeTest {
         // What the note then shows depends on what Simperium does first: it has stored the server's copy already.
         val restarted = newApp(context)
         restarted.start()
-        restarted.sync()
+        // If the old change was already sent before process death, it is restored without its message and waits up to
+        // a minute for an answer; advance that wait once Simperium hands it over.
+        restarted.sync(resendUnanswered = true)
 
         assertEquals(listOf("Shopping\nbuy bread today"), restarted.otherNotes().map { it.content })
     }
@@ -703,13 +705,14 @@ class ClosedNoteRemoteChangeTest {
     private fun changeCount() = server.await { server.account(ACCOUNT).changesOf("note").size }
 
     /** Connects again and waits until the changes have gone both ways. */
-    private fun SyncedApp.sync() {
+    private fun SyncedApp.sync(resendUnanswered: Boolean = false) {
         reconnect()
-        awaitAgreement()
+        awaitAgreement(resendUnanswered)
     }
 
-    private fun SyncedApp.awaitAgreement() {
+    private fun SyncedApp.awaitAgreement(resendUnanswered: Boolean = false) {
         waitForNoteThread("the app and the server agree") {
+            if (resendUnanswered) resendUnanswered()
             val latest = server.await { server.account(ACCOUNT).changeVersion("note") }
             val onServer = server.await {
                 server.account(ACCOUNT).entitiesOf("note").mapValues { it.value.data.getString("content") }

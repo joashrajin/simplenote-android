@@ -12,6 +12,7 @@ import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
+import com.simperium.storage.StorageProvider.BucketStore
 import com.simperium.util.JSONDiff
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +28,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -45,6 +48,7 @@ class RepeatedChangeTest {
     private val apps = mutableListOf<SyncedApp>()
     private var ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it }
     private var queueFault: (Channel.Serializer) -> Channel.Serializer = { it }
+    private var storeFault: (BucketStore<*>) -> BucketStore<*> = { it }
     private lateinit var app: SyncedApp
 
     @After
@@ -199,6 +203,48 @@ class RepeatedChangeTest {
 
         app.waitUntil("the note is deleted on the server") { serverNote() == null }
         app.waitUntil("nothing waits") { isNothingWaiting() }
+    }
+
+    @Test
+    fun keepsItsCopyWhenARowFindsNoRoomAfterAnEarlierAnswer() {
+        val isFull = AtomicBoolean()
+        storeFault = { store ->
+            Proxy.newProxyInstance(store.javaClass.classLoader, arrayOf(BucketStore::class.java)) { _, method, args ->
+                if (isFull.get() && method.name == "save") throw SQLiteFullException("database or disk is full")
+                try {
+                    method.invoke(store, *args.orEmpty())
+                } catch (exception: InvocationTargetException) {
+                    throw exception.targetException
+                }
+            } as BucketStore<*>
+        }
+        startWithTheNote()
+        app.pool.corePoolSize = 1
+        app.pool.maximumPoolSize = 1
+        app.disconnect()
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        reconnectWithoutWhatWasMissed()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.sendHeldEntities()
+        app.waitUntil("the answer is stored") { copy() == 3 to THEIRS_TOO && app.content(KEY) == THEIRS_TOO }
+        val (third) = elsewhere(THEIRS_TOO + "third\n")
+        push(third)
+        waitUntilApplied(third)
+
+        server.holdsChanges = true
+        edit(THEIRS_TOO.mine() + "third\n")
+        waitForRequest("c:{")
+        val (_, fifth) = elsewhere(THEIRS_TOO + "third\nfourth\n", THEIRS_TOO + "third\nfourth\nfifth\n")
+        server.holdsEntities = true
+        push(fifth)
+        waitForRequest("e:$KEY.6")
+        isFull.set(true)
+        server.sendHeldEntities()
+        settle()
+        isFull.set(false)
+
+        assertEquals("synced copy", 4, copy()?.first)
     }
 
     @Test
@@ -1318,7 +1364,8 @@ class RepeatedChangeTest {
     }.getOrDefault(emptyList())
 
     private fun newApp() =
-        SyncedApp(context, server, queueFault = queueFault, ghostFault = ghostFault).also { apps.add(it) }
+        SyncedApp(context, server, queueFault = queueFault, storeFault = storeFault, ghostFault = ghostFault)
+            .also { apps.add(it) }
 
     @Suppress("UNCHECKED_CAST")
     private fun note() = app.buckets.getValue("note") as Bucket<BucketObject>

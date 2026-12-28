@@ -816,6 +816,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val isAtOnce = isStoringAtOnce.get() == true
         val pool = if (isSavingInOrder.get() == true) inOrder else executor
         val run = Runnable {
+            // What an earlier task on this thread replaced must not go back over what has been stored since.
+            replacedGhost.remove()
             try {
                 runAs(task) { runnable.run() }
                 endDownload(task)
@@ -969,6 +971,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // A synced copy that is ahead of its row would make the next send undo what the other device did.
     private fun restoreGhost(bucket: Bucket<*>?, key: String?) {
         val (replacedKey, ghost) = replacedGhost.get() ?: return
+        replacedGhost.remove()
         if (replacedKey != key) return
 
         wroteWithRoom {

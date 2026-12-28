@@ -54,8 +54,7 @@ class FullStorageEditorTest {
         assertEquals(View.GONE, chip().visibility)
 
         database().makeRoom()
-        app.idleFor(Duration.ofMinutes(5))
-        app.waitUntil("the text reaches the server") { app.serverContent() == NOTE + TOO_MUCH_TEXT }
+        waitAsTimePasses("the text reaches the server") { app.serverContent() == NOTE + TOO_MUCH_TEXT }
 
         app.waitUntil("the note counts as synced") { isNoteSynced() && banner().visibility == View.GONE }
     }
@@ -211,6 +210,13 @@ class FullStorageEditorTest {
         app.idleFor(Duration.ofSeconds(3))
         app.waitUntil("the save fails") { SyncedEditor.KEY in app.notes.unsavedKeys.value }
         waitUntilBannerShows()
+    }
+
+    // The next try is posted only once the save before it has failed, on a thread that takes its own time, so the
+    // clock has to go on after that.
+    private fun waitAsTimePasses(what: String, condition: () -> Boolean) = app.waitUntil(what) {
+        app.idleFor(Duration.ofSeconds(1))
+        condition()
     }
 
     // unsavedKeys can have the key before the banner's collector has been handed to the main thread.

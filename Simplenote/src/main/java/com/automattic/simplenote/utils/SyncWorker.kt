@@ -1,6 +1,7 @@
 package com.automattic.simplenote.utils
 
 import android.content.Context
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -29,6 +30,10 @@ class SyncWorker(
     private val bucketAccount: Bucket<Account>?
     private val bucketTag: Bucket<Tag>?
 
+    // onStopped may be called off the main thread.
+    @Volatile
+    private var maintenanceSignal: CancellationSignal? = null
+
     init {
         val entryPoint = EntryPointAccessors.fromApplication(
             context.applicationContext,
@@ -42,6 +47,7 @@ class SyncWorker(
 
     override fun onStopped() {
         super.onStopped()
+        maintenanceSignal?.cancel()
         stopBuckets("onStopped")
     }
 
@@ -78,16 +84,31 @@ class SyncWorker(
                 }
 
                 stopBuckets("startWork")
-                completer.set(Result.success())
+                maintainDatabase(handler) { completer.set(Result.success()) }
             }
             handler.postDelayed(completion, TEN_SECONDS_MILLIS.toLong())
             completer.addCancellationListener(
-                { handler.removeCallbacks(completion) },
+                {
+                    handler.removeCallbacks(completion)
+                    maintenanceSignal?.cancel()
+                },
                 Runnable::run,
             )
 
             null
         }
+
+    // Before the result, as Android may freeze or end the process once it has it. [onEnd] may be called twice.
+    private fun maintainDatabase(handler: Handler, onEnd: () -> Unit) {
+        val maintenance = (applicationContext as Simplenote).databaseMaintenance
+        val signal = maintenance.onSyncedUnseen() ?: return onEnd()
+        maintenanceSignal = signal
+        handler.postDelayed({
+            signal.cancel()
+            onEnd()
+        }, TEN_SECONDS_MILLIS.toLong())
+        maintenance.run(signal, onEnd)
+    }
 
     private fun stopBuckets(method: String) {
         if ((applicationContext as Simplenote).isInBackground) {

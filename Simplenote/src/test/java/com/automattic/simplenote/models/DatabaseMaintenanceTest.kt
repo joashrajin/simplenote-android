@@ -73,6 +73,36 @@ class DatabaseMaintenanceTest {
     }
 
     @Test
+    fun theTextIndexIsTidiedAgainAfterAReindexThatWasStillOn() {
+        pileUp()
+        notes.database.execSQL("INSERT INTO reindex_queue VALUES ('note', 'note0')")
+        hideAndRun()
+        notes.database.execSQL("DELETE FROM reindex_queue")
+        pileUp()
+
+        hideAndRun()
+
+        assertEquals(1, segments())
+    }
+
+    @Test
+    fun theEndOfARunIsToldWhetherOrNotAnythingRan() {
+        var ends = 0
+        val dispatcher = StandardTestDispatcher()
+        val maintenance = maintenance(dispatcher)
+        val over = maintenance.onHidden()
+        val hide = maintenance.onHidden()
+
+        maintenance.run(over) { ends++ }
+        assertEquals(1, ends)
+        maintenance.run(hide) { ends++ }
+        assertEquals(1, ends)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(2, ends)
+    }
+
+    @Test
     fun tidyingCancelledBeforeItStartsIsDoneTheNextTime() {
         pileUp()
         val segments = segments()
@@ -324,13 +354,7 @@ class DatabaseMaintenanceTest {
         }
     }
 
-    // Each save writes the note's text again, as the reindex does.
-    private fun pileUp(words: Int = 0) = repeat(600) { save ->
-        val properties = notes.properties(save % 60)
-        val more = (0 until words).joinToString(" ") { "word${save}x$it" }
-        properties.put(Note.CONTENT_PROPERTY, "${properties.getString(Note.CONTENT_PROPERTY)} $more")
-        notes.save("note${save % 60}", properties)
-    }
+    private fun pileUp(words: Int = 0) = notes.pileUp(words)
 
     private fun segments() = notes.long("SELECT count(*) FROM note_ft_segdir")
 

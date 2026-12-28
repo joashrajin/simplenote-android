@@ -127,6 +127,11 @@ class NoteWriteQueue private constructor(
     internal var resetCount = 0
         private set
 
+    /** How many saves with something to sync were made. It never goes down. */
+    @Volatile
+    internal var savesToSync = 0
+        private set
+
     /** A copy of the newest save of [key] that isn't stored yet, or null if the bucket's copy is the newest. */
     fun newest(key: String): Note? = synchronized(lock) { writes[key]?.newest }?.copy()
 
@@ -272,6 +277,10 @@ class NoteWriteQueue private constructor(
             if (key in deletedKeys) {
                 // Deleted since the check above.
                 return
+            }
+
+            if (!saved.isSaveWithNothingToSync) {
+                savesToSync++
             }
 
             val pending = writes[key]
@@ -702,6 +711,10 @@ fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boole
 /** How often the bucket was emptied, which logging out does. */
 val Bucket<Note>.resetCount: Int
     get() = (schema as? Note.Schema)?.writeQueue?.resetCount ?: 0
+
+/** How many saves with something to sync were made, stored by now or not. */
+val Bucket<Note>.savesToSync: Int
+    get() = (schema as? Note.Schema)?.writeQueue?.savesToSync ?: 0
 
 /**
  * Calls [change] with the newest saved copy of every note the query finds that [isWanted], and with

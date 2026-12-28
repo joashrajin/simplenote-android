@@ -81,6 +81,7 @@ class NotesActivityRejectedLoginTest {
     private var userStatus = User.Status.NOT_AUTHORIZED
     private var hasToken = true
     private var checkUnsyncedNotes: suspend () -> Boolean = { false }
+    private var hasUnfinishedWrites: () -> Boolean = { false }
     private var notesForExport: List<Note> = emptyList()
     private var pane: NoteEditorFragment? = null
 
@@ -103,6 +104,8 @@ class NotesActivityRejectedLoginTest {
                 events += "check"
                 return checkUnsyncedNotes()
             }
+
+            override fun hasUnfinishedWrites(): Boolean = this@NotesActivityRejectedLoginTest.hasUnfinishedWrites()
 
             override suspend fun allNotesForExport(): List<Note> = notesForExport
         }
@@ -269,6 +272,30 @@ class NotesActivityRejectedLoginTest {
 
         assertEquals(listOf("check"), events)
         assertEquals(1, showingDialogs().size)
+    }
+
+    @Test
+    fun aWriteUnderWayWhenTheCheckAnswersIsCheckedForAgain() {
+        var isWriting = true
+        hasUnfinishedWrites = { isWriting.also { isWriting = false } }
+
+        val activity = launch().get()
+
+        assertEquals(listOf("check", "check", "logout"), events)
+        assertEquals(1, loginRequests(activity))
+    }
+
+    @Test
+    fun aWriteUnderWayThatLeavesAnUnsyncedNoteGetsTheWarning() {
+        var checks = 0
+        checkUnsyncedNotes = { ++checks > 1 }
+        hasUnfinishedWrites = { checks == 1 }
+
+        val activity = launch().get()
+
+        assertEquals(listOf("check", "check"), events)
+        assertEquals(1, showingDialogs().size)
+        assertEquals(0, loginRequests(activity))
     }
 
     @Test

@@ -9,9 +9,11 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
+import com.simperium.client.Bucket
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.User
+import dagger.hilt.android.EntryPointAccessors
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
@@ -38,6 +40,8 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A rejected login on a large screen, with the real two-pane editor and notes bucket. Text typed in the pane, before
@@ -135,6 +139,79 @@ class NotesActivityTabletRejectedLoginTest {
         assertEquals(2, application.mBuckets.notes.count())
         assertEquals(OPEN_CONTENT, storedContent(OPEN_KEY))
         assertTrue(application.mBuckets.notes.get(OPEN_KEY).tags.contains(ADDED_TAG))
+    }
+
+    @Test
+    fun aTagSavedBeforeTheBucketTellsOfItGetsTheWarning() {
+        openNotes()
+        rejectLogin()
+        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+
+        val release = CountDownLatch(1)
+        val queueHeard = holdSaveReportsAfterTheQueue(release)
+        try {
+            pane().onTagAdded(ADDED_TAG)
+            assertTrue(queueHeard.await(5, TimeUnit.SECONDS))
+            waitUntil("the warning shows") { isWarningShowing() }
+        } finally {
+            release.countDown()
+        }
+
+        settle()
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        assertTrue(application.mBuckets.notes.get(OPEN_KEY).tags.contains(ADDED_TAG))
+    }
+
+    @Test
+    fun aTrashStillUnderWayWhenTheCheckAnswersGetsTheWarning() {
+        openNotes()
+        val repositoryThread = holdableRepositoryThread()
+        rejectLogin()
+        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+
+        // The write is called, and has not read its note when the check answers.
+        repositoryThread.isHolding = true
+        controller.get().trashNote(OTHER_KEY, true)
+        repositoryThread.isHolding = false
+        idle()
+
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        repositoryThread.release()
+        waitUntil("the warning shows") { isWarningShowing() }
+
+        settle()
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        assertTrue(application.mBuckets.notes.get(OTHER_KEY).isDeleted)
+    }
+
+    // The queue hears of a save first, and every other listener after it only once [release] is counted down.
+    private fun holdSaveReportsAfterTheQueue(release: CountDownLatch): CountDownLatch {
+        val listeners = ReflectionHelpers.getField<MutableSet<Bucket.OnSaveObjectListener<Note>>>(
+            application.mBuckets.notes,
+            "onSaveListeners",
+        )
+        val queue = synchronized(listeners) { listeners.single { it.javaClass.simpleName == "NoteWriteQueue" } }
+        val queueHeard = CountDownLatch(1)
+        listeners.remove(queue)
+        // The bucket tells a copy of its set, which starts with the lowest hash code.
+        listeners.add(object : Bucket.OnSaveObjectListener<Note> {
+            override fun hashCode() = 0
+
+            override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) {
+                queue.onSaveObject(bucket, note)
+                queueHeard.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        })
+        return queueHeard
+    }
+
+    private fun holdableRepositoryThread(): HoldableDispatcher {
+        val repository = EntryPointAccessors
+            .fromApplication(application, NotesRepositoryEntryPoint::class.java)
+            .notesRepository()
+        val inner = ReflectionHelpers.getField<Any>(repository, "repository")
+        return HoldableDispatcher().also { ReflectionHelpers.setField(inner, "ioDispatcher", it) }
     }
 
     private fun assertNothingDeleted() {

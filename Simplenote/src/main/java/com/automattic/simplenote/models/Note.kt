@@ -47,6 +47,10 @@ class Note : BucketObject {
     internal val syncedGhost: Ghost?
         get() = ghost
 
+    /** The version of the synced copy, or 0 without one. [getVersion] throws for a note made by its key alone. */
+    internal val syncedVersion: Int
+        get() = syncedGhost?.version ?: 0
+
     // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
     internal var mergeBase: Ghost? = null
 
@@ -388,8 +392,13 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Whether this was read from a row that has no synced copy. A copy of the note doesn't say. */
+    internal var isWithoutSyncedCopy = false
+        private set
+
     /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
     internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        isWithoutSyncedCopy = true
         setBucket(bucket)
         setGhost(Ghost(simperiumKey, 0, JSONObject()))
     }

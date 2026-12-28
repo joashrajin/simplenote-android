@@ -1,5 +1,6 @@
 package com.automattic.simplenote.models
 
+import com.automattic.simplenote.savingInOrder
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
 import org.json.JSONArray
@@ -7,6 +8,9 @@ import org.json.JSONException
 import org.json.JSONObject
 
 class Preferences private constructor(key: String?, properties: JSONObject?) : BucketObject(key, properties) {
+    // The object is stored as a whole, so the last save has to be written last.
+    override fun save() = savingInOrder { super.save() }
+
     var analyticsEnabled: Boolean
         get() {
             val isEnabled = getProperty(ANALYTICS_ENABLED_KEY) ?: return true

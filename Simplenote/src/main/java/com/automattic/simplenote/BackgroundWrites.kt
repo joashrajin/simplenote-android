@@ -37,6 +37,7 @@ import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
@@ -53,6 +54,58 @@ internal fun <T> storingAtOnce(action: () -> T): T {
         action()
     } finally {
         isStoringAtOnce.remove()
+    }
+}
+
+private val isSavingInOrder = ThreadLocal<Boolean>()
+
+/** Has [save] written after the saves made this way before it. Simperium's pool writes any two in either order. */
+internal fun savingInOrder(save: () -> Unit) {
+    isSavingInOrder.set(true)
+    try {
+        save()
+    } finally {
+        isSavingInOrder.remove()
+    }
+}
+
+/** Hands [pool] one task at a time, in the order given: the next when the last has ended, also if it threw. */
+private class OneAtATime(private val pool: Executor) : Executor {
+    private val waiting = ArrayDeque<Runnable>()
+    private var isBusy = false
+
+    @Synchronized
+    override fun execute(task: Runnable) {
+        if (isBusy) waiting.add(task) else hand(task)
+    }
+
+    private fun hand(task: Runnable) {
+        // Set first, as a pool may run the task before it returns.
+        isBusy = true
+        try {
+            pool.execute {
+                try {
+                    task.run()
+                } finally {
+                    handNext()
+                }
+            }
+        } catch (shutDown: RejectedExecutionException) {
+            isBusy = false
+            throw shutDown
+        }
+    }
+
+    @Synchronized
+    private fun handNext() {
+        isBusy = false
+        val next = waiting.removeFirstOrNull() ?: return
+        try {
+            hand(next)
+        } catch (_: RejectedExecutionException) {
+            // A pool that has been shut down drops what waits for it.
+            waiting.clear()
+        }
     }
 }
 
@@ -200,6 +253,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // The versions that the server's answers to changes made here made, by bucket and key, each with the version the
     // change was made from. Kept until the note has a later synced copy.
     private val ownChanges = ConcurrentHashMap<Pair<String, String>, ConcurrentHashMap<Int, Int>>()
+
+    // The notes whose synced copy a deletion from the server has taken and whose row is still to be deleted, see
+    // [isDeletedByServer].
+    private val deletedByServer = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    // The note whose deletion made here the server has just answered, on the thread that stores the answer.
+    private val answeredDeletion = ThreadLocal<String>()
 
     // The synced copy that the last one from the server replaced, on the thread that stores it.
     private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
@@ -398,6 +458,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             behind.clear()
             catchingUp.clear()
             ownChanges.clear()
+            deletedByServer.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
             synchronized(localChanges) { localChanges.values.forEach { it.message = null } }
@@ -429,6 +490,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             ] = localChange.sentAgainst
         }
     }
+
+    override fun isDeletedByServer(key: String): Boolean = key in deletedByServer
 
     // Without room the note stays with the caller's own save, which follows.
     override fun store(bucket: Bucket<Note>, note: Note) {
@@ -583,16 +646,23 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 change.incrementRetryCount()
             }
 
+            if (change.operation == Change.OPERATION_REMOVE) answeredDeletion.set(change.key)
             forget(change)
             // A row that stays is sent again after a restart, and the server knows it has it.
             keepingGoing { queue.onAcknowledgeChange(change) }
         }
     }.also { changeQueue = queue }
 
-    internal fun guard(executor: Executor) = Executor { runnable ->
+    internal fun guard(executor: Executor): Executor {
+        val inOrder = OneAtATime(executor)
+        return Executor { runnable -> runGuarded(runnable, executor, inOrder) }
+    }
+
+    private fun runGuarded(runnable: Runnable, executor: Executor, inOrder: Executor) {
         // What a task hands over belongs to the task's login.
         val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
         val isAtOnce = isStoringAtOnce.get() == true
+        val pool = if (isSavingInOrder.get() == true) inOrder else executor
         val run = Runnable {
             try {
                 runAs(task) { runnable.run() }
@@ -605,7 +675,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
         }
 
-        if (isAtOnce) run.run() else executor.execute(run)
+        if (isAtOnce) run.run() else pool.execute(run)
     }
 
     internal fun <T : Syncable> guard(store: BucketStore<T>, name: String = ""): BucketStore<T> =
@@ -654,6 +724,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         // The row is deleted before its indexes, which alone can find no room.
                         note.onDeleteFailed()
                     }
+                    // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
+                    // of room.
+                    if (note is Note) deletedByServer.remove(note.simperiumKey)
                 }
         }
 
@@ -676,6 +749,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (isInsert && !hasRow(bucketName, note.simperiumKey) && note.onStoreFailed()) {
             throw StoreFailedException()
         }
+    }
+
+    // Before the synced copy goes, so that no read finds the row with neither. The row is deleted on another thread,
+    // and can be gone by now.
+    private fun markDeletedByServer(key: String) {
+        deletedByServer.add(key)
+        if (runCatching { !hasRow(Note.BUCKET_NAME, key) }.getOrDefault(false)) deletedByServer.remove(key)
     }
 
     private fun hasRow(bucketName: String, key: String): Boolean {
@@ -735,6 +815,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
+            if (bucket?.name == Note.BUCKET_NAME && key != null && isServerWrite()) {
+                // The answer to a deletion made here has no row to delete.
+                if (answeredDeletion.get() != key) markDeletedByServer(key)
+                answeredDeletion.remove()
+            }
             if (key != null) {
                 noteDropped(key)
                 // A note made again under this key counts its versions from the start.
@@ -768,6 +853,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             if (key != null) {
                 noteStartOfLogin(key)
                 noteDropped(key)
+                // A refused deletion takes no synced copy. What reads it next is a later change, such as another
+                // device's deletion.
+                if (answeredDeletion.get() == key) answeredDeletion.remove()
             }
 
             return ghosts.getGhost(bucket, key)

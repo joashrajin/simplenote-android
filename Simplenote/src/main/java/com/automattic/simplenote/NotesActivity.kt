@@ -2087,6 +2087,12 @@ class NotesActivity :
             return
         }
 
+        // Before the write: a list refresh that came first would move the pane as for a trash on another device, and
+        // this move would then start from the note that it chose.
+        if (DisplayUtils.isTwoPane(this)) {
+            mNoteListFragment?.updateSelectionAfterTrashAction(listOf(key))
+        }
+
         mNotesActivityStreams!!.trashNote(key, markTrashed) { refreshed ->
             // The legacy code mutated the caller's instance, which the current note aliased;
             // the repository writes a fresh one, so the reference is renewed here before the
@@ -2115,9 +2121,6 @@ class NotesActivity :
 
             val fragment = mNoteListFragment
             if (fragment != null) {
-                if (DisplayUtils.isTwoPane(this)) {
-                    fragment.updateSelectionAfterTrashAction(listOf(key))
-                }
                 fragment.getPrefs()
                 fragment.refreshList()
             }

@@ -6,6 +6,7 @@ import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.widget.PopupMenu
 import android.widget.TextView
+import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.widgets.CheckableSpan
 import com.google.android.material.chip.Chip
 import org.json.JSONArray
@@ -281,13 +282,18 @@ class EditorRemoteChangeTest {
             "setPublishedNote",
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true)
         )
-        app.idle()
+        // The publish reads the database only once no save of the note waits to be stored.
+        app.waitUntil("the publish can read the stored note") { app.notes.getUnstored(SyncedEditor.KEY) == null }
         // The autosave comes between the publish reading the note and saving it.
+        var isAutosaved = false
         app.afterNextRead {
             app.idleFor(Duration.ofSeconds(3))
             app.waitUntil("the typing is autosaved") { app.storedContent()?.endsWith(" Mine.") == true }
+            isAutosaved = true
         }
         app.changesToEditor.runHeld()
+        // A failure in there would only reach the coroutine that publishes.
+        assertTrue("the autosave came between", isAutosaved)
         app.settle()
 
         assertEverywhere("$NOTE Mine.")
@@ -568,8 +574,13 @@ class EditorRemoteChangeTest {
         app.waitUntil("the pin waits to be stored") { app.changesToEditor.heldCount > 0 }
 
         // The autosave comes due between the pin reading the note and storing it.
-        app.afterNextRead { app.pane().saveNoteNow() }
+        var isAutosaved = false
+        app.afterNextRead {
+            app.pane().saveNoteNow()
+            isAutosaved = true
+        }
         app.changesToEditor.runHeld()
+        assertTrue("the autosave came between", isAutosaved)
         app.settle()
 
         assertEverywhere("$NOTE Mine.")

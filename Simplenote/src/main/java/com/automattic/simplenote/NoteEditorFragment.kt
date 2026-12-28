@@ -70,6 +70,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.getNewestOf
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
@@ -1115,7 +1116,7 @@ class NoteEditorFragment :
     // onPause() does, so that no tag can be added before the list is current. Returns the note to change.
     private fun readSettingsChangedElsewhere(note: Note): Note = synchronized(mSaveLock) {
         val storedNote = try {
-            mNotesBucket.getNewest(note.simperiumKey)
+            mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             return note
         }
@@ -1164,6 +1165,7 @@ class NoteEditorFragment :
                     // A save, a change heard of or another note in the pane meanwhile: the read may predate it.
                     mSaveCount != saveCountBeforeRead || mNote !== openNote -> showNoteChangedWhileAway()
                     isGone || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
+                    storedNote != null && isWrittenAfterDeletion(storedNote) -> closeDeletedNote(key)
                     // A note that is stored but too long to read is left as it is.
                     storedNote != null -> showStoredNoteChangedWhileAway(storedNote)
                 }
@@ -1237,7 +1239,7 @@ class NoteEditorFragment :
         }
 
         val storedNote = try {
-            mNotesBucket.getNewest(note.simperiumKey)
+            mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             note
         }
@@ -2092,8 +2094,19 @@ class NoteEditorFragment :
         loadNote(noteID)
     }
 
+    // The repository also reads a row that has no synced copy. If the open note had one, another device has deleted it
+    // and a late save wrote the row again: taking that read would send it as a new note.
+    private fun isWrittenAfterDeletion(read: Note): Boolean {
+        val held = mNote?.takeIf { it.simperiumKey == read.simperiumKey } ?: return false
+        return held.syncedVersion > 0 && read.syncedVersion == 0 && !mNotesBucket.containsKey(read.simperiumKey)
+    }
+
     // Holds the lock so that no save runs between the note and the editor's text.
     private fun updateNote(updatedNote: Note): Unit = synchronized(mSaveLock) {
+        if (isWrittenAfterDeletion(updatedNote)) {
+            return
+        }
+
         // A change is still being merged, without what was typed since the merge read the editor. finishMerge runs
         // this once it has stored that.
         mMerge?.takeIf { it.note.simperiumKey == updatedNote.simperiumKey }?.let {
@@ -2104,7 +2117,7 @@ class NoteEditorFragment :
         // finishMerge can have saved since the update was read.
         val note = if (mHasStoredMerge) {
             try {
-                mNotesBucket.getNewest(updatedNote.simperiumKey)
+                mNotesBucket.getNewestOf(updatedNote)
             } catch (exception: BucketObjectMissingException) {
                 updatedNote
             }
@@ -2176,7 +2189,7 @@ class NoteEditorFragment :
         // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
         // another editor. Show the newest save and save nothing, so the held copy cannot overwrite newer content.
         try {
-            mNote = mNotesBucket.getNewest(note.simperiumKey)
+            mNote = mNotesBucket.getNewestOf(note)
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
         }
@@ -3035,12 +3048,13 @@ class NoteEditorFragment :
      * main thread or in the background, so it touches no views. Returns whether it changed the note's stored text.
      */
     private fun storeCopy(copy: SaveCopy): Boolean = synchronized(mSaveLock) {
-        if (copy.version != mSaveVersion || copy.noteKey != mNote?.simperiumKey) {
+        val held = mNote
+        if (copy.version != mSaveVersion || held == null || copy.noteKey != held.simperiumKey) {
             return false
         }
 
         try {
-            val note: Note = mNotesBucket.getNewest(copy.noteKey)
+            val note: Note = mNotesBucket.getNewestOf(held)
             mNote = note
             // A note with Markdown off can still carry the Preview tag. Dropping it on leaving would count as an edit.
             mIsPreviewEnabled = note.isPreviewEnabled && copy.newMarkdownEnabled != false
@@ -3177,7 +3191,9 @@ class NoteEditorFragment :
     // Null once the new note was deleted, or has text that this editor didn't put there.
     private fun findKeptEdits(): Note? = mKeptEditsKey?.let { key ->
         try {
-            mNotesBucket.getNewest(key).takeIf { it.content == mSyncedEditorContent && !it.isDeleted }
+            // It never was without a synced copy, unless another device deleted it and a late save wrote its row.
+            mNotesBucket.getNewest(key)
+                .takeIf { it.content == mSyncedEditorContent && !it.isDeleted && !it.isWithoutSyncedCopy }
         } catch (exception: BucketObjectMissingException) {
             null
         }
@@ -3686,7 +3702,7 @@ class NoteEditorFragment :
 
         val key = merge.note.simperiumKey
         val stored = try {
-            mNotesBucket.getNewest(key)
+            mNotesBucket.getNewestOf(merge.note)
         } catch (exception: BucketObjectMissingException) {
             return
         }

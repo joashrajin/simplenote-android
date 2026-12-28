@@ -485,8 +485,10 @@ class SimperiumAccountRepositoryTest {
                 backgroundWrites = backgroundWrites,
             )
             // Hold BackgroundWrites.lock.readLock() on a background write thread.
+            val note = mock<Note>()
+            whenever(note.simperiumKey).thenReturn("note-key")
             val writeFuture = writeExecutor.submit {
-                guardedStore.delete(mock())
+                guardedStore.delete(note)
             }
             assertTrue(readLockAcquired.await(5, TimeUnit.SECONDS))
 

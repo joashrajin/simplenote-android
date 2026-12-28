@@ -311,6 +311,28 @@ class NoteEditorFragmentMenuTest {
     }
 
     @Test
+    fun `coming back shows a change made meanwhile to a note with no synced copy at all`() {
+        repository.notes["note1"] = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
+        val (activity, containerId) = setupHost()
+        addFragment(activity, containerId, "note1")
+        controller!!.pause()
+        idle()
+        repository.notes["note1"] = Note("note1").apply {
+            content = "changed elsewhere"
+            tags = emptyList()
+        }
+
+        controller!!.resume()
+        idle()
+
+        val editText = activity.findViewById<SimplenoteEditText>(R.id.note_content)
+        assertEquals("changed elsewhere", editText.plainTextContent)
+    }
+
+    @Test
     fun `menu stays while the activity is paused`() {
         repository.notes["note1"] = Note("note1").apply {
             content = "hello"

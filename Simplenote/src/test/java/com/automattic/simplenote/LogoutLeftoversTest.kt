@@ -80,8 +80,7 @@ class LogoutLeftoversTest {
     @Test
     fun aLogoutCutShortAfterTheLoginIsGoneIsFinished() {
         val app = newApp(context)
-        app.logIn(OWNER)
-        app.write(OLD_NOTE, TEXT)
+        app.logInAndWriteTheOldNote()
         app.disconnect()
 
         // The process dies between the removal of the login and the first reset.
@@ -109,8 +108,7 @@ class LogoutLeftoversTest {
     @Test
     fun theOwnerOfRestoredNotesDownloadsThemAgainAfterACutShortRemoval() {
         val app = newApp(context)
-        app.logIn(OWNER)
-        app.write(OLD_NOTE, TEXT)
+        app.logInAndWriteTheOldNote()
         app.disconnect()
         app.execSql("CREATE TRIGGER stuck_ghosts BEFORE DELETE ON changeVersions BEGIN SELECT RAISE(ABORT, 'full'); END")
         AndroidClient.sharedPreferences(context).edit().remove(USER_ACCESS_TOKEN_PREFERENCE).commit()
@@ -129,8 +127,7 @@ class LogoutLeftoversTest {
 
     private fun logOutWithStuckNotes(): SyncedApp {
         val app = newApp(context)
-        app.logIn(OWNER)
-        app.write(OLD_NOTE, TEXT)
+        app.logInAndWriteTheOldNote()
         app.disconnect()
         app.execSql(
             "CREATE TRIGGER stuck_notes BEFORE DELETE ON objects WHEN OLD.bucket = 'note' " +
@@ -139,6 +136,15 @@ class LogoutLeftoversTest {
         app.logOut()
         assertEquals(TEXT, app.content(OLD_NOTE))
         return app
+    }
+
+    // Only a downloaded account has change versions to remove. The answer is held, or it can be here before
+    // SyncedApp.write has seen the note waiting for it.
+    private fun SyncedApp.logInAndWriteTheOldNote() {
+        logIn(OWNER)
+        waitUntil("the account is downloaded") { changeVersions() == buckets.size }
+        server.holdsAnswers = true
+        write(OLD_NOTE, TEXT)
     }
 
     private fun requireAccount(isRequired: Boolean) = PreferenceManager.getDefaultSharedPreferences(context)

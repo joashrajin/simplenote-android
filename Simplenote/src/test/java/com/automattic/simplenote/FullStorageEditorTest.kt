@@ -72,7 +72,7 @@ class FullStorageEditorTest {
         app.controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
 
         app.waitUntil("the editor shows the note") { app.text() == NOTE + TOO_MUCH_TEXT }
-        app.waitUntil("the banner shows") { banner().visibility == View.VISIBLE }
+        waitUntilBannerShows()
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, banner().accessibilityLiveRegion)
     }
 
@@ -124,7 +124,7 @@ class FullStorageEditorTest {
 
         app.notes.getNewest(SyncedEditor.KEY).apply { content = TOO_MUCH_TEXT }.save()
         app.waitUntil("the save fails") { app.notes.unsavedKeys.value.isNotEmpty() }
-        app.idle()
+        waitUntilBannerShows()
 
         assertEquals(View.VISIBLE, banner().visibility)
     }
@@ -192,7 +192,7 @@ class FullStorageEditorTest {
     private fun createUnsaved() {
         app.notes.newObject(NEW_KEY).apply { content = TOO_MUCH_TEXT }.save()
         app.waitUntil("the save fails") { NEW_KEY in app.notes.unsavedKeys.value }
-        app.idle()
+        waitUntilBannerShows()
     }
 
     @Test
@@ -210,8 +210,12 @@ class FullStorageEditorTest {
         app.type(TOO_MUCH_TEXT)
         app.idleFor(Duration.ofSeconds(3))
         app.waitUntil("the save fails") { SyncedEditor.KEY in app.notes.unsavedKeys.value }
-        app.idle()
+        waitUntilBannerShows()
     }
+
+    // unsavedKeys can have the key before the banner's collector has been handed to the main thread.
+    private fun waitUntilBannerShows() =
+        app.waitUntil("the banner shows") { banner().visibility == View.VISIBLE }
 
     private fun database(): SQLiteDatabase {
         val guarded = ReflectionHelpers.getField<Any>(app.notes, "mStorage")

@@ -15,6 +15,7 @@ import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.simperium.Simperium
+import com.simperium.android.GuardedAndroidClient
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.Module
@@ -80,6 +81,10 @@ object ScreenshotDataModule {
 
     @Provides
     fun providesSimperiumBuckets(): SimperiumBuckets = mock()
+
+    // Only DatabaseMaintenance, which the Simplenote application's injector asks for.
+    @Provides
+    fun providesSimperiumClient(): GuardedAndroidClient = mock()
 
     // InfoBottomSheetDialog injects the sync-time lookup; with no Simperium session every
     // screenshot note reads as never synced.

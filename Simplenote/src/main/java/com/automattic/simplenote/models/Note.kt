@@ -7,6 +7,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
+import com.simperium.client.BucketSchema.Index
 import com.simperium.client.Ghost
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
@@ -706,6 +707,9 @@ class Note : BucketObject {
 
         override fun getRemoteName(): String = Note.BUCKET_NAME
 
+        override fun indexesFor(note: Note): MutableList<Index> =
+            super.indexesFor(note).filterNotTo(ArrayList()) { it.name in UNREAD_INDEX_NAMES }
+
         override fun build(key: String?, properties: JSONObject): Note =
             Note(key, properties).also { it.resetCount = writeQueue?.resetCount }
 
@@ -730,6 +734,10 @@ class Note : BucketObject {
         }
 
         companion object {
+            // No query names these. Check before adding one: publishURL, systemTags and tags are still read from the
+            // rows of a note that hasn't been reindexed.
+            private val UNREAD_INDEX_NAMES =
+                setOf(Note.CREATION_DATE_PROPERTY, Note.MODIFICATION_DATE_PROPERTY, Note.SHARE_URL_PROPERTY)
             private val sNoteIndexer = NoteIndexer()
             private val sFullTextIndexer = NoteFullTextIndexer()
         }

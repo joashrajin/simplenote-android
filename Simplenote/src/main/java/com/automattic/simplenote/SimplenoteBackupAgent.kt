@@ -16,6 +16,7 @@ import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import com.simperium.android.AsyncAuthClient.USER_EMAIL_PREFERENCE
+import com.simperium.android.DatabaseMaintenance
 import org.wordpress.passcodelock.PasscodePreferenceStore
 import java.io.File
 import java.io.IOException
@@ -47,7 +48,7 @@ open class SimplenoteBackupAgent : BackupAgent() {
         }
 
         try {
-            super.onFullBackup(data)
+            DatabaseMaintenance.whileFileIsRead { super.onFullBackup(data) }
         } finally {
             clearLoginCopy(this)
         }

@@ -385,6 +385,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         (channels[thread] as? Channel)?.receiveMessage("$CHANGE_COMMAND${JSONArray(changes)}")
     }
 
+    /** Whether a logout is emptying the buckets. */
+    val isDiscarding: Boolean
+        get() = lock.isWriteLocked
+
     /** Runs [reset], which empties the buckets, and discards every write of the login that ends with it. */
     fun discardDuring(reset: () -> Unit) = lock.write {
         try {

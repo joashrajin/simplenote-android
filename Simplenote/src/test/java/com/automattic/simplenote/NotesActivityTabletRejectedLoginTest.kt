@@ -210,8 +210,7 @@ class NotesActivityTabletRejectedLoginTest {
         val repository = EntryPointAccessors
             .fromApplication(application, NotesRepositoryEntryPoint::class.java)
             .notesRepository()
-        val inner = ReflectionHelpers.getField<Any>(repository, "repository")
-        return HoldableDispatcher().also { ReflectionHelpers.setField(inner, "ioDispatcher", it) }
+        return HoldableDispatcher().also { ReflectionHelpers.setField(repository, "ioDispatcher", it) }
     }
 
     private fun assertNothingDeleted() {

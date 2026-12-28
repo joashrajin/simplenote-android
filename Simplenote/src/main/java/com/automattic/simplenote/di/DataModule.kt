@@ -16,13 +16,13 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.repositories.CollaboratorsRepository
-import com.automattic.simplenote.repositories.CountingNotesRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NoteSearchDatabase
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
+import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
@@ -131,7 +131,7 @@ abstract class DataModule {
 
     @Binds
     @Singleton
-    abstract fun bindsNotesRepository(repository: CountingNotesRepository): NotesRepository
+    abstract fun bindsNotesRepository(repository: SimperiumNotesRepository): NotesRepository
 
     // Singleton with a process-lifetime bucket listener that keeps analyticsSnapshot fresh across
     // local saves, remote syncs, deletions, and logout resets.

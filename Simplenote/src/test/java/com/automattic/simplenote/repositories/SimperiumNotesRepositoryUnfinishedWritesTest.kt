@@ -24,16 +24,15 @@ import org.robolectric.annotation.Config
 @ExperimentalCoroutinesApi
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
-class CountingNotesRepositoryTest {
+class SimperiumNotesRepositoryUnfinishedWritesTest {
     @get:Rule
     val coroutinesTestRule = CoroutineTestRule(UnconfinedTestDispatcher())
 
     private val fixture = NotesBucketFixture()
 
     // Its writes wait for the test's scheduler before they read or save anything.
-    private fun TestScope.repository() = CountingNotesRepository(
-        SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), StandardTestDispatcher(testScheduler)),
-    )
+    private fun TestScope.repository() =
+        SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), StandardTestDispatcher(testScheduler))
 
     @Test
     fun aWriteIsUnfinishedFromItsCallUntilItHasSaved() = runTest {

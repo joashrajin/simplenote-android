@@ -228,7 +228,7 @@ class Simplenote : Application(), HeartbeatListener {
             }
 
             isInBackground = true
-            val hide = databaseMaintenance.onHidden()
+            val hide = if (::databaseMaintenance.isInitialized) databaseMaintenance.onHidden() else null
 
             // Give the buckets some time to finish sync, then stop them
             Handler(Looper.getMainLooper()).postDelayed({
@@ -250,9 +250,11 @@ class Simplenote : Application(), HeartbeatListener {
             }, TEN_SECONDS_MILLIS.toLong())
 
             // As late, and after the saves made on the way out: it holds the database, which they need.
-            Handler(Looper.getMainLooper()).postDelayed({
-                mBuckets.notes.whenAllStored { databaseMaintenance.run(hide) }
-            }, TEN_SECONDS_MILLIS.toLong())
+            if (hide != null) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    mBuckets.notes.whenAllStored { databaseMaintenance.run(hide) }
+                }, TEN_SECONDS_MILLIS.toLong())
+            }
 
             val syncWorkRequest = PeriodicWorkRequest.Builder(
                 SyncWorker::class.java,
@@ -324,11 +326,16 @@ class Simplenote : Application(), HeartbeatListener {
             AppLog.add(AppLog.Type.SYNC, "Started tag bucket ($activitySimpleName)")
         }
 
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
-            databaseMaintenance.onShown()
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (::databaseMaintenance.isInitialized) {
+                databaseMaintenance.onShown()
+            }
+        }
 
         override fun onActivityStarted(activity: Activity) {
-            databaseMaintenance.onShown()
+            if (::databaseMaintenance.isInitialized) {
+                databaseMaintenance.onShown()
+            }
             currentActivity = activity
             startedActivities++
         }

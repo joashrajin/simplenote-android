@@ -11,6 +11,7 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
+import com.automattic.simplenote.models.getStored
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.getUnstoredKeys
 import com.automattic.simplenote.models.hasDeleted
@@ -513,11 +514,7 @@ class SimperiumNotesRepository @Inject constructor(
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
     private fun getStoredOrSkip(key: String): Note? = nullIfTooLong {
-        try {
-            notesBucket.get(key)
-        } catch (exception: BucketObjectMissingException) {
-            if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
-        }
+        notesBucket.getStored(key, ::scanObjectStore)
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {

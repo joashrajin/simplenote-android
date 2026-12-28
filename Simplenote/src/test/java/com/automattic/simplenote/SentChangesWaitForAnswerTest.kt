@@ -291,6 +291,8 @@ class SentChangesWaitForAnswerTest {
 
         app.resendUnanswered()
         app.waitUntil("the refusal is dealt with") { app.allWaitingChanges().isEmpty() }
+        // Nothing else would wake the thread for a message that it sleeps through.
+        app.awaitChangeThread("note")
         server.await { server.socket.receive("note", "c:" + JSONArray().put(other)) }
 
         assertSynced("theirs", versions = 2)
@@ -519,7 +521,10 @@ class SentChangesWaitForAnswerTest {
 
     private fun assertSynced(value: Any, versions: Int, name: String = "content") {
         runCatching {
-            app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() && this.versions() == versions }
+            app.waitUntil("it is synced") {
+                app.allWaitingChanges().isEmpty() && this.versions() == versions &&
+                    notes().get(KEY).getProperty(name).toString() == value.toString()
+            }
         }
         assertEquals("on the server", value.toString(), onServer(name))
         assertEquals("here", value.toString(), notes().get(KEY).getProperty(name).toString())

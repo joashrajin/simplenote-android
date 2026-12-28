@@ -9,7 +9,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
@@ -878,7 +877,7 @@ class KeepsTypingAfterRotationTest {
             modificationDate = Calendar.getInstance()
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderVersion)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
         assertEquals("An older version of the note", content(controller).text.toString())
         assertTrue(content(controller).hasFocus())

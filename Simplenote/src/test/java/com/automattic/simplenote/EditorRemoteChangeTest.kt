@@ -437,6 +437,7 @@ class EditorRemoteChangeTest {
         app.settle()
         typed?.let { app.type(it) }
         app.settle()
+        holdSheetAnimations()
         app.pane().showHistory()
         app.idle()
         app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")
@@ -483,6 +484,7 @@ class EditorRemoteChangeTest {
         app.server.holdsChanges = true
         app.notes.get(SyncedEditor.KEY).apply { content = TRIP.replace("tent", "tents") }.save()
         app.waitUntil("the other window's save is stored") { app.storedContent()!!.contains("tents") }
+        app.waitUntilSent()
         app.idle()
         assertEquals("the editor still shows the older text", TRIP, app.text())
     }

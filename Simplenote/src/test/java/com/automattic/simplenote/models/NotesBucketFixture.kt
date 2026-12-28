@@ -34,7 +34,12 @@ import java.util.concurrent.Executor
  * notes are in Simperium's own SQLite store instead, and [store] is unused. [backgroundWrites] guards the bucket as in
  * the app.
  */
-class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites: BackgroundWrites = BackgroundWrites()) {
+class NotesBucketFixture(
+    val database: SQLiteDatabase? = null,
+    backgroundWrites: BackgroundWrites = BackgroundWrites(),
+    /** Goes between the guard of the store of notes and the store, to fail its writes. */
+    storeFault: (BucketStore<Note>) -> BucketStore<Note> = { it },
+) {
     val pool = HeldPool()
     val store = NoteStore()
     val ghosts = GhostStore()
@@ -52,12 +57,12 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
             val schema = call.getArgument<Note.Schema>(0)
             store.schema = schema
             val stores = mock<StorageProvider>()
-            whenever(stores.createStore(Note.BUCKET_NAME, schema)).thenReturn(
-                database?.let { PersistentStore(it).createStore(Note.BUCKET_NAME, schema) } ?: store
-            )
+            val underlying = database?.let { PersistentStore(it).createStore(Note.BUCKET_NAME, schema) } ?: store
+            whenever(stores.createStore(Note.BUCKET_NAME, schema)).thenReturn(storeFault(underlying))
             // Through the factory, as in the app, so that the guard knows the store by its bucket's name.
             val factory = mock<ClientFactory> { on { buildStorageProvider() } doReturn stores }
-            bucketStore = backgroundWrites.guard(factory).buildStorageProvider().createStore(Note.BUCKET_NAME, schema)
+            bucketStore = backgroundWrites.guard(factory, database).buildStorageProvider()
+                .createStore(Note.BUCKET_NAME, schema)
             Bucket(
                 backgroundWrites.guard(pool),
                 Note.BUCKET_NAME,
@@ -157,9 +162,13 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
         /** Runs after each read of a note, as another thread's work can. */
         var afterRead: () -> Unit = {}
 
+        /** Runs before each write of a note, and can fail it as a database does. */
+        var beforeSave: (Note) -> Unit = {}
+
         override fun prepare(bucket: Bucket<Note>?) = Unit
 
         override fun save(note: Note, key: String, json: String, indexes: MutableList<BucketSchema.Index>?) {
+            beforeSave(note)
             rows[key] = json
         }
 

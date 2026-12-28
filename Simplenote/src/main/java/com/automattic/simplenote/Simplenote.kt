@@ -22,6 +22,7 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
@@ -31,6 +32,7 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SyncWorker
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
 import com.simperium.android.WebSocketManager
@@ -274,6 +276,14 @@ class Simplenote : Application(), HeartbeatListener {
         override fun onLowMemory() = Unit
 
         // ActivityLifecycleCallbacks
+        private var startedActivities = 0
+        private val widgetRefreshHandler = Handler(Looper.getMainLooper())
+        private val refreshWidgets = Runnable {
+            if (startedActivities == 0) {
+                mBuckets.notes.whenAllStored { WidgetUtils.updateNoteWidgets(applicationContext) }
+            }
+        }
+
         @SuppressLint("LongLogTag")
         override fun onActivityResumed(activity: Activity) {
             if (isInBackground) {
@@ -305,11 +315,22 @@ class Simplenote : Application(), HeartbeatListener {
 
         override fun onActivityStarted(activity: Activity) {
             currentActivity = activity
+            startedActivities++
         }
 
         override fun onActivityPaused(activity: Activity) = Unit
 
-        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) {
+            startedActivities--
+            // The launcher misses a refresh sent while it is out of view, so the widgets are refreshed again once the
+            // app is left. And once more later: from Recents the app stops before the launcher listens, and leaving
+            // changes a component of ours, after which the launcher rebuilds the widgets and can miss one again.
+            if (startedActivities == 0 && !activity.isChangingConfigurations) {
+                widgetRefreshHandler.removeCallbacks(refreshWidgets)
+                widgetRefreshHandler.post(refreshWidgets)
+                widgetRefreshHandler.postDelayed(refreshWidgets, SECOND_WIDGET_REFRESH_MILLIS)
+            }
+        }
 
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
@@ -339,6 +360,7 @@ class Simplenote : Application(), HeartbeatListener {
         const val ONE_MINUTE_MILLIS = 60 * 1000
         const val TEN_SECONDS_MILLIS = 10 * 1000
         const val TWENTY_SECONDS_MILLIS = 20 * 1000
+        private const val SECOND_WIDGET_REFRESH_MILLIS = 3000L
 
         private const val TAG_SYNC = "sync"
         private const val HEARTBEAT_TIMEOUT = WebSocketManager.HEARTBEAT_INTERVAL * 2L

@@ -152,26 +152,6 @@
         <item name="colorSurfaceContainerLow">@color/background_dark_sepia_8</item>
     </style>
 
-    <style name="Simplestyle.BottomSheetRow.Label" parent="">
-        <item name="android:ellipsize">end</item>
-        <item name="android:gravity">center_vertical|start</item>
-        <item name="android:maxLines">1</item>
-        <item name="android:minHeight">@dimen/bottom_sheet_row_height</item>
-        <item name="android:padding">@dimen/padding_large</item>
-        <item name="android:textColor">@color/text_title_dark</item>
-        <item name="android:textSize">@dimen/text_bottom_sheet</item>
-    </style>
-
-    <style name="Simplestyle.BottomSheetRow.Value" parent="">
-        <item name="android:gravity">center_vertical|end</item>
-        <item name="android:minHeight">@dimen/bottom_sheet_row_height</item>
-        <item name="android:paddingBottom">@dimen/padding_large</item>
-        <item name="android:paddingEnd">@dimen/padding_large</item>
-        <item name="android:paddingTop">@dimen/padding_large</item>
-        <item name="android:textColor">@color/text_content_dark</item>
-        <item name="android:textSize">@dimen/text_bottom_sheet</item>
-    </style>
-
     <style name="Theme.Transparent" parent="Theme.Simplestyle" tools:targetApi="o_mr1">
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

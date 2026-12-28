@@ -11,10 +11,12 @@ import android.os.SystemClock
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.unsavedKeys
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
+import com.simperium.client.Bucket
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,7 @@ class SimperiumSyncStatusRepository internal constructor(
     private val debounceMillis: Long = DEBOUNCE_MILLIS,
     initialHasAccount: Boolean = true,
     private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val unsavedNoteKeys: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
 ) : SyncStatusRepository {
 
     private var unregisterNetworkCallback: (() -> Unit)? = null
@@ -57,16 +60,19 @@ class SimperiumSyncStatusRepository internal constructor(
     constructor(
         @ApplicationContext context: Context,
         noteSyncTimes: SyncTimes<Note>,
+        notesBucket: Bucket<Note>,
     ) : this(
         context = context,
         noteSyncTimes = noteSyncTimes,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        unsavedNoteKeys = notesBucket.unsavedKeys,
     )
 
     internal constructor(
         context: Context,
         noteSyncTimes: SyncTimes<Note>,
         scope: CoroutineScope,
+        unsavedNoteKeys: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
     ) : this(
         noteSyncTimes = noteSyncTimes,
         initialNetworkAvailable = NetworkUtils.isNetworkAvailable(context),
@@ -75,6 +81,7 @@ class SimperiumSyncStatusRepository internal constructor(
         debounceMillis = DEBOUNCE_MILLIS,
         initialHasAccount = hasAccount(context),
         clockMillis = SystemClock::elapsedRealtime,
+        unsavedNoteKeys = unsavedNoteKeys,
     ) {
         unregisterNetworkCallback = registerSystemNetworkCallback(context) { available ->
             onSystemNetworkAvailabilityChanged(available)
@@ -260,9 +267,12 @@ class SimperiumSyncStatusRepository internal constructor(
             isSyncing = isSlow && !isSynced,
             isSyncExpected = hasAccount,
         )
+    }.combine(unsavedNoteKeys) { state, unsaved ->
+        if (noteKey in unsaved) state.copy(isSynced = false, isSyncing = false, isNotSaved = true) else state
     }.distinctUntilChanged()
 
-    override fun isNoteSynced(noteKey: String?): Boolean = !hasAccount.value || noteSyncTimes.isSynced(noteKey)
+    override fun isNoteSynced(noteKey: String?): Boolean =
+        noteKey !in unsavedNoteKeys.value && (!hasAccount.value || noteSyncTimes.isSynced(noteKey))
 
     companion object {
         const val DEBOUNCE_MILLIS = 2_000L

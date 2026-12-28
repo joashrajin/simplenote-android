@@ -3696,13 +3696,14 @@ class NoteEditorFragment :
 
         // Read before the note takes anything more, which sets it.
         val isMerged = merge.note.isMerged
-        val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, stored)
+        val base = merge.note.mergedAgainst ?: merge.ghost
+        val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, base, stored)
         // Null if what was typed doesn't fit, and then it goes to a new note.
         val content = if (isMerged) {
             // The bucket merges character by character, which can put words into the middle of other words. For a
             // merge that ends here its text isn't used: the two sides are merged again, or the note takes the other's.
             val theirs = merge.note.syncedGhost.content
-            val merged = carryEdits(merge.ghost.content, merge.content, theirs)
+            val merged = carryEdits(base.content, merge.content, theirs)
             note.content = theirs
             merged?.let { carryEdits(merge.editorContent, typed, it) }
         } else {
@@ -3744,8 +3745,8 @@ class NoteEditorFragment :
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.
-    private fun withRemoteChange(merge: Merge, stored: Note): Note {
-        val before = merge.ghost?.diffableValue ?: JSONObject()
+    private fun withRemoteChange(merge: Merge, base: Ghost?, stored: Note): Note {
+        val before = base?.diffableValue ?: JSONObject()
         val after = merge.note.syncedGhost?.diffableValue ?: return stored
         putChanges(stored, before, after)
         return stored

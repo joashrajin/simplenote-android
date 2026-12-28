@@ -10,9 +10,11 @@ import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient
+import com.simperium.client.Bucket
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -34,7 +36,7 @@ class SimperiumSyncStatusNetworkTest {
         AndroidClient.sharedPreferences(context).edit()
             .putString(AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE, "test-token")
             .commit()
-        val repository = SimperiumSyncStatusRepository(context, SyncTimes<Note>(emptyMap()))
+        val repository = SimperiumSyncStatusRepository(context, SyncTimes<Note>(emptyMap()), mock<Bucket<Note>>())
         try {
             assertTrue(repository.syncState.value.isOnline)
 

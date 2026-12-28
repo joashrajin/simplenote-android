@@ -144,7 +144,7 @@ class ClosedNoteRemoteChangeTest {
         app.editOffline("Shopping\nbuy bread today")
         server.await { server.change(server.account(ACCOUNT), "note", KEY, null) }
         app.reconnect()
-        app.waitUntil("the removal is received") { app.content(app.notes, KEY) == null }
+        app.waitForNoteThread("the removal is received") { app.content(app.notes, KEY) == null }
         app.awaitSleep("note")
 
         // The merge has no part in a removal, and must not bring the note back.
@@ -432,10 +432,14 @@ class ClosedNoteRemoteChangeTest {
 
         server.holdsChanges = true
         app.note(KEY).apply { content = "Shopping\nbuy bread today" }.save()
-        app.waitUntil("the change is sent") { KEY in app.sentChanges("note") }
+        app.waitForNoteThread("the change is sent") { KEY in app.sentChanges("note") }
         app.receiveEditElsewhere("Shopping\nbuy eggs today")
-        app.waitUntil("the clash is merged") { app.otherNotes().size == 1 }
+        app.waitForNoteThread("the clash is merged") { app.otherNotes().size == 1 }
         server.loseHeldChanges()
+        // Five seconds on, Simperium finds nothing to send and the app keeps the change. The app's own timer would
+        // look at it after five more, which is as long as the next wait lasts, so ask it now.
+        app.waitUntil("the app keeps the lost change") { app.keepsAChangeToSendAgain() }
+        app.resendUnanswered()
         app.awaitAgreement()
         app.note(KEY).apply { content = "Shopping\nbuy eggs today\nand jam" }.save()
         app.waitUntil("the next edit is stored") { app.content(app.notes, KEY)?.endsWith("jam") == true }
@@ -543,7 +547,7 @@ class ClosedNoteRemoteChangeTest {
         server.holdsChanges = true
         devices.zip(listOf(first, second)).forEach { (device, change) ->
             device.note(KEY).apply(change).save()
-            device.waitUntil("the change is sent") { KEY in device.sentChanges("note") }
+            device.waitForNoteThread("the change is sent") { KEY in device.sentChanges("note") }
         }
         server.sendHeldChanges()
         devices.forEach { it.awaitAgreement() }
@@ -589,9 +593,14 @@ class ClosedNoteRemoteChangeTest {
         assertEquals(changes, changeCount())
     }
 
+    private fun SyncedApp.keepsAChangeToSendAgain(): Boolean {
+        val writes = ReflectionHelpers.getField<Any>(this, "backgroundWrites")
+        return ReflectionHelpers.getField<Map<*, *>>(writes, "resends").isNotEmpty()
+    }
+
     private fun SyncedApp.saveAndSend(content: String) {
         note(KEY).apply { this.content = content }.save()
-        waitUntil("the change is sent") { KEY in sentChanges("note") }
+        waitForNoteThread("the change is sent") { KEY in sentChanges("note") }
     }
 
     private fun SyncedApp.receiveEditElsewhere(content: String) {
@@ -700,7 +709,7 @@ class ClosedNoteRemoteChangeTest {
     }
 
     private fun SyncedApp.awaitAgreement() {
-        waitUntil("the app and the server agree") {
+        waitForNoteThread("the app and the server agree") {
             val latest = server.await { server.account(ACCOUNT).changeVersion("note") }
             val onServer = server.await {
                 server.account(ACCOUNT).entitiesOf("note").mapValues { it.value.data.getString("content") }
@@ -709,6 +718,11 @@ class ClosedNoteRemoteChangeTest {
                 receivedChanges("note").isEmpty() && onServer == onDevice()
         }
         awaitSleep("note")
+    }
+
+    private fun SyncedApp.waitForNoteThread(what: String, condition: () -> Boolean) = waitUntil(what) {
+        wakeIfMissed(ReflectionHelpers.getField(channel("note"), "mChangeProcessor"))
+        condition()
     }
 
     private fun SyncedApp.onDevice(): Map<String, String> = notes.allObjects().use { cursor ->

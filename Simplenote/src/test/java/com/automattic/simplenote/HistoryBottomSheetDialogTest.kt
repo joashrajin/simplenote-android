@@ -1,7 +1,6 @@
 package com.automattic.simplenote
 
 import android.app.Application
-import android.view.View
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.models.Note
@@ -9,6 +8,7 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetUiState
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -92,9 +92,9 @@ class HistoryBottomSheetDialogTest {
         val vm = ViewModelProvider(activity)[HistoryBottomSheetViewModel::class.java]
         vm.onRevisionsResult(vm.beginRevisionsRequest(), RevisionsResult.Failure)
 
-        val dialog = sheet.requireDialog()
-        assertEquals(View.GONE, dialog.findViewById<View>(R.id.history_progress_bar).visibility)
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.history_error_text).visibility)
+        val robot = HistorySheetRobot(sheet)
+        assertFalse(robot.isLoading)
+        assertEquals(activity.getString(R.string.error_history), robot.error)
     }
 
     private fun revisionsResult(revision: Note): RevisionsResult = RevisionsResult.Success(listOf(revision))

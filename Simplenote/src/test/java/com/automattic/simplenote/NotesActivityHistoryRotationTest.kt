@@ -2,9 +2,7 @@ package com.automattic.simplenote
 
 import android.app.Dialog
 import android.os.Looper
-import android.view.View
 import android.widget.EditText
-import android.widget.SeekBar
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -77,7 +75,7 @@ class NotesActivityHistoryRotationTest {
             modificationDate = Calendar.getInstance()
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
 
         val incoming: Note = application.mBuckets.notes.get(NOTE_KEY)
@@ -116,7 +114,7 @@ class NotesActivityHistoryRotationTest {
         rotateToPortraitAndSaveNewerText()
 
         val failure = runCatching {
-            onSheetOrPane({ it.findViewById<View>(R.id.cancel_history_button).performClick() }) {
+            onSheetOrPane({ HistorySheetRobot(sheet).tapCancel() }) {
                 pane.onHistoryCancelClicked()
             }
         }.exceptionOrNull()
@@ -129,7 +127,7 @@ class NotesActivityHistoryRotationTest {
         rotateToPortraitAndSaveNewerText()
 
         val failure = runCatching {
-            onSheetOrPane({ it.findViewById<View>(R.id.restore_history_button).performClick() }) {
+            onSheetOrPane({ HistorySheetRobot(sheet).tapRestore() }) {
                 pane.onHistoryRestoreClicked()
             }
         }.exceptionOrNull()

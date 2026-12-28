@@ -171,7 +171,7 @@ class UpstreamBackupRulesUpgradeTest {
             Upstream240.WP_TOKEN,
         )
 
-        /** The fork's secrets. Notes, settings, scroll positions and sync times stay in the backup. */
+        /** The fork's secrets and the WebView folder. Notes, settings, scroll positions and sync times stay in. */
         val ALLOWED_EXCLUSIONS = setOf(
             "sharedpref" to "passcode_lock.xml",
             "sharedpref" to "passcode_lock.xml.bak",
@@ -182,6 +182,7 @@ class UpstreamBackupRulesUpgradeTest {
             "database" to "tracks.db-journal",
             "database" to "tracks.db-wal",
             "database" to "tracks.db-shm",
+            "root" to "app_webview",
         )
     }
 }

@@ -35,6 +35,8 @@ data class NoteSyncState(
     val isSyncing: Boolean = false,
     /** False without an account, as in [SyncStatusState]. */
     val isSyncExpected: Boolean = true,
+    /** The note's newest save isn't stored on this device, so it can't count as synced. */
+    val isNotSaved: Boolean = false,
 )
 
 interface SyncStatusRepository {

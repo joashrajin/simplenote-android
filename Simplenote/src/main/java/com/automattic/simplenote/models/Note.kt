@@ -40,6 +40,10 @@ class Note : BucketObject {
     var isSaveWithNothingToSync = false
         private set
 
+    /** The version of the synced copy that the queue's copy was saved from. Its ghost can change once it is stored. */
+    internal var savedFromVersion = 0
+        private set
+
     /** Set when the bucket writes into this instance, which it doesn't if it can't merge a change into it. */
     internal var isMerged = false
 
@@ -399,8 +403,15 @@ class Note : BucketObject {
     internal fun copyForQueue(): Note {
         val copy = copy()
         copy.isSaveWithNothingToSync = !copy.isModified
+        copy.savedFromVersion = syncedVersion
         copy.mIsQueued = true
         return copy
+    }
+
+    /** A copy with [properties] on top of [ghost], for NoteWriteQueue, as only a note can set its synced copy. */
+    internal fun copyOnto(ghost: Ghost, properties: JSONObject): Note = copy().also {
+        it.properties = properties
+        it.setGhost(ghost)
     }
 
     // Numbers that were stored and read back can have another type, so both sides are read back.

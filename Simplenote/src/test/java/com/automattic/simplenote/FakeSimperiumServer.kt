@@ -44,7 +44,11 @@ class FakeSimperiumServer : ConnectionProvider {
         lateinit var account: Account
 
         @Volatile
-        private var isClosed = false
+        var isClosed = false
+            private set
+
+        @Volatile
+        private var isDead = false
 
         override fun close() {
             isClosed = true
@@ -53,6 +57,7 @@ class FakeSimperiumServer : ConnectionProvider {
         }
 
         override fun send(message: String) = onThread {
+            if (isDead) return@onThread
             requests.add(message)
             if (holdsChanges && message.substringAfter(":").startsWith("c:")) {
                 heldChanges.add { answer(this, message) }
@@ -68,6 +73,11 @@ class FakeSimperiumServer : ConnectionProvider {
 
         fun open() = listener.onConnect(this)
 
+        /** As a connection that was lost without either end being told: nothing arrives, one way or the other. */
+        fun die() {
+            isDead = true
+        }
+
         fun disconnect() {
             isClosed = true
             listener.onDisconnect(null)
@@ -79,7 +89,9 @@ class FakeSimperiumServer : ConnectionProvider {
             if (!isClosed && this.account === account) reply("$channel:c:${JSONArray(listOf(change))}")
         }
 
-        fun receive(message: String) = listener.onMessage(message)
+        fun receive(message: String) {
+            if (!isDead) listener.onMessage(message)
+        }
 
         /** A message to [bucket]'s channel. */
         fun receive(bucket: String, message: String) =
@@ -121,6 +133,10 @@ class FakeSimperiumServer : ConnectionProvider {
     /** Sends what one socket changes to the account's other sockets at once. */
     @Volatile
     var pushesChanges = false
+
+    /** Sends a heartbeat back, as the real server does. */
+    @Volatile
+    var answersHeartbeats = false
 
     private val sockets = CopyOnWriteArrayList<Socket>()
 
@@ -280,6 +296,8 @@ class FakeSimperiumServer : ConnectionProvider {
     private fun answer(socket: Socket, message: String) {
         val (channel, command) = message.split(":", limit = 2)
         val content = command.substringAfter(":", "")
+
+        if (channel == "h" && answersHeartbeats) socket.reply("h:${command.toInt() + 1}")
 
         // Heartbeats, and what a channel sends without being logged in.
         if (!command.startsWith("init:") && channel !in socket.buckets) {

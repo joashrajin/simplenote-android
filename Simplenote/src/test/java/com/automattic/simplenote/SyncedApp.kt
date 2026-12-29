@@ -49,11 +49,11 @@ class SyncedApp(
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
         GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
-            backgroundWrites.guardSockets(server)
+            backgroundWrites.guardSockets(it)
         }
     } else {
-        GuardedAndroidClient(context, { it }) { server }
-    }
+        GuardedAndroidClient(context, { it }) { it }
+    }.also { it.sockets = server }
     private lateinit var sockets: WebSocketManager
 
     /** How often the user was told that there was no room for a change. */

@@ -1790,7 +1790,7 @@ class NoteEditorFragment :
             }
 
             if (note != null) {
-                findInNoteItem?.isEnabled = !isTextTooLongToEdit
+                findInNoteItem?.isEnabled = isPreview || !isTextTooLongToEdit
                 infoItem.isVisible = true
                 infoItem.isEnabled = true
                 DrawableUtils.setMenuItemAlpha(infoItem, 1.0) // 1.0 is 100% opacity.
@@ -2409,6 +2409,7 @@ class NoteEditorFragment :
 
         if (wasHeld != (heldText != null)) {
             activity?.invalidateOptionsMenu()
+            notifyEditorContentChangedForFind()
         }
     }
 
@@ -4205,17 +4206,14 @@ class NoteEditorFragment :
     }
 
     fun openInNoteFind(): Boolean {
-        if (isTextTooLongToEdit) {
-            return false
-        }
-
         val hostActivity = activity
         if (hostActivity is NoteEditorActivity) {
             hostActivity.openInNoteFind()
             return true
         }
         val controller = mTwoPaneFindController ?: return false
-        if (!isShowingNote()) {
+        // Of a text too long to edit, only the Preview has anything to find.
+        if (!isShowingNote() || isTextTooLongToEdit && !isTabletMarkdownVisible()) {
             return false
         }
         controller.setPreviewMode(isTabletMarkdownVisible())
@@ -4259,6 +4257,9 @@ class NoteEditorFragment :
             mTwoPaneFindController?.onEditorContentChanged()
         }
     }
+
+    override val isTextSearchable: Boolean
+        get() = !isTextTooLongToEdit
 
     override fun getEditableText(): CharSequence? = mContentEditText?.text
 

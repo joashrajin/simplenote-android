@@ -7,9 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.widget.EditText
-import android.widget.SeekBar
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -68,6 +66,7 @@ class NoteEditorActivityHistoryRestoreTest {
     @Before
     fun openNoteAndPreviewAnOlderRevision() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)
@@ -81,7 +80,7 @@ class NoteEditorActivityHistoryRestoreTest {
         val sheet = openHistory()
         olderRevision = revision(REVISION)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
         assertEquals(REVISION, editor()!!.text.toString())
     }
@@ -106,11 +105,11 @@ class NoteEditorActivityHistoryRestoreTest {
         waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
         val sheet = historySheet()!!
         assertTrue(sheet.isHistoryLoaded)
-        assertEquals(1, sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
-        assertTrue(sheet.requireDialog().findViewById<View>(R.id.restore_history_button).isEnabled)
+        assertEquals(1, HistorySheetRobot(sheet).position)
+        assertTrue(HistorySheetRobot(sheet).isRestoreEnabled)
         assertEquals(SAVED, settledStoredContent())
 
-        sheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(sheet).tapCancel()
         idle()
         assertTheSheetClosedAndTheEditorShowsTheStoredNote()
     }
@@ -156,10 +155,10 @@ class NoteEditorActivityHistoryRestoreTest {
         val recreatedSheet = historySheet()
         assertNotNull(recreatedSheet)
         assertTrue("the sheet closed", recreatedSheet!!.requireDialog().isShowing)
-        assertEquals(0, recreatedSheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertEquals(0, HistorySheetRobot(recreatedSheet).position)
         assertEquals(SAVED, settledStoredContent())
 
-        recreatedSheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(recreatedSheet).tapCancel()
         idle()
         assertTheSheetClosedAndTheEditorShowsTheStoredNote()
     }
@@ -177,7 +176,7 @@ class NoteEditorActivityHistoryRestoreTest {
             storedContent() == NEWER && application.mBuckets.notes.getUnstored(NOTE_KEY) == null
         }
 
-        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(historySheet()!!).tapCancel()
         idle()
         assertNull(historySheet())
 
@@ -192,24 +191,22 @@ class NoteEditorActivityHistoryRestoreTest {
         switchToDarkMode { holdNoteLoads(until = load) }
         idle()
 
-        val dialog = historySheet()!!.requireDialog()
-        val restoreButton = dialog.findViewById<View>(R.id.restore_history_button)
-        val slider = dialog.findViewById<SeekBar>(R.id.seek_bar)
+        val robot = HistorySheetRobot(historySheet()!!)
         assertTrue(historySheet()!!.isHistoryLoaded)
         assertNull(ReflectionHelpers.getField<Note?>(editorFragment(), "mNote"))
-        assertFalse("Restore has no note to save into yet", restoreButton.isEnabled)
+        assertFalse("Restore has no note to save into yet", robot.isRestoreEnabled)
 
-        slider.progress = 1
-        slider.progress = 0
+        robot.moveTo(1)
+        robot.moveTo(0)
         idle()
-        assertFalse("Restore has no note to save into yet", restoreButton.isEnabled)
+        assertFalse("Restore has no note to save into yet", robot.isRestoreEnabled)
 
         load.complete(Unit)
-        waitUntil("Restore is enabled") { restoreButton.isEnabled }
+        waitUntil("Restore is enabled") { robot.isRestoreEnabled }
         assertNotNull(ReflectionHelpers.getField<Note?>(editorFragment(), "mNote"))
         assertEquals(REVISION, editor()!!.text.toString())
 
-        restoreButton.performClick()
+        robot.tapRestore()
         waitUntil("the restored revision is stored") { storedContent() == REVISION }
         assertEquals(REVISION, editor()!!.text.toString())
         assertEquals(REVISION, settledStoredContent())
@@ -217,7 +214,7 @@ class NoteEditorActivityHistoryRestoreTest {
 
     @Test
     fun theNewestVersionHasTheTextTypedJustBeforeHistoryOpened() {
-        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(historySheet()!!).tapCancel()
         idle()
         assertNull(historySheet())
         // The server has two versions, so History opens.
@@ -228,12 +225,12 @@ class NoteEditorActivityHistoryRestoreTest {
         idle()
         val sheet = historySheet()!!
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        val slider = sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar)
-        slider.progress = 0
+        val robot = HistorySheetRobot(sheet)
+        robot.moveTo(0)
         idle()
         assertEquals(REVISION, editor()!!.text.toString())
 
-        slider.progress = 1
+        robot.moveTo(1)
         idle()
 
         assertEquals(SAVED + TYPED, editor()!!.text.toString())
@@ -271,12 +268,34 @@ class NoteEditorActivityHistoryRestoreTest {
         idle()
         val sheet = historySheet()!!
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
-        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        HistorySheetRobot(sheet).tapRestore()
         idle()
         assertNull(historySheet())
         assertFalse("Restore left the timer", isHistoryTimerPending())
+    }
+
+    @Test
+    fun theTimeoutLeavesASheetThatLoadedItsVersionsOpen() {
+        cancelHistory()
+        holdRevisions()
+        markSynced(version = 2)
+        editorFragment().showHistory()
+        idle()
+        val sheet = historySheet()!!
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        HistorySheetRobot(sheet).moveTo(0)
+        idle()
+        assertTrue("the timer is not running", isHistoryTimerPending())
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+
+        assertFalse("the timer did not run", isHistoryTimerPending())
+        assertNull(ShadowToast.getTextOfLatestToast())
+        assertTrue("the sheet closed", sheet.requireDialog().isShowing)
+        assertEquals(REVISION, editor()!!.text.toString())
+        assertEquals(SAVED, settledStoredContent())
     }
 
     // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it. [onEditorCreated] runs before the
@@ -392,7 +411,13 @@ class NoteEditorActivityHistoryRestoreTest {
     }
 
     private fun cancelHistory() {
-        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        val sheet = historySheet()!!
+        // A loading sheet has no Cancel to tap.
+        if (!sheet.isHistoryLoaded) {
+            sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+            idle()
+        }
+        HistorySheetRobot(sheet).tapCancel()
         idle()
         assertNull(historySheet())
     }

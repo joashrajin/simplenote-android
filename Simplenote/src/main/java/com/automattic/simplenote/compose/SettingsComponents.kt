@@ -75,12 +75,14 @@ fun SettingsActionRow(
     modifier: Modifier = Modifier,
     summary: String? = null,
     enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     SettingsRowLayout(
         title = title,
         summary = summary,
         enabled = enabled,
         modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        leading = leading,
     )
 }
 
@@ -233,6 +235,7 @@ private fun SettingsRowLayout(
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     summaryColor: Color? = null,
     trailing: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val contentAlpha = if (enabled) 1f else DisabledAlpha
     Row(
@@ -242,6 +245,10 @@ private fun SettingsRowLayout(
             .padding(horizontal = RowHorizontalPadding, vertical = RowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(modifier = Modifier.width(RowHorizontalPadding))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,

@@ -11,6 +11,7 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
+import com.automattic.simplenote.models.getStored
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.getUnstoredKeys
 import com.automattic.simplenote.models.hasDeleted
@@ -18,6 +19,8 @@ import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.unsavedKeys
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -28,6 +31,7 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -46,6 +50,9 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.text.ParseException
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -57,6 +64,7 @@ class SimperiumNotesRepository @Inject constructor(
     private val searchDatabase: NoteSearchDatabase = NoteSearchDatabase { null },
 ) : NotesRepository {
     private val previewWrites = Mutex()
+    private val unfinishedWrites = AtomicInteger()
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
@@ -96,7 +104,8 @@ class SimperiumNotesRepository @Inject constructor(
     private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
 
     override suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = try {
-        cancellingQuery { signal ->
+        // Without text there are no words to read in parts, and a trip to another thread would delay the first list.
+        if (request.rawSearch.isNullOrBlank()) null else cancellingQuery { signal ->
             val order = searchQueryBuilder.buildOrder(notesBucket, request)
             val statements = if (order.hasWords()) searchDatabase.statements() else null
             statements?.order(order, signal)?.use { cursor ->
@@ -200,7 +209,14 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.
-    private fun scanObjectStore(key: String): Note? = readAgainWhileRowsChange {
+    private fun scanObjectStore(key: String): Note? {
+        // A note without a synced copy is read by its key: a walk over every note fails on one too long to read.
+        val statements = searchDatabase.statements()
+        if (statements == null || notesBucket.containsKey(key)) return walkObjectStore(key)
+        return statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+    }
+
+    private fun walkObjectStore(key: String): Note? = readAgainWhileRowsChange {
         notesBucket.allObjects().use { cursor ->
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
@@ -244,10 +260,11 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun referencesTo(key: String): List<NoteReference> = withContext(ioDispatcher) {
-        Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key).execute().use { cursor ->
+        // Read like the list's rows, which leaves out a note too long to read.
+        execute(Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key), CancellationSignal()).use { cursor ->
             val references = mutableListOf<NoteReference>()
             while (cursor.moveToNext()) {
-                val note = cursor.getObject()
+                val note = cursor.getObject() ?: continue
                 references.add(
                     NoteReference(
                         key = note.simperiumKey,
@@ -270,7 +287,8 @@ class SimperiumNotesRepository @Inject constructor(
                     return@use true
                 }
             }
-            false
+            // Android 8.1 and older can end the walk at a row too long to read, with notes left unseen.
+            cursor.position < cursor.count
         }
     }
 
@@ -286,6 +304,7 @@ class SimperiumNotesRepository @Inject constructor(
                 val newest = unstored.remove(key) ?: note.takeUnless { notesBucket.hasDeleted(key) }
                 newest?.let(notes::add)
             }
+            check(cursor.position >= cursor.count) { "Not every note could be read" }
             notes + unstored.values
         }
     }
@@ -318,16 +337,36 @@ class SimperiumNotesRepository @Inject constructor(
 
     // Not getStoredOrSkip: a note that can't be read fails the export instead of being left out of it.
     private fun readForExport(statements: SearchStatements<Note>, key: String): Note? {
-        val note = try {
-            notesBucket.get(key)
-        } catch (_: BucketObjectMissingException) {
-            // The bucket doesn't give a note that has no synced copy.
-            statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+        val synced = nullIfTooLong {
+            try {
+                notesBucket.get(key)
+            } catch (_: BucketObjectMissingException) {
+                null
+            }
         }
+        // The bucket gives neither a note without a synced copy nor one too long to read, whose synced copy is taken
+        // for missing: the export of the unsynced notes then has it either way.
+        val note = synced ?: (nullIfTooLong { statements.storedNote(key) } ?: statements.longNote(key))
+            ?.also { it.setWithoutSyncedCopy(notesBucket) }
         return note?.takeUnless { notesBucket.hasDeleted(key) }
     }
 
-    override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {
+    override fun hasUnfinishedWrites(): Boolean = unfinishedWrites.get() > 0
+
+    // A write counts from its call until its caller goes on, so also before it gets to the thread it saves on.
+    private inline fun <T> counted(write: () -> T): T {
+        unfinishedWrites.incrementAndGet()
+        return try {
+            write()
+        } finally {
+            unfinishedWrites.decrementAndGet()
+        }
+    }
+
+    private suspend fun <T> write(block: suspend CoroutineScope.() -> T): T =
+        counted { withContext(ioDispatcher, block) }
+
+    override suspend fun createNote(content: String, key: String?): Note = write {
         val note = if (key == null) notesBucket.newObject() else notesBucket.newObject(key)
         note.creationDate = Calendar.getInstance()
         note.modificationDate = note.creationDate
@@ -340,7 +379,7 @@ class SimperiumNotesRepository @Inject constructor(
         note
     }
 
-    override suspend fun saveNote(note: Note) = withContext(ioDispatcher) {
+    override suspend fun saveNote(note: Note) = write {
         note.save()
     }
 
@@ -353,7 +392,21 @@ class SimperiumNotesRepository @Inject constructor(
 
     override fun saveImportedNote(note: Note) = note.save()
 
-    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = withContext(ioDispatcher) {
+    override fun failedToStore(notes: List<Note>): Boolean {
+        val resetCount = notesBucket.resetCount
+        val tried = CountDownLatch(1)
+        notesBucket.whenAllStored { tried.countDown() }
+
+        while (!tried.await(1, TimeUnit.SECONDS)) {
+            // A logout drops the action.
+            if (notesBucket.resetCount != resetCount) return false
+        }
+
+        val unsaved = notesBucket.unsavedKeys.value
+        return notes.any { it.simperiumKey in unsaved }
+    }
+
+    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = write {
         keys.mapNotNull { key ->
             getOrSkip(key)?.also { note ->
                 if (note.isDeleted != trashed) {
@@ -386,7 +439,7 @@ class SimperiumNotesRepository @Inject constructor(
         Unit
     }
 
-    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = write {
         keys.mapNotNull { key ->
             getOrSkip(key)?.also { note ->
                 if (note.isPinned != pinned) {
@@ -407,19 +460,21 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // One at a time and in order, so that each call compares with what the one before it saved.
-    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = previewWrites.withLock {
-        withContext(ioDispatcher) {
-            getOrSkip(key)?.also { note ->
-                // Only a Markdown note has a Preview page to remember.
-                if (note.isPreviewEnabled != enabled && (!enabled || note.isMarkdownEnabled)) {
-                    note.isPreviewEnabled = enabled
-                    note.save()
+    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = counted {
+        previewWrites.withLock {
+            withContext(ioDispatcher) {
+                getOrSkip(key)?.also { note ->
+                    // Only a Markdown note has a Preview page to remember.
+                    if (note.isPreviewEnabled != enabled && (!enabled || note.isMarkdownEnabled)) {
+                        note.isPreviewEnabled = enabled
+                        note.save()
+                    }
                 }
             }
         }
     }
 
-    override suspend fun setPublished(key: String, published: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setPublished(key: String, published: Boolean) = write {
         getOrSkip(key)?.also { note ->
             note.isPublished = published
             note.save()
@@ -479,11 +534,7 @@ class SimperiumNotesRepository @Inject constructor(
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
     private fun getStoredOrSkip(key: String): Note? = nullIfTooLong {
-        try {
-            notesBucket.get(key)
-        } catch (exception: BucketObjectMissingException) {
-            if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
-        }
+        notesBucket.getStored(key, ::scanObjectStore)
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {

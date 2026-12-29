@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -161,6 +162,15 @@ class SimperiumPreferencesRepositoryTest {
         assertEquals(emptyList<String>(), repository().recentSearches())
         assertEquals(-1, repository().removeRecentSearch("alpha"))
         verify(preferencesBucket, never()).newObject(any())
+    }
+
+    @Test
+    fun addRecentSearchWithNoRoomForNewPreferencesDoesNothing() = runTest {
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenAnswer { throw BucketObjectMissingException() }
+        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY))
+            .thenAnswer { throw SQLiteFullException("database or disk is full") }
+
+        repository().addRecentSearch("alpha")
     }
 
     @Test

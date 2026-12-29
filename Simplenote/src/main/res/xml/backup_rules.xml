@@ -9,4 +9,5 @@
     <exclude domain="database" path="tracks.db-journal" />
     <exclude domain="database" path="tracks.db-wal" />
     <exclude domain="database" path="tracks.db-shm" />
+    <exclude domain="root" path="app_webview" />
 </full-backup-content>

@@ -1,6 +1,7 @@
 package com.automattic.simplenote.models
 
 import com.automattic.simplenote.models.Note.Companion.TAGS_PROPERTY
+import com.automattic.simplenote.storingAtOnce
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
@@ -62,7 +63,8 @@ open class Tag : BucketObject {
                 existingTag.name
             } else {
                 createNewTag = {
-                    TagUtils.createTag(tagsBucket, tagNew, index)
+                    // Stored before the old tag is deleted below.
+                    storingAtOnce { TagUtils.createTag(tagsBucket, tagNew, index) }
                     createNewTag = null
                 }
                 tagNew

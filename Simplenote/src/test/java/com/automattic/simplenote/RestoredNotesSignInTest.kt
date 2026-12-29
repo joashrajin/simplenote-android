@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.view.View
+import android.widget.TextView
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -44,6 +45,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.reset
 import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
@@ -51,6 +53,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.PasscodePreferenceStore
 
@@ -221,6 +224,24 @@ class RestoredNotesSignInTest {
         assertEquals(emptyList<String?>(), ScreenshotAccountRepository.preparedSignIns)
     }
 
+    @Test
+    fun aRefusedPasswordSignInStoresNoToken() {
+        val provider = mock<AuthProvider>()
+        ScreenshotAccountRepository.canSignIn = false
+        try {
+            completePasswordSignIn(OTHER, PASSWORD, provider)
+
+            verify(provider, never()).saveUser(any())
+            assertEquals(
+                context.getString(R.string.magic_link_general_error),
+                ShadowDialog.getLatestDialog().findViewById<TextView>(android.R.id.message).text.toString()
+            )
+            assertFalse(screens.last().get().isFinishing)
+        } finally {
+            ScreenshotAccountRepository.canSignIn = true
+        }
+    }
+
     private fun completePasswordSignIn(
         email: String,
         password: String,
@@ -250,11 +271,15 @@ class RestoredNotesSignInTest {
 
     private fun newApp() = SyncedApp(context, server).also { apps += it }
 
-    /** The owner's phone, with a note in every bucket that the server never got. */
+    /**
+     * The owner's phone, with a note in every bucket that the server never got. With nothing in the account,
+     * assertSyncedWith returns before the download ends.
+     */
     private fun writeUnsyncedNote() {
         val phone = SyncedApp(context, server)
         phone.logIn(OWNER)
         phone.assertSyncedWith(OWNER)
+        phone.awaitChangeThreads()
         phone.disconnect()
         phone.write(NOTE, NOT_SYNCED)
         phone.kill()
@@ -264,6 +289,7 @@ class RestoredNotesSignInTest {
         val phone = SyncedApp(context, server)
         phone.logIn(OWNER)
         phone.assertSyncedWith(OWNER)
+        phone.awaitChangeThreads()
         server.holdsChanges = true
         phone.write(NOTE, NOT_SYNCED)
         phone.waitUntil("sent") { phone.buckets.keys.all { phone.storedChanges(it).first.isNotEmpty() } }

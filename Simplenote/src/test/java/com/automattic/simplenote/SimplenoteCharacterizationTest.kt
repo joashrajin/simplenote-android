@@ -1,16 +1,22 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.app.Application
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
+import com.simperium.android.DatabaseMaintenance
 import com.simperium.android.WebSocketManager
+import com.simperium.client.Bucket
 import com.simperium.client.User
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,9 +28,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -165,9 +174,12 @@ class SimplenoteCharacterizationTest {
 
         app.mSimperium = simperium
 
-        Mockito.mockStatic(AccountStreams::class.java).use {
+        Mockito.mockStatic(AccountStreams::class.java).use { accountStreams ->
             Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use { constructions ->
                 app.onCreate()
+
+                // A logout that a step failed in is finished at this start.
+                accountStreams.verify { AccountStreams.finishLogout(anyOrNull()) }
 
                 // sInstance is assigned before the heartbeat listener is registered.
                 assertSame(app, sInstanceAtHeartbeat)
@@ -253,7 +265,76 @@ class SimplenoteCharacterizationTest {
         }
     }
 
-    private fun createApp() {
+    @Test
+    fun theWidgetsAreRefreshedOnceTheAppHasLeftTheScreen() {
+        val app = createAppWithAWidget()
+        val first = Robolectric.buildActivity(Activity::class.java).get()
+        val second = Robolectric.buildActivity(Activity::class.java).get()
+
+        app.dispatch("dispatchActivityStarted", first)
+        app.dispatch("dispatchActivityStarted", second)
+        app.dispatch("dispatchActivityStopped", first)
+        assertEquals(0, widgetRefreshes())
+
+        app.dispatch("dispatchActivityStopped", second)
+        idleFor(0)
+        assertEquals("at once", 1, widgetRefreshes())
+        idleFor(3_000)
+        assertEquals("once the launcher has surely settled", 2, widgetRefreshes())
+    }
+
+    @Test
+    fun theSecondWidgetRefreshIsDroppedWhenTheAppIsSoonBack() {
+        val app = createAppWithAWidget()
+        val activity = Robolectric.buildActivity(Activity::class.java).get()
+
+        app.dispatch("dispatchActivityStarted", activity)
+        app.dispatch("dispatchActivityStopped", activity)
+        idleFor(0)
+        app.dispatch("dispatchActivityStarted", activity)
+        idleFor(3_000)
+
+        assertEquals(1, widgetRefreshes())
+    }
+
+    @Test
+    fun theWidgetsAreNotRefreshedWhileTheScreenIsRebuilt() {
+        val app = createAppWithAWidget()
+        val activity = mock<Activity> { on { isChangingConfigurations } doReturn true }
+
+        app.dispatch("dispatchActivityStarted", activity)
+        app.dispatch("dispatchActivityStopped", activity)
+        idleFor(3_000)
+
+        assertEquals(0, widgetRefreshes())
+    }
+
+    private fun idleFor(millis: Long) = shadowOf(Looper.getMainLooper()).idleFor(millis, TimeUnit.MILLISECONDS)
+
+    private fun createAppWithAWidget(): Simplenote {
+        val context = RuntimeEnvironment.getApplication()
+        val widgets = shadowOf(AppWidgetManager.getInstance(context))
+        widgets.setAllowedToBindAppWidgets(true)
+        AppWidgetManager.getInstance(context)
+            .bindAppWidgetIdIfAllowed(42, ComponentName(context, NoteListWidgetDark::class.java))
+        shadowOf(context).clearRegisteredReceivers()
+        val app = createApp()
+        app.mBuckets = mock<SimperiumBuckets> { on { notes } doReturn mock<Bucket<Note>>() }
+        app.databaseMaintenance = mock<DatabaseMaintenance>()
+        shadowOf(context).clearBroadcastIntents()
+        return app
+    }
+
+    private fun widgetRefreshes(): Int = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents
+        .count { it.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE }
+
+    private fun Simplenote.dispatch(method: String, activity: Activity) {
+        Application::class.java.getDeclaredMethod(method, Activity::class.java)
+            .apply { isAccessible = true }
+            .invoke(this, activity)
+    }
+
+    private fun createApp(): Simplenote {
         val app = newAttachedApp()
         val simperium = mock<Simperium>()
         whenever(simperium.getUser()).thenReturn(mock<User>())
@@ -264,6 +345,7 @@ class SimplenoteCharacterizationTest {
                 app.onCreate()
             }
         }
+        return app
     }
 
     private fun newAttachedApp(): Simplenote {

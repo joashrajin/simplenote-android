@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.PreferencesActivity
 import com.automattic.simplenote.models.Preferences
@@ -35,6 +36,10 @@ import org.wordpress.passcodelock.AppLockManager
 class SettingsScreenshotTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    // The rule's clock draws the composition; without it, whether it draws depends on the tests run before
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     @Before
     fun setUp() {
@@ -89,6 +94,7 @@ class SettingsScreenshotTest {
         AppLockManager.getInstance().setCurrentAppLock(mock<AbstractAppLock> { on { isPasswordLocked() } doReturn true })
         ActivityScenario.launch(PreferencesActivity::class.java).use { scenario ->
             ScreenshotHarness.settle()
+            compose.waitForIdle()
             scenario.onActivity { activity ->
                 activity.window.decorView.captureRoboImage(ScreenshotHarness.goldenFilePath(goldenName))
             }

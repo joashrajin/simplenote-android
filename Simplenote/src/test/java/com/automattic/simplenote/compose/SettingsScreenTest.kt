@@ -1,6 +1,7 @@
 package com.automattic.simplenote.compose
 
 import android.app.Application
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.annotation.ArrayRes
 import androidx.annotation.StringRes
@@ -8,10 +9,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -29,11 +37,13 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -41,6 +51,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
@@ -50,6 +63,7 @@ import com.automattic.simplenote.viewmodels.SettingsUiState
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,6 +131,48 @@ class SettingsScreenTest {
 
         val rowTops = ROW_ORDER.map { composeRule.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot.top }
         assertEquals(rowTops.sorted(), rowTops)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi")
+    fun aRowFocusedByKeysStaysBetweenTheTopBarAndTheNavigationBar() {
+        lateinit var focus: FocusManager
+        lateinit var inputMode: InputModeManager
+        composeRule.setContent {
+            focus = LocalFocusManager.current
+            inputMode = LocalInputModeManager.current
+            SimplenoteTheme {
+                SettingsScreen(SAMPLE_STATE, APP_LANGUAGE, onEvent = {}, onAction = {}, onNavigateUp = {})
+            }
+        }
+        composeRule.runOnIdle {
+            val bars = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, STATUS_BAR, 0, 0))
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, NAVIGATION_BAR))
+                .build()
+            val content = composeRule.activity.findViewById<ViewGroup>(android.R.id.content)
+            ViewCompat.dispatchApplyWindowInsets(content.getChildAt(0), bars)
+            inputMode.requestInputMode(InputMode.Keyboard)
+        }
+
+        moveFocusTo(SettingsScreenTags.WEBSITE, FocusDirection.Down) { focus }
+        moveFocusTo(SettingsScreenTags.CONDENSED_LIST, FocusDirection.Up) { focus }
+    }
+
+    private fun moveFocusTo(tag: String, direction: FocusDirection, focus: () -> FocusManager) {
+        val height = composeRule.onRoot().fetchSemanticsNode().size.height
+        repeat(ROW_ORDER.size + 2) {
+            composeRule.runOnIdle { focus().moveFocus(direction) }
+            composeRule.waitForIdle()
+            val row = composeRule.onNode(isFocused()).fetchSemanticsNode()
+            val rowTag = row.config.getOrNull(SemanticsProperties.TestTag) ?: return@repeat
+            val top = row.positionInRoot.y
+            val bottom = top + row.size.height
+            assert(top >= STATUS_BAR + TOP_BAR) { "$rowTag starts at $top, behind the top bar" }
+            assert(bottom <= height - NAVIGATION_BAR) { "$rowTag ends at $bottom of $height, behind the bar" }
+            if (rowTag == tag) return
+        }
+        fail("Focus never reached $tag")
     }
 
     @Test
@@ -494,6 +550,11 @@ class SettingsScreenTest {
 
     private companion object {
         const val APP_LANGUAGE = "Deutsch"
+
+        // In pixels, which mdpi makes the same as dp
+        const val STATUS_BAR = 30
+        const val TOP_BAR = 64
+        const val NAVIGATION_BAR = 48
 
         val SAMPLE_STATE = SettingsUiState(
             condensedList = false,

@@ -77,6 +77,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.models.savesToSync
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SyncConnectionState
@@ -217,7 +218,6 @@ class NotesActivity :
     private var mIsRejectedLoginPostponed = false
     private var mIsExportingUnsyncedNotes = false
     private var mIsCheckingUnsyncedNotes = false
-    private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
     private var mAlreadyLoggedInDialog: AlertDialog? = null
     private var mLoginLinkWarning: AlertDialog? = null
@@ -300,6 +300,9 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureSyncStatusBanner()
+        showWhileNotesAreNotSaved(findViewById(R.id.not_saved_banner), mNotesBucket) { note ->
+            onNoteSelected(note.simperiumKey, null, note.isMarkdownEnabled, note.isPreviewEnabled)
+        }
         configureNavigationDrawer(toolbar)
         mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
         mIsLoginScreenOpen = savedInstanceState?.getBoolean(STATE_LOGIN_SCREEN_OPEN) ?: false
@@ -713,51 +716,32 @@ class NotesActivity :
         // The two-pane editor saves its text first, so that the check sees it.
         val paneSavesBeforeCheck = saveEditorPane()
         // A note saved during the check, e.g. a tag or a pin, can land in a row the check has already read.
-        val noteSaves = NoteSaves().also { mNoteSavesDuringCheck = it }
-        mNotesBucket.addOnSaveObjectListener(noteSaves)
+        val savesBeforeCheck = mNotesBucket.savesToSync
 
         mIsCheckingUnsyncedNotes = true
         PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
             mIsCheckingUnsyncedNotes = false
             // Another screen came on top during the check: onResume asks again.
             if (!mIsResumed || !isLoginRejected()) {
-                stopWatchingNoteSaves()
                 return@hasUnsyncedNotes
             }
             // A share that couldn't be saved as a note would be lost too.
             val hasUnsavedShares = mSimperium.user.hasStoredLogin() && pendingShareStore.all().isNotEmpty()
             if (hasUnsyncedNotes || hasUnsavedShares) {
-                stopWatchingNoteSaves()
                 showRejectedLoginWarning()
                 return@hasUnsyncedNotes
             }
 
             val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
-            stopWatchingNoteSaves()
-            // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
-            // from the server while the login is rejected, so checking again ends.
-            if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
+            // A write under way is asked for before the saves are counted: once it is over, its save has been. Saves
+            // are counted as they are made, however late the bucket stores them. No changes arrive from the server
+            // while the login is rejected, so checking again ends.
+            if (isPaneSaved || notesRepository.hasUnfinishedWrites() || mNotesBucket.savesToSync != savesBeforeCheck ||
+                mNotesBucket.hasUnstoredChanges()
+            ) {
                 onLoginRejected()
             } else {
                 logOutAfterRejectedLogin()
-            }
-        }
-    }
-
-    private fun stopWatchingNoteSaves() {
-        mNoteSavesDuringCheck?.let { mNotesBucket.removeOnSaveObjectListener(it) }
-        mNoteSavesDuringCheck = null
-    }
-
-    /** Whether the bucket stored a note save with changes to sync since it started listening. */
-    private class NoteSaves : Bucket.OnSaveObjectListener<Note> {
-        @Volatile
-        var isSaved = false
-            private set
-
-        override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) {
-            if (note != null && !note.isSaveWithNothingToSync) {
-                isSaved = true
             }
         }
     }
@@ -905,7 +889,6 @@ class NotesActivity :
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
         mLoginLinkWarning?.dismiss()
-        stopWatchingNoteSaves()
         super.onDestroy()
     }
 
@@ -2078,6 +2061,12 @@ class NotesActivity :
             return
         }
 
+        // Before the write: a list refresh that came first would move the pane as for a trash on another device, and
+        // this move would then start from the note that it chose.
+        if (DisplayUtils.isTwoPane(this)) {
+            mNoteListFragment?.updateSelectionAfterTrashAction(listOf(key))
+        }
+
         mNotesActivityStreams!!.trashNote(key, markTrashed) { refreshed ->
             // The legacy code mutated the caller's instance, which the current note aliased;
             // the repository writes a fresh one, so the reference is renewed here before the
@@ -2106,9 +2095,6 @@ class NotesActivity :
 
             val fragment = mNoteListFragment
             if (fragment != null) {
-                if (DisplayUtils.isTwoPane(this)) {
-                    fragment.updateSelectionAfterTrashAction(listOf(key))
-                }
                 fragment.getPrefs()
                 fragment.refreshList()
             }

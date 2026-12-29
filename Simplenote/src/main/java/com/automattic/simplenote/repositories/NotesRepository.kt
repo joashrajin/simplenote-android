@@ -55,6 +55,10 @@ interface NotesRepository {
     suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>
     suspend fun hasUnsyncedNotes(): Boolean
+
+    /** Whether a write is still under way, which may not have saved its notes yet. */
+    fun hasUnfinishedWrites(): Boolean = false
+
     suspend fun allNotesForExport(): List<Note>
 
     /** The notes for an export, read one at a time, or null when only [allNotesForExport] can give them. */
@@ -72,6 +76,9 @@ interface NotesRepository {
     fun noteForImport(exportedJson: JSONObject): Note
 
     fun saveImportedNote(note: Note)
+
+    /** Waits for the saves of [notes] to be tried, and returns whether there was no room for one. */
+    fun failedToStore(notes: List<Note>): Boolean = false
 
     // The four flag writes return the objects they saved. A read straight after one can still return the stored
     // copy from before it, because Bucket.sync writes in the background.

@@ -48,6 +48,8 @@ class FakeSimperiumServer : ConnectionProvider {
 
         override fun close() {
             isClosed = true
+            // As the real socket does.
+            onThread { listener.onDisconnect(null) }
         }
 
         override fun send(message: String) = onThread {
@@ -89,6 +91,11 @@ class FakeSimperiumServer : ConnectionProvider {
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
     private val heldChanges = ArrayList<() -> Unit>()
+    private val heldEntities = ArrayList<() -> Unit>()
+
+    /** Keeps the answers to requests for a version of an entity until [sendHeldEntities]. */
+    @Volatile
+    var holdsEntities = false
 
     /** Keeps the client's changes from arriving until [sendHeldChanges], as with a device that is offline. */
     @Volatile
@@ -131,6 +138,10 @@ class FakeSimperiumServer : ConnectionProvider {
     /** Keeps the answers to the client's changes until [sendHeldAnswers]. */
     @Volatile
     var holdsAnswers = false
+
+    /** Keeps what a client has missed until [sendHeldAnswers]. */
+    @Volatile
+    var holdsMissedChanges = false
 
     /** Keeps everything the server sends, from the answer to a login on, until [releaseReplies]. */
     @Volatile
@@ -210,6 +221,12 @@ class FakeSimperiumServer : ConnectionProvider {
         heldChanges.clear()
     }
 
+    fun sendHeldEntities() = await {
+        holdsEntities = false
+        heldEntities.forEach { it() }
+        heldEntities.clear()
+    }
+
     fun sendHeldAnswers() {
         val answers = heldAnswers.toList()
         heldAnswers.clear()
@@ -285,13 +302,19 @@ class FakeSimperiumServer : ConnectionProvider {
             "cv" -> {
                 val changes = socket.account.changesOf(socket.buckets.getValue(channel))
                 val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
-                socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+                val answer = {
+                    socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+                }
+                if (holdsMissedChanges) heldAnswers.add(answer) else answer()
             }
             "e" -> {
                 val key = content.substringBeforeLast(".")
                 val version = content.substringAfterLast(".").toInt()
                 val data = socket.account.versions[Triple(socket.buckets.getValue(channel), key, version)]
-                socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                val answer = {
+                    socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                }
+                if (holdsEntities) heldEntities.add(answer) else answer()
             }
             "c" -> {
                 val bucket = socket.buckets.getValue(channel)

@@ -7,6 +7,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
+import com.simperium.client.BucketSchema.Index
 import com.simperium.client.Ghost
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
@@ -46,8 +47,15 @@ class Note : BucketObject {
     internal val syncedGhost: Ghost?
         get() = ghost
 
+    /** The version of the synced copy, or 0 without one. [getVersion] throws for a note made by its key alone. */
+    internal val syncedVersion: Int
+        get() = syncedGhost?.version ?: 0
+
     // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
     internal var mergeBase: Ghost? = null
+
+    // What that was merged against, for the editor, which can have to merge the two sides again.
+    internal var mergedAgainst: Ghost? = null
     internal var isTextFromEditor = false
 
     internal var mTitle: String? = null
@@ -350,6 +358,17 @@ class Note : BucketObject {
         getWriteQueue()?.onDiscarded(this)
     }
 
+    /** The bucket found no room to delete the row, so the note is still here. */
+    internal fun onDeleteFailed() {
+        getWriteQueue()?.onDeleteFailed(simperiumKey)
+    }
+
+    internal val isFromWriteQueue: Boolean
+        get() = mIsQueued
+
+    /** The store had no room for this copy. Returns false if the write queue isn't waiting for it. */
+    internal fun onStoreFailed(): Boolean = getWriteQueue()?.onStoreFailed(this) == true
+
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()
@@ -365,8 +384,13 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Whether this was read from a row that has no synced copy. A copy of the note doesn't say. */
+    internal var isWithoutSyncedCopy = false
+        private set
+
     /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
     internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        isWithoutSyncedCopy = true
         setBucket(bucket)
         setGhost(Ghost(simperiumKey, 0, JSONObject()))
     }
@@ -683,6 +707,9 @@ class Note : BucketObject {
 
         override fun getRemoteName(): String = Note.BUCKET_NAME
 
+        override fun indexesFor(note: Note): MutableList<Index> =
+            super.indexesFor(note).filterNotTo(ArrayList()) { it.name in UNREAD_INDEX_NAMES }
+
         override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
 
         override fun buildWithDefaults(key: String, properties: JSONObject): Note {
@@ -706,6 +733,10 @@ class Note : BucketObject {
         }
 
         companion object {
+            // No query names these. Check before adding one: publishURL, systemTags and tags are still read from the
+            // rows of a note that hasn't been reindexed.
+            private val UNREAD_INDEX_NAMES =
+                setOf(Note.CREATION_DATE_PROPERTY, Note.MODIFICATION_DATE_PROPERTY, Note.SHARE_URL_PROPERTY)
             private val sNoteIndexer = NoteIndexer()
             private val sFullTextIndexer = NoteFullTextIndexer()
         }

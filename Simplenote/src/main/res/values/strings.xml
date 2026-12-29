@@ -185,6 +185,12 @@
     <string name="link">Link</string>
     <string name="link_copied">Link copied.</string>
     <string name="link_copied_failure">Link could not be copied.</string>
+
+    <string name="long_line_note_title">This note has a very long line</string>
+    <string name="long_line_note_message">It can’t be edited here, so only its start is shown. The note is unchanged. Copy or share it to get all of it.</string>
+    <string name="note_copied">Note copied.</string>
+    <string name="note_copy_too_large">This note is too large to copy. Share it instead.</string>
+    <string name="note_share_failed">The note could not be shared.</string>
     <string name="copy">Copy</string>
 
     <!-- account setup -->
@@ -563,6 +569,9 @@
     <string name="sync_chip_syncing">Syncing</string>
     <string name="sync_chip_synced">Synced</string>
     <string name="sync_chip_content_description">%1$s. Tap to view note sync info</string>
+    <string name="not_saved_this_note">Not saved. Storage may be full. Free up space before you close the app, or your latest changes will be lost.</string>
+    <string name="not_saved_a_note">A note isn\'t saved and may be lost. Storage may be full. Tap to open it.</string>
+    <string name="not_saved_change">Storage may be full. That change wasn\'t saved.</string>
     <string name="sync_status_pending">Pending sync</string>
     <string name="sync_status_offline_pending">Offline · Pending sync</string>
 

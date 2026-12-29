@@ -97,9 +97,12 @@ class MagicLinkConfirmationFragment : Fragment() {
             is MagicLinkUiState.Success -> {
                 completeMagicLinkViewModel.resetState()
                 hideDialogProgress()
-                LoginLinkRequests.clear(requireContext())
-                AccountStreams.logInWithToken(accountRepository, state.email, state.token)
-                activity?.finish()
+                if (AccountStreams.logInWithToken(accountRepository, state.email, state.token)) {
+                    LoginLinkRequests.clear(requireContext())
+                    activity?.finish()
+                } else {
+                    Toast.makeText(context, R.string.magic_link_general_error, Toast.LENGTH_LONG).show()
+                }
             }
             is MagicLinkUiState.Error -> {
                 completeMagicLinkViewModel.resetState()

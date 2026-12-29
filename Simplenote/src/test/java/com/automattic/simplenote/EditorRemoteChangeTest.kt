@@ -6,6 +6,7 @@ import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.widget.PopupMenu
 import android.widget.TextView
+import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.widgets.CheckableSpan
 import com.google.android.material.chip.Chip
 import org.json.JSONArray
@@ -65,6 +66,21 @@ class EditorRemoteChangeTest {
         app.settle()
 
         assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun aChangeThatComesTwiceIsShownByTheEditor() {
+        app.open(NOTE)
+        app.server.holdsEntities = true
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhereAndSendItTwice(editTitle)
+        app.waitUntil("the second one is refused") {
+            app.server.requests.any { it.endsWith(":e:${SyncedEditor.KEY}.2") }
+        }
+        app.settle()
+
+        assertEquals(editTitle(NOTE), app.text())
     }
 
     @Test
@@ -281,13 +297,18 @@ class EditorRemoteChangeTest {
             "setPublishedNote",
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true)
         )
-        app.idle()
+        // The publish reads the database only once no save of the note waits to be stored.
+        app.waitUntil("the publish can read the stored note") { app.notes.getUnstored(SyncedEditor.KEY) == null }
         // The autosave comes between the publish reading the note and saving it.
+        var isAutosaved = false
         app.afterNextRead {
             app.idleFor(Duration.ofSeconds(3))
             app.waitUntil("the typing is autosaved") { app.storedContent()?.endsWith(" Mine.") == true }
+            isAutosaved = true
         }
         app.changesToEditor.runHeld()
+        // A failure in there would only reach the coroutine that publishes.
+        assertTrue("the autosave came between", isAutosaved)
         app.settle()
 
         assertEverywhere("$NOTE Mine.")
@@ -437,6 +458,7 @@ class EditorRemoteChangeTest {
         app.settle()
         typed?.let { app.type(it) }
         app.settle()
+        holdSheetAnimations()
         app.pane().showHistory()
         app.idle()
         app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")
@@ -483,6 +505,7 @@ class EditorRemoteChangeTest {
         app.server.holdsChanges = true
         app.notes.get(SyncedEditor.KEY).apply { content = TRIP.replace("tent", "tents") }.save()
         app.waitUntil("the other window's save is stored") { app.storedContent()!!.contains("tents") }
+        app.waitUntilSent()
         app.idle()
         assertEquals("the editor still shows the older text", TRIP, app.text())
     }
@@ -566,8 +589,13 @@ class EditorRemoteChangeTest {
         app.waitUntil("the pin waits to be stored") { app.changesToEditor.heldCount > 0 }
 
         // The autosave comes due between the pin reading the note and storing it.
-        app.afterNextRead { app.pane().saveNoteNow() }
+        var isAutosaved = false
+        app.afterNextRead {
+            app.pane().saveNoteNow()
+            isAutosaved = true
+        }
         app.changesToEditor.runHeld()
+        assertTrue("the autosave came between", isAutosaved)
         app.settle()
 
         assertEverywhere("$NOTE Mine.")
@@ -949,8 +977,8 @@ class EditorRemoteChangeTest {
     }
 
     private fun assertKeptElsewhere(text: String) {
-        val others = app.otherNotes()
-        assertTrue("\"$text\" is in another note: $others", others.any { text in it })
+        // The new note can still be on its way to the store.
+        app.waitUntil("\"$text\" is in another note") { app.otherNotes().any { text in it } }
     }
 
     private companion object {

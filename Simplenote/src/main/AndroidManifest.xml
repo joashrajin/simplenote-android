@@ -363,7 +363,7 @@
 
         <!-- A note too large to share in an Intent goes to the chosen app as a file. -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".utils.SharedNoteFileProvider"
             android:authorities="${applicationId}.sharednotes"
             android:exported="false"
             android:grantUriPermissions="true">

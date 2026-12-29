@@ -15,6 +15,7 @@ import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Ghost
+import com.simperium.client.GhostMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,7 +70,7 @@ interface ChangeThreadWrites {
  * [retryFailedSaves] and by a timer, until it is stored: see [unsavedKeys]. There is no syncing meanwhile.
  *
  * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
- * and with its unsent tags and system tags entry by entry.
+ * and with its unsent tags and system tags entry by entry. A save that isn't stored yet gets the change too.
  */
 class NoteWriteQueue private constructor(
     private val bucket: Bucket<Note>,
@@ -78,7 +79,9 @@ class NoteWriteQueue private constructor(
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
     Bucket.OnBeforeUpdateObjectListener<Note>,
-    Bucket.OnNetworkChangeListener<Note> {
+    Bucket.OnNetworkChangeListener<Note>,
+    Bucket.OnSyncObjectListener<Note>,
+    Bucket.OnLocalQueueChangeListener<Note> {
 
     /** [handedOver] is the write the bucket hasn't reported yet, a save unless [isDelete]. */
     private class Writes(val handedOver: Note, val isDelete: Boolean) {
@@ -90,9 +93,27 @@ class NoteWriteQueue private constructor(
         // The store failed, so the bucket has nothing of this to report any more.
         var isWaitingForRetry = false
 
+        // handedOver is from before a change from another device, which newest has, or follows a save that was. See
+        // [onLocalQueueChange].
+        var isOvertaken = false
+
+        // newest became null as the bucket's copy looked like handedOver, which may not be what stored it.
+        var isTakenForStored = false
+
         val isDeletePending: Boolean
             get() = isDelete || waitingDelete != null
+
+        /** handedOver, if it was taken for stored and the note has had no save or delete since. */
+        val takenForStored: Note?
+            get() = handedOver.takeIf { isTakenForStored && newest == null && !isDeletePending }
     }
+
+    /**
+     * [before] is the synced copy of [note] from before a change from another device, and [ownSource] what
+     * [ChangeThreadWrites.sourceOfOwnChange] said then of the version that the change makes. It is asked that early, as
+     * the catching up can be over before the listeners hear that the change is done.
+     */
+    private class Arriving(val note: Note, val before: Ghost?, val ownSource: Int?)
 
     private val lock = Any()
     private val writes = HashMap<String, Writes>()
@@ -130,6 +151,9 @@ class NoteWriteQueue private constructor(
 
     // The note that a change from another device is being merged into, on the thread that merges it.
     private val merging = ThreadLocal<Note>()
+
+    // That note until every listener is done with it.
+    private val arriving = ThreadLocal<Arriving>()
 
     /** How often the bucket was emptied, which logging out does. */
     @Volatile
@@ -198,7 +222,7 @@ class NoteWriteQueue private constructor(
                 val next = if (delete != null) {
                     Writes(delete, isDelete = true).apply { newest = pending.newest }
                 } else {
-                    pending.newest?.let { save -> Writes(save, isDelete = false).apply { newest = save } }
+                    pending.newest?.let { save -> nextSave(save, pending) }
                 }
                 next?.also { entry.setValue(it) }
             }
@@ -305,7 +329,7 @@ class NoteWriteQueue private constructor(
             val isIdle = pending == null || pending.isWaitingForRetry && pending.waitingDelete == null
 
             if (isIdle) {
-                writes[key] = Writes(saved, isDelete = false).apply { newest = saved }
+                writes[key] = nextSave(saved, pending)
             } else {
                 pending?.newest = saved
             }
@@ -368,22 +392,59 @@ class NoteWriteQueue private constructor(
 
     /**
      * [note] is the stored copy that a change from another device is about to be merged into. The bucket reports a save
-     * some time after storing it. If that copy is already the save handed over, the merged one will be newer.
+     * some time after storing it. If that copy is already the save handed over, the merged one will be newer. The save
+     * can still be on its way, as something else can have stored the same: see [carryOver].
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
         note.mergeBase = note.syncedGhost
         note.mergedAgainst = null
         merging.set(note)
+        val before = note.syncedGhost
+        val ownSource = before?.let { changeThreadWrites?.sourceOfOwnChange(this.bucket, key, it.version + 1) }
+        arriving.set(Arriving(note, before, ownSource))
         val handedOver = synchronized(lock) {
             writes[key]?.newest.takeIf { it === writes[key]?.handedOver && key !in failedKeys }
         } ?: return
 
-        if (handedOver.hasSameProperties(note)) {
+        // An editor that has put its text in already makes the two look alike, stored or not.
+        if (!note.isTextFromEditor && handedOver.hasSameProperties(note)) {
             synchronized(lock) {
-                writes[key]?.let { if (it.newest === handedOver) it.newest = null }
+                writes[key]?.let {
+                    if (it.newest === handedOver) {
+                        it.newest = null
+                        it.isTakenForStored = true
+                    }
+                }
             }
         }
+    }
+
+    // An open editor has saved its text with the change by now. A save from before the change that still waits to be
+    // stored would be stored over it.
+    override fun onSyncObject(bucket: Bucket<Note>?, key: String?) {
+        val arrived = arriving.get()?.takeIf { it.note.simperiumKey == key } ?: return
+        arriving.remove()
+        val note = arrived.note
+        val before = arrived.before ?: return
+        val after = note.syncedGhost?.takeIf { it !== before } ?: return
+        // Not always before, which can lack our own change that the server is sending again. The bucket merged nothing
+        // if it couldn't apply the change.
+        val base = note.mergedAgainst ?: mergeBase(note, before, note.content, after, arrived.ownSource)
+        carryOver(note.simperiumKey, base, after)
+    }
+
+    // Simperium calls this as it queues a change, such as after it stores a save, with its lock on the changes held. An
+    // overtaken save that has just landed is stored over here, before the change queued now is sent. One queued earlier
+    // can still be sent from that row: the row is written before the lock is taken, and a retry doesn't take it.
+    override fun onLocalQueueChange(bucket: Bucket<Note>?, queuedObjects: Set<String>?) {
+        // Also one that replaced a failed save and isn't reported yet, but not one still waiting for its retry.
+        val newer = synchronized(lock) {
+            queuedObjects.orEmpty().mapNotNull { key ->
+                writes[key]?.takeIf { it.isOvertaken && !it.isWaitingForRetry }?.newest
+            }
+        }
+        newer.forEach { changeThreadWrites?.store(this.bucket, it) }
     }
 
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
@@ -397,7 +458,10 @@ class NoteWriteQueue private constructor(
 
         synchronized(lock) {
             when (type) {
-                ChangeType.REMOVE -> writes[key]?.newest = null
+                ChangeType.REMOVE -> writes[key]?.let {
+                    it.newest = null
+                    it.isTakenForStored = false
+                }
                 // Another device brought the note back. A delete still on its way removes it again.
                 ChangeType.INSERT, ChangeType.MODIFY ->
                     if (writes[key]?.isDeletePending != true) {
@@ -438,20 +502,24 @@ class NoteWriteQueue private constructor(
         // An answer is merged without onBeforeUpdateObject, into a row that still has its synced copy.
         val before = (if (answer == null) taken else note.syncedGhost) ?: return keepRowOfOwnAdd(note, properties)
         val theirs = answer ?: note.syncedGhost ?: return
-        val base = mergeBase(note, before, note.content, theirs)
+        val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version)
+        val base = mergeBase(note, before, note.content, theirs, source)
         note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties, theirs)
+        val isTrashKept = source != null && theirs.isNextAfter(before) && keepTrashState(note, theirs, properties)
         var isTextEdited = false
 
         if (!note.isTextFromEditor) {
-            val ours = note.content
+            // A save that isn't stored yet has the row's text, and what was typed since.
+            val waiting = if (answer == null) synchronized(lock) { waitingSave(note.simperiumKey) } else null
+            val ours = waiting?.content ?: note.content
             properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours, theirs))
             isTextEdited = ours != base.content
         }
 
         // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
         // the answer only updates the synced copy here. So the note has to be sent again.
-        if (areListsEdited || isTextEdited) {
+        if (areListsEdited || isTrashKept || isTextEdited) {
             changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
     }
@@ -473,11 +541,37 @@ class NoteWriteQueue private constructor(
      * Without room for the synced copy of an answer, our own change arrives again as if another device had made it.
      * There is nothing to take from it, as [ours] has it or has changed it since.
      */
-    private fun mergeBase(note: Note, base: Ghost, ours: String, theirs: Ghost? = note.syncedGhost): Ghost {
-        theirs ?: return base
-        val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version) ?: return base
-        // It can have another device's change under it, which [ours] then lost in a clash.
-        return if (source != base.version && ours == base.content) base else theirs
+    private fun mergeBase(
+        note: Note,
+        base: Ghost,
+        ours: String,
+        theirs: Ghost? = note.syncedGhost,
+        source: Int? = theirs?.let { changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, it.version) },
+    ): Ghost {
+        if (theirs == null || source == null) return base
+        // It can have another device's change under it, which the text of [ours] then lost in a clash.
+        val text = if (source != base.version && ours == base.content) base else theirs
+        // Lists and the trash don't clash, so there [ours] has what was done here. That goes only for a copy that is our
+        // change alone on top of [base]: a later one has other changes too, which [ours] never had.
+        if (text === theirs || !theirs.isNextAfter(base)) return text
+        val properties = JSONObject(base.diffableValue.toString())
+        for (name in LIST_PROPERTIES + Note.DELETED_PROPERTY) {
+            properties.put(name, theirs.diffableValue.opt(name))
+        }
+        return Ghost(base.simperiumKey, base.version, properties)
+    }
+
+    private fun Ghost.isNextAfter(other: Ghost) = version == other.version + 1
+
+    // For a copy that is our own change alone. Simperium keeps what differs from the copy before, but takes a note that
+    // was put back to how it was for one left alone, and would move it to or from the trash again.
+    private fun keepTrashState(note: Note, theirs: Ghost, into: JSONObject): Boolean {
+        val deleted = theirs.diffableValue.opt(Note.DELETED_PROPERTY)
+        // Simperium-iOS sets booleans as integer values (0 or 1).
+        val isDeletedThere = deleted == true || deleted is Number && deleted.toInt() != 0
+        if (note.isDeleted == isDeletedThere) return false
+        into.put(Note.DELETED_PROPERTY, note.isDeleted)
+        return true
     }
 
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
@@ -485,19 +579,96 @@ class NoteWriteQueue private constructor(
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
         val taken = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
+        if (synchronized(lock) { isLeftToCarryOver(note) }) return
         val unstored = newest(note.simperiumKey)
         val local = unstored ?: note
-        val base = mergeBase(note, taken, local.content)
+        val ownSource = arriving.get()?.takeIf { it.note === note }?.ownSource
+        val base = mergeBase(note, taken, local.content, source = ownSource)
         local.content = mergedContent(note, base, local.content)
         mergeEntries(base, local, local.diffableValue, note.syncedGhost)
 
         if (unstored != null || changeThreadWrites == null) {
             local.save()
+            // An earlier save can still be on its way to the row without what was merged in.
+            synchronized(lock) { writes[note.simperiumKey]?.isOvertaken = true }
         } else {
             // A save's write on the pool could land after the next change of this batch, and undo it.
             changeThreadWrites.store(bucket, local)
             changeThreadWrites.sendAgainIfUnanswered(bucket, local.simperiumKey)
         }
+    }
+
+    // Call with the lock held. Whether [carryOver] will put the change that [note] now has into the newest save, which
+    // it does only for one made without it. A save that had failed by now is for [keepApartFromChange].
+    private fun isLeftToCarryOver(note: Note): Boolean {
+        val after = note.syncedGhost ?: return false
+        val pending = writes[note.simperiumKey]?.takeIf { note.simperiumKey !in failedKeys } ?: return false
+        return pending.handedOver.isOlderThan(after) && pending.newest?.isOlderThan(after) == true
+    }
+
+    // Call with the lock held. The newest save, unless it found no room.
+    private fun waitingSave(key: String): Note? = writes[key]?.newest.takeIf { key !in failedKeys }
+
+    // Has the newest save of the note take the change from [before] to [after], if it was made without it. A save the
+    // bucket has from before the change is overtaken either way, also one that was taken for stored. A save that fails
+    // as the change arrives takes it too, and is tried again with it.
+    private fun carryOver(key: String, before: Ghost, after: Ghost) {
+        while (true) {
+            val (pending, save) = synchronized(lock) {
+                val pending = writes[key]?.takeIf { it.handedOver.isOlderThan(after) } ?: return
+                pending to (pending.newest ?: pending.takenForStored ?: return)
+            }
+            // Without room for the synced copy, it was put back, and the server sends the change again.
+            if (!isSyncedCopy(key, after)) return
+            // Not with the lock held, as a clash makes a new note.
+            val carried = if (save.isOlderThan(after)) withChange(save, before, after) else save
+
+            val isTaken = synchronized(lock) {
+                // Saved, deleted or reported meanwhile otherwise.
+                val isUnchanged = writes[key] === pending && (pending.newest ?: pending.takenForStored) === save
+
+                if (isUnchanged) {
+                    pending.newest = carried
+                    pending.isOvertaken = true
+                    if (carried !== save && !carried.isSaveWithNothingToSync) savesToSync++
+                }
+
+                isUnchanged
+            }
+
+            if (isTaken) {
+                // At once too, so that the row isn't behind the synced copy until then.
+                changeThreadWrites?.store(bucket, carried)
+                return
+            }
+        }
+    }
+
+    // Saved from a copy of the server's from before [ghost].
+    private fun Note.isOlderThan(ghost: Ghost) = savedFromVersion < ghost.version
+
+    private fun isSyncedCopy(key: String, ghost: Ghost) = try {
+        bucket.getGhost(key).version == ghost.version
+    } catch (_: GhostMissingException) {
+        false
+    }
+
+    /** A copy of [save] with what was done to its note since [before], on top of [after]. */
+    private fun withChange(save: Note, before: Ghost, after: Ghost): Note {
+        // With defaults, as the save has them, and read back, as a stored number can have another type.
+        val from = JSONObject((bucket.schema as Note.Schema).withDefaults(before.diffableValue).toString())
+        val ours = save.diffableValue
+        val properties = JSONObject(after.diffableValue.toString())
+
+        for (name in ours.keys()) {
+            if (ours.get(name).toString() != from.opt(name)?.toString()) {
+                properties.put(name, ours.get(name))
+            }
+        }
+
+        mergeEntries(before, save, properties, after)
+        properties.put(Note.CONTENT_PROPERTY, mergedContent(save, before, save.content, after))
+        return save.copyOnto(after, properties).copyForQueue()
     }
 
     // Sync is paused while a save has failed, so only a change that was being applied when it failed gets here. The
@@ -524,7 +695,7 @@ class NoteWriteQueue private constructor(
         val remote = theirs?.diffableValue ?: return false
         var isEdited = false
 
-        for (name in listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)) {
+        for (name in LIST_PROPERTIES) {
             val ours = note.diffableValue.optJSONArray(name) ?: continue
             val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
             val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
@@ -625,7 +796,7 @@ class NoteWriteQueue private constructor(
         val save = pending.newest.takeIf { it !== pending.handedOver }
         val next = when {
             delete != null -> Writes(delete, isDelete = true).apply { newest = pending.newest }
-            save != null -> Writes(save, isDelete = false).apply { newest = save }
+            save != null -> nextSave(save, pending)
             else -> null
         }
 
@@ -636,6 +807,13 @@ class NoteWriteQueue private constructor(
         }
 
         return next
+    }
+
+    // A save that takes the place of [last] in the queue. A late write of an earlier one can land on it, so it stays
+    // marked as long as saves follow one another, also over one that failed.
+    private fun nextSave(save: Note, last: Writes?) = Writes(save, isDelete = false).apply {
+        newest = save
+        isOvertaken = last?.isOvertaken == true
     }
 
     private fun handOver(note: Note, isDelete: Boolean) {
@@ -687,6 +865,9 @@ class NoteWriteQueue private constructor(
         internal const val FIRST_RETRY_DELAY_MILLIS = 5_000L
         private const val MAX_RETRY_DELAY_MILLIS = 15_000L
 
+        // Merged entry by entry.
+        private val LIST_PROPERTIES = listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)
+
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
             val queue = NoteWriteQueue(bucket, changeThreadWrites)
@@ -694,6 +875,8 @@ class NoteWriteQueue private constructor(
             bucket.addOnDeleteObjectListener(queue)
             bucket.addOnBeforeUpdateObjectListener(queue)
             bucket.addOnNetworkChangeListener(queue)
+            bucket.addOnSyncObjectListener(queue)
+            bucket.addOnLocalQueueChangeListener(queue)
             schema.writeQueue = queue
         }
     }

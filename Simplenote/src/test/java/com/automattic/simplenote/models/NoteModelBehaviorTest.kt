@@ -93,12 +93,12 @@ class NoteModelBehaviorTest {
     }
 
     @Test
-    fun getSystemTagsCreatesAndStoresEmptyArrayWhenMissing() {
+    fun getSystemTagsReturnsAnEmptyArrayWithoutStoringItWhenMissing() {
         val note = Note("k")
         assertNull(note.getProperty(Note.SYSTEM_TAGS_PROPERTY))
         val tags = note.getSystemTags()
         assertEquals(0, tags.length())
-        assertEquals(tags, note.getProperty(Note.SYSTEM_TAGS_PROPERTY))
+        assertNull(note.getProperty(Note.SYSTEM_TAGS_PROPERTY))
     }
 
     @Test

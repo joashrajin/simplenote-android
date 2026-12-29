@@ -212,11 +212,9 @@ class Simplenote : Application(), HeartbeatListener {
         // ComponentCallbacks
         @Deprecated("Deprecated in Java")
         override fun onTrimMemory(level: Int) {
+            // Other levels say nothing about whether the app is shown: one follows the hiding of a UI, too.
             @Suppress("DEPRECATION")
-            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-                isInBackground = false
-                return
-            }
+            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
 
             isInBackground = true
             val hide = databaseMaintenance.onHidden()

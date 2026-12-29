@@ -40,6 +40,10 @@ class Note : BucketObject {
     var isSaveWithNothingToSync = false
         private set
 
+    /** The version of the synced copy that the queue's copy was saved from. Its ghost can change once it is stored. */
+    internal var savedFromVersion = 0
+        private set
+
     /** Set when the bucket writes into this instance, which it doesn't if it can't merge a change into it. */
     internal var isMerged = false
 
@@ -187,12 +191,8 @@ class Note : BucketObject {
 
     var tags: List<String>
         get() {
-            var tags = getProperty(TAGS_PROPERTY) as JSONArray?
-
-            if (tags == null) {
-                tags = JSONArray()
-                setProperty(TAGS_PROPERTY, "")
-            }
+            // A missing list isn't stored: another thread can be reading a note that the write queue has.
+            val tags = getProperty(TAGS_PROPERTY) as JSONArray? ?: return ArrayList()
 
             val length = tags.length()
 
@@ -307,14 +307,8 @@ class Note : BucketObject {
         setProperty(TAGS_PROPERTY, tags)
     }
 
-    fun getSystemTags(): JSONArray {
-        var tags = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray?
-        if (tags == null) {
-            tags = JSONArray()
-            setProperty(SYSTEM_TAGS_PROPERTY, tags)
-        }
-        return tags
-    }
+    // A missing list isn't stored, as with tags.
+    fun getSystemTags(): JSONArray = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray? ?: JSONArray()
 
     fun enableMarkdown() {
         isMarkdownEnabled = true
@@ -407,8 +401,15 @@ class Note : BucketObject {
     internal fun copyForQueue(): Note {
         val copy = copy()
         copy.isSaveWithNothingToSync = !copy.isModified
+        copy.savedFromVersion = syncedVersion
         copy.mIsQueued = true
         return copy
+    }
+
+    /** A copy with [properties] on top of [ghost], for NoteWriteQueue, as only a note can set its synced copy. */
+    internal fun copyOnto(ghost: Ghost, properties: JSONObject): Note = copy().also {
+        it.properties = properties
+        it.setGhost(ghost)
     }
 
     // Numbers that were stored and read back can have another type, so both sides are read back.
@@ -491,7 +492,7 @@ class Note : BucketObject {
 
         // Ensure we don't add the same tag again
         if (!hasSystemTag(tag)) {
-            getSystemTags().put(tag)
+            setProperty(SYSTEM_TAGS_PROPERTY, getSystemTags().put(tag))
         }
     }
 

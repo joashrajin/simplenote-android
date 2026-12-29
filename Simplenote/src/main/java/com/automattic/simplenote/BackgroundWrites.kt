@@ -148,6 +148,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private class Task(val login: Int, val isInPool: Boolean, var isFromServer: Boolean) {
         var isDownload = false
 
+        // What [rowStores] was when the task was handed over.
+        var rowStoresBefore = 0L
+
         // The note that the task stores for the write queue.
         var saving: Note? = null
 
@@ -301,6 +304,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     // By bucket, the lock that Simperium's change thread applies the server's changes under.
     private val changeLocks = ConcurrentHashMap<String, Any>()
+
+    // When a change thread last stored each row, counted in [rowStores]. Both are written under this map's lock.
+    private val rowStoredAt = HashMap<Pair<String, String>, Long>()
+
+    @Volatile
+    private var rowStores = 0L
 
     // What Simperium asked for as it couldn't apply a change, and has no answer yet. It outlasts a connection, as the
     // answer may not. Guarded by itself.
@@ -816,6 +825,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private fun runGuarded(runnable: Runnable, executor: Executor, inOrder: Executor) {
         // What a task hands over belongs to the task's login.
         val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
+        task.rowStoresBefore = rowStores
         val isAtOnce = isStoringAtOnce.get() == true
         val pool = if (isSavingInOrder.get() == true) inOrder else executor
         val run = Runnable {
@@ -876,17 +886,24 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
                 ) {
                     val delete = { store.delete(note) }
+                    var isKept = false
 
                     // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
                     if (isServerWrite()) {
-                        storedFromServer(name, delete)
+                        // Simperium's change thread goes on meanwhile, and can have added the same key again.
+                        storedFromServer(name) {
+                            synchronized(rowStoredAt) {
+                                isKept = isStoredSinceHandedOver(name, note.simperiumKey)
+                                if (!isKept) delete()
+                            }
+                        }
                     } else if (!wroteWithRoom(delete) && note is Note && hasRow(name, note.simperiumKey)) {
                         // The row is deleted before its indexes, which alone can find no room.
                         note.onDeleteFailed()
                     }
                     // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
-                    // of room.
-                    if (note is Note) deletedByServer.remove(note.simperiumKey)
+                    // of room. A row that was added again can have the mark of a later delete.
+                    if (note is Note && !isKept) deletedByServer.remove(note.simperiumKey)
                 }
         }
 
@@ -915,19 +932,37 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (isChangeThreadOf(name) && addLeftOut.get() == key) return addLeftOut.remove()
 
         val answer = answering.get()?.takeIf { it.isFor(name, key) }
-        if (answer != null || isChangeThreadOf(name)) {
-            inOneCommit({ unwrittenRows?.remove(name, key) }, save)
+        val write = {
+            if (answer != null || isChangeThreadOf(name)) {
+                inOneCommit({ unwrittenRows?.remove(name, key) }, save)
+            } else {
+                save()
+            }
+        }
+        if (isChangeThreadOf(name)) {
+            synchronized(rowStoredAt) {
+                write()
+                rowStoredAt[name to key] = ++rowStores
+                // A note that was deleted is back.
+                if (name == Note.BUCKET_NAME) deletedByServer.remove(key)
+            }
         } else {
-            save()
+            write()
         }
         if (copyStored.get() == key) copyStored.remove()
         answer?.let { storeCopyOfMergedRow(bucket, it) }
+    }
+
+    private fun isStoredSinceHandedOver(bucketName: String, key: String): Boolean {
+        val before = currentTask.get()?.rowStoresBefore ?: return false
+        return (rowStoredAt[bucketName to key] ?: 0) > before
     }
 
     // Writes [record] in the commit of [write], so that it costs no flush of its own. If the two can't be written
     // together, [write] goes alone, and then [record], which only logs a failure.
     private fun inOneCommit(record: () -> Unit, write: () -> Unit) {
         val database = database ?: return write()
+        val wasInTransaction = database.inTransaction()
 
         try {
             database.beginTransaction()
@@ -939,6 +974,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 database.endTransaction()
             }
         } catch (_: SQLiteException) {
+            // Simperium's indexing can have left a level of its own open, and the second try would end inside it.
+            if (!wasInTransaction) endTransactions()
             write()
             record()
         }
@@ -1645,6 +1682,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
             val lock = changeLocks[bucketName] ?: return
             synchronized(lock) { answerless.forEach { queueAgain(it, isMadeAgain(it)) } }
+        }
+
+        // Also when the socket was given up on for going unanswered, so what is still on its way from it may be
+        // skipped, as below.
+        override fun onDisconnect(exception: Exception?) {
+            isClosed = true
+            listener.onDisconnect(exception)
         }
 
         // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on

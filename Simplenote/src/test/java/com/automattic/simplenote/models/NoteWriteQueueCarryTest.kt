@@ -338,6 +338,54 @@ class NoteWriteQueueCarryTest {
         writes.answer = null
     }
 
+    @Test
+    fun aSaveThatReplacedAFailedOneIsStoredOverALateWrite() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        var next: Note? = null
+
+        applyFromServer(2) { put("content", "zero\none") }
+        failTheNextSave()
+        writes.beforeStore = {
+            makeRoom()
+            edit { content = "$content\nthree" }
+            next = runUnreported()
+        }
+        finishChange()
+        // The next save's own, which Simperium can only make once the change is done.
+        queue.onLocalQueueChange(bucket, setOf(KEY))
+        queue.onSaveObject(bucket, next)
+
+        assertEquals("zero\none\ntwo\nthree", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aSaveThatReplacedAFailedRetryIsStoredOverALateWrite() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        var next: Note? = null
+
+        applyFromServer(2) { put("content", "zero\none") }
+        failTheNextSave()
+        writes.beforeStore = {
+            queue.retryFailedSaves(isEvery = true)
+            failTheNextSave()
+            makeRoom()
+            edit { content = "$content\nthree" }
+            next = runUnreported()
+        }
+        finishChange()
+        queue.onLocalQueueChange(bucket, setOf(KEY))
+        queue.onSaveObject(bucket, next)
+
+        assertEquals("zero\none\ntwo\nthree", fixture.storedContent(KEY))
+    }
+
+    private fun makeRoom() {
+        writes.isFull = false
+        fixture.store.beforeSave = {}
+    }
+
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)
 
     private fun edit(change: Note.() -> Unit) = bucket.getNewest(KEY).apply(change).save()
@@ -378,7 +426,10 @@ class NoteWriteQueueCarryTest {
 
         override fun pauseSync(isPaused: Boolean) = Unit
 
+        var lastStored: Note? = null
+
         override fun store(bucket: Bucket<Note>, note: Note) {
+            lastStored = note
             val json = note.diffableValue.toString()
             beforeStore?.also { beforeStore = null }?.invoke()
             if (!isFull) rows[note.simperiumKey] = json

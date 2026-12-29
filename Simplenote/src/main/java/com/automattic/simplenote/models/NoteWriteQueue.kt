@@ -222,7 +222,7 @@ class NoteWriteQueue private constructor(
                 val next = if (delete != null) {
                     Writes(delete, isDelete = true).apply { newest = pending.newest }
                 } else {
-                    pending.newest?.let { save -> Writes(save, isDelete = false).apply { newest = save } }
+                    pending.newest?.let { save -> nextSave(save, pending) }
                 }
                 next?.also { entry.setValue(it) }
             }
@@ -324,7 +324,7 @@ class NoteWriteQueue private constructor(
             val isIdle = pending == null || pending.isWaitingForRetry && pending.waitingDelete == null
 
             if (isIdle) {
-                writes[key] = Writes(saved, isDelete = false).apply { newest = saved }
+                writes[key] = nextSave(saved, pending)
             } else {
                 pending?.newest = saved
             }
@@ -428,8 +428,11 @@ class NoteWriteQueue private constructor(
     // overtaken save that has just landed is stored over here, before the change queued now is sent. One queued earlier
     // can still be sent from that row: the row is written before the lock is taken, and a retry doesn't take it.
     override fun onLocalQueueChange(bucket: Bucket<Note>?, queuedObjects: Set<String>?) {
+        // Also one that replaced a failed save and isn't reported yet, but not one still waiting for its retry.
         val newer = synchronized(lock) {
-            queuedObjects.orEmpty().mapNotNull { key -> waitingSave(key).takeIf { writes[key]?.isOvertaken == true } }
+            queuedObjects.orEmpty().mapNotNull { key ->
+                writes[key]?.takeIf { it.isOvertaken && !it.isWaitingForRetry }?.newest
+            }
         }
         newer.forEach { changeThreadWrites?.store(this.bucket, it) }
     }
@@ -783,11 +786,7 @@ class NoteWriteQueue private constructor(
         val save = pending.newest.takeIf { it !== pending.handedOver }
         val next = when {
             delete != null -> Writes(delete, isDelete = true).apply { newest = pending.newest }
-            // A late write of the save before can land on this one, so it stays marked until no save follows.
-            save != null -> Writes(save, isDelete = false).apply {
-                newest = save
-                isOvertaken = pending.isOvertaken
-            }
+            save != null -> nextSave(save, pending)
             else -> null
         }
 
@@ -798,6 +797,13 @@ class NoteWriteQueue private constructor(
         }
 
         return next
+    }
+
+    // A save that takes the place of [last] in the queue. A late write of an earlier one can land on it, so it stays
+    // marked as long as saves follow one another, also over one that failed.
+    private fun nextSave(save: Note, last: Writes?) = Writes(save, isDelete = false).apply {
+        newest = save
+        isOvertaken = last?.isOvertaken == true
     }
 
     private fun handOver(note: Note, isDelete: Boolean) {

@@ -2362,7 +2362,7 @@ class NoteEditorFragment :
         }
 
         showNoteAfterHistory()
-        mIsHistoryPreviewActive = false
+        endHistoryPreview()
         historyBottomSheet.dismissAllowingStateLoss()
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         stopReloadingHistory()
@@ -2973,7 +2973,7 @@ class NoteEditorFragment :
         if (mIsHistoryPreviewActive) {
             showNoteAfterHistory()
         }
-        mIsHistoryPreviewActive = false
+        endHistoryPreview()
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
     }
@@ -2989,7 +2989,7 @@ class NoteEditorFragment :
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
         mScrollBeforeHistory = null
-        mIsHistoryPreviewActive = false
+        endHistoryPreview()
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
         // The restored revision is the user's choice even when it matches the text the editor last saved.
@@ -3030,12 +3030,18 @@ class NoteEditorFragment :
             showNoteAfterHistory()
         }
 
-        mIsHistoryPreviewActive = false
+        endHistoryPreview()
 
         dismissBottomSheet(findHistoryBottomSheet())
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         stopReloadingHistory()
+    }
+
+    // What the editor shows now is the note's again, which an open find bar has to hear of.
+    private fun endHistoryPreview() {
+        mIsHistoryPreviewActive = false
+        notifyEditorContentChangedForFind()
     }
 
     fun onHistoryUpdateNote(content: String) {
@@ -4265,9 +4271,10 @@ class NoteEditorFragment :
         }
     }
 
-    // While another note is read, the editor still has the one being left, which says nothing of the next.
+    // While another note is read, the editor still has the one being left, which says nothing of the next. And a
+    // version that History shows is gone with its sheet.
     override val isTextSearchable: Boolean
-        get() = mReadingNoteKey != null || !isTextTooLongToEdit
+        get() = mReadingNoteKey != null || isHistoryPreviewActive() || !isTextTooLongToEdit
 
     override fun getEditableText(): CharSequence? = mContentEditText?.text
 

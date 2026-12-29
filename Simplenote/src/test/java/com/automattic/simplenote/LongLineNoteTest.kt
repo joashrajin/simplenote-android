@@ -8,7 +8,9 @@ import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.view.Menu
 import android.view.View
+import android.widget.EditText
 import android.widget.PopupMenu
+import android.widget.TextView
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -334,6 +336,41 @@ class LongLineNoteTest {
         assertEquals("Title\nshort", app.editor().text.toString())
         assertEverywhere("Title\nshort")
     }
+
+    @Test
+    fun aLongVersionInHistoryLeavesTheFindBarOfAShortNoteOpen() {
+        searchShortNote()
+        val sheet = previewVersion(NOTE)
+
+        assertOnlyTheStartIsShown(NOTE)
+        assertEquals(View.VISIBLE, findBar().visibility)
+        HistorySheetRobot(sheet).tapCancel()
+        app.settle()
+
+        assertEquals(View.VISIBLE, findBar().visibility)
+        assertEquals("1 of 2", findBar().findViewById<TextView>(R.id.find_match_count).text.toString())
+    }
+
+    @Test
+    fun restoringALongVersionClosesTheFindBar() {
+        searchShortNote()
+        val sheet = previewVersion(NOTE)
+
+        HistorySheetRobot(sheet).tapRestore()
+        app.settle()
+
+        assertEquals(View.GONE, findBar().visibility)
+        assertEverywhere(NOTE)
+    }
+
+    private fun searchShortNote() {
+        app.open("Title\nmilk and more milk")
+        app.pane().openInNoteFind()
+        findBar().findViewById<EditText>(R.id.find_query_input).setText("milk")
+        app.settle()
+    }
+
+    private fun findBar(): View = app.screen.findViewById(R.id.search_match_bar)
 
     @Test
     fun copyPutsTheWholeNoteOnTheClipboard() {

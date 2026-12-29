@@ -937,6 +937,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     }
 
     fun openInNoteFind() {
+        if (mNoteEditorFragment?.isTextTooLongToEdit == true && !isPreviewTabSelected()) {
+            return
+        }
+
         mFindController?.setPreviewMode(isPreviewTabSelected())
         mFindController?.open(focusInput = true)
     }

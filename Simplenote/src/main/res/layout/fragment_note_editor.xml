@@ -5,10 +5,12 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/note_editor"
+    android:defaultFocusHighlightEnabled="false"
     android:fillViewport="true"
     android:layout_height="match_parent"
     android:layout_width="match_parent"
-    android:scrollbars="vertical">
+    android:scrollbars="vertical"
+    tools:targetApi="o">
 
     <FrameLayout
         android:animateLayoutChanges="true"
@@ -25,7 +27,17 @@
             android:paddingEnd="@dimen/padding_extra_large"
             android:paddingStart="@dimen/padding_extra_large">
 
+            <!-- In place of the note's text when that is too long to lay out. -->
+            <ViewStub
+                android:id="@+id/stub_long_line"
+                android:inflatedId="@+id/long_line_note"
+                android:layout="@layout/fragment_note_long_line"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:layout_width="match_parent" />
+
             <androidx.core.widget.NestedScrollView
+                android:id="@+id/note_content_scroll"
                 android:fillViewport="true"
                 android:layout_height="0dp"
                 android:layout_weight="1"

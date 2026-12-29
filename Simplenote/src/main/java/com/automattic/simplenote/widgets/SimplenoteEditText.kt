@@ -464,8 +464,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         // Another text altogether, so a scroll to the old one's cursor is over.
         mFollowingCursor = false
         // Before the watchers hear of the new text, so that none of them reads the old held one or none.
-        heldText = mTextToHold
-        mTextToHold = null
+        // TextView also sets its own text again for some of its settings, and what is held goes with that text.
+        if (text !== editableText) {
+            heldText = mTextToHold
+            mTextToHold = null
+        }
         mIsSettingText = true
         try {
             super.setText(text, type)

@@ -192,6 +192,9 @@ class NoteEditorFragment :
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
+
+    // Inflated when the first text too long to lay out is shown.
+    private var mLongLineNote: ComposeView? = null
     private var mTagChips: ChipGroup? = null
     private var mTagInput: TagsMultiAutoCompleteTextView? = null
     private var mAutoSaveHandler: Handler? = null
@@ -1423,6 +1426,7 @@ class NoteEditorFragment :
         mFindViewport?.destroy()
         mFindViewport = null
         mScrollView = null
+        mLongLineNote = null
     }
 
     override fun onDestroy() {
@@ -2373,23 +2377,25 @@ class NoteEditorFragment :
     // A text too long to lay out is only held by the editor. Its start shows instead, under ways to get all of it.
     private fun showInEditor(content: String) {
         val contentEditText = mContentEditText!!
-        val wasHeld = isTextTooLongToEdit
         val hadFocus = contentEditText.hasFocus()
         contentEditText.setNoteText(content)
+        val heldText = contentEditText.heldText
+        // What the screen shows now, which is all that decides what has to change.
+        val wasHeld = mLongLineNote?.visibility == View.VISIBLE
+        if (heldText == null && !wasHeld) {
+            return
+        }
 
         val root = mRootView!!
-        val heldText = contentEditText.heldText
         root.findViewById<View>(R.id.note_content_scroll).visibility = if (heldText == null) View.VISIBLE else View.GONE
-        var longLineNote: ComposeView? = root.findViewById(R.id.long_line_note)
         if (heldText == null) {
-            longLineNote?.visibility = View.GONE
+            mLongLineNote?.visibility = View.GONE
         } else {
             if (hadFocus) {
                 DisplayUtils.hideKeyboard(root)
             }
-            if (longLineNote == null) {
-                longLineNote = root.findViewById<ViewStub>(R.id.stub_long_line).inflate() as ComposeView
-            }
+            val longLineNote = mLongLineNote
+                ?: (root.findViewById<ViewStub>(R.id.stub_long_line).inflate() as ComposeView).also { mLongLineNote = it }
             longLineNote.visibility = View.VISIBLE
             showStartOfHeldText(longLineNote, heldText)
         }

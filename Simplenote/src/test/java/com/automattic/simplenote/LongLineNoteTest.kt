@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.text.method.HideReturnsTransformationMethod
 import android.view.Menu
 import android.view.View
 import android.widget.PopupMenu
@@ -146,14 +147,40 @@ class LongLineNoteTest {
         app.changeElsewhere({ "Title\nshort" })
         app.waitUntilReceived()
         app.settle()
-        assertNull(app.editor().heldText)
-        assertEquals("Title\nshort", app.editor().text.toString())
-        assertEquals(View.VISIBLE, view(R.id.note_content_scroll).visibility)
-        assertEquals(View.GONE, view(R.id.long_line_note).visibility)
+        assertIsEdited("Title\nshort")
         app.type(" more")
         app.settle()
 
         assertEverywhere("Title\nshort more")
+    }
+
+    @Test
+    fun theViewShownFollowsTheNoteFromLongToShortAndBack() {
+        app.open(NOTE)
+        assertOnlyTheStartIsShown(NOTE)
+
+        listOf("Title\nshort", NOTE).forEach { next ->
+            app.changeElsewhere({ next })
+            app.waitUntilReceived()
+            app.settle()
+
+            if (next == NOTE) assertOnlyTheStartIsShown(NOTE) else assertIsEdited(next)
+        }
+
+        assertEverywhere(NOTE)
+    }
+
+    // TextView sets its own text again for some of its settings.
+    @Test
+    fun theEditorSettingItsOwnTextAgainKeepsTheHeldText() {
+        app.open(NOTE)
+
+        app.editor().transformationMethod = HideReturnsTransformationMethod.getInstance()
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertOnlyTheStartIsShown(NOTE)
+        assertUnchanged(NOTE)
     }
 
     @Test
@@ -390,6 +417,13 @@ class LongLineNoteTest {
         assertEquals(content, app.editor().heldText)
         assertEquals(View.GONE, view(R.id.note_content_scroll).visibility)
         assertEquals(View.VISIBLE, view(R.id.long_line_note).visibility)
+    }
+
+    private fun assertIsEdited(content: String) {
+        assertNull(app.editor().heldText)
+        assertEquals(content, app.editor().text.toString())
+        assertEquals(View.VISIBLE, view(R.id.note_content_scroll).visibility)
+        assertEquals(View.GONE, view(R.id.long_line_note).visibility)
     }
 
     private fun assertEverywhere(content: String) {

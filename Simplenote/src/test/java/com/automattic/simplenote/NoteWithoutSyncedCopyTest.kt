@@ -72,6 +72,7 @@ class NoteWithoutSyncedCopyTest {
     fun aSaveOfItIsSentAndIsThereAfterARestart() {
         start()
         dropSyncedCopy()
+        app.awaitSleep("note")
         app.disconnect()
 
         notes().getNewest(KEY).apply { content = "typed" }.save()

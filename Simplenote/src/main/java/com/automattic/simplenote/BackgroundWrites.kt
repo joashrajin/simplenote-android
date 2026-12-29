@@ -1633,6 +1633,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             synchronized(lock) { answerless.forEach { queueAgain(it, isMadeAgain(it)) } }
         }
 
+        // Also when the socket was given up on for going unanswered, so what is still on its way from it may be
+        // skipped, as below.
+        override fun onDisconnect(exception: Exception?) {
+            isClosed = true
+            listener.onDisconnect(exception)
+        }
+
         // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on
         // the main thread can cancel the new timer before it is scheduled, and nothing catches that. The disconnect
         // closes the connection first, so what is skipped here belonged to a connection that is gone. Release builds

@@ -86,7 +86,7 @@ class WaitingSaveRemoteChangeTest {
     fun aPinTakenBackStaysSoWhenTheSyncedCopyOfTheAnswerFoundNoRoom() {
         startWithTheNote("one")
 
-        answerWithNoRoomWhileASaveWaits({ it.isPinned = true }, { it.isPinned = false })
+        answerWithNoRoom({ it.isPinned = true }, { it.isPinned = false })
 
         assertEverywhere("one")
         assertEquals("pinned on the server", false, "pinned" in serverData().getJSONArray("systemTags").toString())
@@ -97,7 +97,7 @@ class WaitingSaveRemoteChangeTest {
     fun textTakenBackStaysSoWhenTheSyncedCopyOfTheAnswerFoundNoRoom() {
         startWithTheNote("one")
 
-        answerWithNoRoomWhileASaveWaits({ it.content = "one\nmilk" }, { it.content = "one" })
+        answerWithNoRoom({ it.content = "one\nmilk" }, { it.content = "one" })
 
         assertEverywhere("one")
     }
@@ -107,16 +107,25 @@ class WaitingSaveRemoteChangeTest {
     fun aLinePutBackStaysWhenTheSyncedCopyOfTheAnswerFoundNoRoom() {
         startWithTheNote("one\nmilk and bread\ntwo")
 
-        answerWithNoRoomWhileASaveWaits({ it.content = "one\ntwo" }, { it.content = "one\nmilk and bread\ntwo" })
+        answerWithNoRoom({ it.content = "one\ntwo" }, { it.content = "one\nmilk and bread\ntwo" })
 
         assertEverywhere("one\nmilk and bread\ntwo")
+    }
+
+    @Test
+    fun aLinePartlyPutBackAndStoredStaysWhenTheSyncedCopyOfTheAnswerFoundNoRoom() {
+        startWithTheNote("one\nmilk and bread\ntwo")
+
+        answerWithNoRoom({ it.content = "one\ntwo" }, { it.content = "one\nmilk\ntwo" }, isSaveHeld = false)
+
+        assertEverywhere("one\nmilk\ntwo")
     }
 
     @Test
     fun aWordChangedAgainMakesNoNewNoteWhenTheSyncedCopyOfTheAnswerFoundNoRoom() {
         startWithTheNote("Title\nbuy milk today")
 
-        answerWithNoRoomWhileASaveWaits(
+        answerWithNoRoom(
             { it.content = "Title\nbuy bread today" },
             { it.content = "Title\nbuy eggs today" },
         )
@@ -137,14 +146,19 @@ class WaitingSaveRemoteChangeTest {
         app.waitUntil("the text reaches the server") { "Mine." in serverData().getString("content") }
     }
 
-    // [first] is sent, and [then] waits to be stored, when the answer to [first] finds no room for its synced copy.
-    private fun answerWithNoRoomWhileASaveWaits(first: (Note) -> Unit, then: (Note) -> Unit) {
+    // [first] is sent, and [then] waits to be stored, or is stored unless [isSaveHeld], when the answer to [first]
+    // finds no room for its synced copy.
+    private fun answerWithNoRoom(first: (Note) -> Unit, then: (Note) -> Unit, isSaveHeld: Boolean = true) {
         server.holdsAnswers = true
         save(first)
         app.waitUntil("the server has the change") { server.await { versions().size } == 2 }
-        holdSaves()
+        if (isSaveHeld) holdSaves()
         save(then)
-        waitForHeldSave()
+        if (isSaveHeld) {
+            waitForHeldSave()
+        } else {
+            app.waitUntil("the next change is queued") { app.queuedChanges("note").size == 1 }
+        }
 
         isSyncedCopyFull = true
         server.await {
@@ -155,7 +169,7 @@ class WaitingSaveRemoteChangeTest {
         waitFor(Duration.ofSeconds(1))
         isSyncedCopyFull = false
         waitFor(Duration.ofSeconds(31))
-        app.waitUntil("the change is back") { notes().getGhost(KEY).version == 2 }
+        app.waitUntil("the change is back") { notes().getGhost(KEY).version >= 2 }
         releaseAll()
     }
 

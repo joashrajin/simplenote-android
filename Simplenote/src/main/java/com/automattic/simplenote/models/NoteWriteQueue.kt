@@ -493,7 +493,7 @@ class NoteWriteQueue private constructor(
         val base = mergeBase(note, before, note.content, theirs, source)
         note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties, theirs)
-        val areSettingsKept = source != null && keepSettings(note, theirs, properties)
+        val isTrashKept = source != null && theirs.isNextAfter(before) && keepTrashState(note, theirs, properties)
         var isTextEdited = false
 
         if (!note.isTextFromEditor) {
@@ -506,7 +506,7 @@ class NoteWriteQueue private constructor(
 
         // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
         // the answer only updates the synced copy here. So the note has to be sent again.
-        if (areListsEdited || areSettingsKept || isTextEdited) {
+        if (areListsEdited || isTrashKept || isTextEdited) {
             changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
     }
@@ -536,28 +536,30 @@ class NoteWriteQueue private constructor(
         source: Int? = theirs?.let { changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, it.version) },
     ): Ghost {
         if (theirs == null || source == null) return base
-        // It can have another device's change under it, which the text of [ours] then lost in a clash. Lists and
-        // settings don't clash, so there [ours] has what was done here.
-        if (source == base.version || ours != base.content) return theirs
-        val properties = JSONObject(theirs.diffableValue.toString()).put(Note.CONTENT_PROPERTY, base.content)
+        // It can have another device's change under it, which the text of [ours] then lost in a clash.
+        val text = if (source != base.version && ours == base.content) base else theirs
+        // Lists and the trash don't clash, so there [ours] has what was done here. That goes only for a copy that is our
+        // change alone on top of [base]: a later one has other changes too, which [ours] never had.
+        if (text === theirs || !theirs.isNextAfter(base)) return text
+        val properties = JSONObject(base.diffableValue.toString())
+        for (name in LIST_PROPERTIES + Note.DELETED_PROPERTY) {
+            properties.put(name, theirs.diffableValue.opt(name))
+        }
         return Ghost(base.simperiumKey, base.version, properties)
     }
 
-    // For our own change, the server's copy in [theirs] has nothing that [note] lacks. Simperium takes a setting that
-    // was put back to what it was for one that wasn't changed here. Returns whether [into] got any of the note's.
-    private fun keepSettings(note: Note, theirs: Ghost, into: JSONObject): Boolean {
-        val from = readBackWithDefaults(theirs)
-        val ours = JSONObject(note.diffableValue.toString())
-        val names = ours.keys().asSequence().filter {
-            it != Note.CONTENT_PROPERTY && it !in LIST_PROPERTIES && ours.get(it).toString() != from.opt(it)?.toString()
-        }.toList()
-        names.forEach { into.put(it, ours.get(it)) }
-        return names.isNotEmpty()
-    }
+    private fun Ghost.isNextAfter(other: Ghost) = version == other.version + 1
 
-    // With defaults, as a note has them, and read back, as a stored number can have another type.
-    private fun readBackWithDefaults(ghost: Ghost) =
-        JSONObject((bucket.schema as Note.Schema).withDefaults(ghost.diffableValue).toString())
+    // For a copy that is our own change alone. Simperium keeps what differs from the copy before, but takes a note that
+    // was put back to how it was for one left alone, and would move it to or from the trash again.
+    private fun keepTrashState(note: Note, theirs: Ghost, into: JSONObject): Boolean {
+        val deleted = theirs.diffableValue.opt(Note.DELETED_PROPERTY)
+        // Simperium-iOS sets booleans as integer values (0 or 1).
+        val isDeletedThere = deleted == true || deleted is Number && deleted.toInt() != 0
+        if (note.isDeleted == isDeletedThere) return false
+        into.put(Note.DELETED_PROPERTY, note.isDeleted)
+        return true
+    }
 
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
     private fun mergeIfTheBucketCouldNot(key: String?) {
@@ -640,7 +642,8 @@ class NoteWriteQueue private constructor(
 
     /** A copy of [save] with what was done to its note since [before], on top of [after]. */
     private fun withChange(save: Note, before: Ghost, after: Ghost): Note {
-        val from = readBackWithDefaults(before)
+        // With defaults, as the save has them, and read back, as a stored number can have another type.
+        val from = JSONObject((bucket.schema as Note.Schema).withDefaults(before.diffableValue).toString())
         val ours = save.diffableValue
         val properties = JSONObject(after.diffableValue.toString())
 

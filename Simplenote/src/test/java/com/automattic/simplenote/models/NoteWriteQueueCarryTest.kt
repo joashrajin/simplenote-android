@@ -10,10 +10,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 
 /**
@@ -227,6 +229,115 @@ class NoteWriteQueueCarryTest {
         assertEquals(emptyList<String>(), note.tags)
     }
 
+    // The server's answer to a change that couldn't be applied is the note as it is by then, which can be later than
+    // the change that was asked about.
+    @Test
+    fun aTrashElsewhereStaysWhenTheAnswerHasMoreThanOurChange() {
+        typeALine()
+        writes.ownChanges[3] = 1
+
+        download(3) {
+            put("content", "Heading\nmilk")
+            put("deleted", true)
+        }
+
+        assertTrue("in the trash", stored().isDeleted)
+    }
+
+    @Test
+    fun aLinkPublishedElsewhereStaysWhenTheAnswerHasMoreThanOurChange() {
+        typeALine()
+        writes.ownChanges[3] = 1
+
+        download(3) {
+            put("content", "Heading\nmilk")
+            put("publishURL", "published")
+            put("shareURL", "shared")
+        }
+
+        assertEquals("published", stored().diffableValue.getString("publishURL"))
+        assertEquals("shared", stored().diffableValue.getString("shareURL"))
+    }
+
+    @Test
+    fun aTagAddedElsewhereStaysWhenTheAnswerHasMoreThanOurChange() {
+        addNote("title")
+        edit { tags = listOf("mine") }
+        pool.runAll()
+        writes.ownChanges[3] = 0
+
+        download(3) {
+            put("content", "Heading")
+            put("tags", list("remote"))
+        }
+
+        assertEquals(setOf("mine", "remote"), stored().tags.toSet())
+    }
+
+    @Test
+    fun aNoteTrashedOnBothSidesStaysInTheTrash() {
+        addNote("title\nmilk")
+        edit { isDeleted = true }
+        pool.runAll()
+        writes.ownChanges[3] = 1
+
+        download(3) {
+            put("content", "Heading\nmilk")
+            put("deleted", true)
+        }
+
+        assertTrue("in the trash", stored().isDeleted)
+    }
+
+    @Test
+    fun aTrashTakenBackStaysSoWhenTheAnswerIsOurChange() {
+        typeALine()
+        writes.ownChanges[2] = 1
+
+        download(2) { put("deleted", true) }
+
+        assertFalse("in the trash", stored().isDeleted)
+    }
+
+    @Test
+    fun ourChangeComingBackWithOtherDatesKeepsTheServersAndSendsNothing() {
+        fixture.addSyncedNote(KEY, "title") {
+            setProperty("modificationDate", 1_500_000_000)
+            setProperty("creationDate", 500_000_000)
+        }
+        writes.ownChanges[2] = 1
+
+        applyFromServer(2) {
+            put("modificationDate", 2_000_000_000)
+            put("creationDate", 1_000_000_000)
+        }
+        finishChange()
+
+        assertEquals(2_000_000_000, stored().diffableValue.getLong("modificationDate"))
+        assertEquals(1_000_000_000, stored().diffableValue.getLong("creationDate"))
+        assertEquals("sent again", 0, writes.sentAgain)
+    }
+
+    private fun typeALine() {
+        addNote("title\nmilk")
+        edit { content = "title\nmilk\nbread" }
+        pool.runAll()
+    }
+
+    /** Stores the server's answer to a change that couldn't be applied, the note at [version], as Simperium does. */
+    private fun download(version: Int, edit: JSONObject.() -> Unit) {
+        val answer = Ghost(KEY, version, JSONObject(bucket.getGhost(KEY).diffableValue.toString()).apply(edit))
+        writes.answer = answer
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            bucket,
+            "updateGhost",
+            ReflectionHelpers.ClassParameter.from(Ghost::class.java, answer),
+            ReflectionHelpers.ClassParameter.from(Runnable::class.java, null),
+        )
+        pool.runAll()
+        writes.answer = null
+    }
+
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)
 
     private fun edit(change: Note.() -> Unit) = bucket.getNewest(KEY).apply(change).save()
@@ -273,13 +384,18 @@ class NoteWriteQueueCarryTest {
             if (!isFull) rows[note.simperiumKey] = json
         }
 
-        override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) = Unit
+        var sentAgain = 0
+        var answer: Ghost? = null
+
+        override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) {
+            sentAgain++
+        }
 
         override fun sourceOfOwnChange(bucket: Bucket<Note>, key: String, version: Int): Int? = ownChanges[version]
 
         override fun isDeletedByServer(key: String) = false
 
-        override fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost? = null
+        override fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost? = answer
     }
 
     init {

@@ -1,14 +1,15 @@
 package com.automattic.simplenote.utils
 
 /**
- * Text that Android cannot lay out. It shapes a run of text with no place to break the shaping as one word: each of its
- * lines that is measured or drawn takes the whole run, and Android's layout cache keeps a copy of the run for each of up
- * to 5000 of them. For one run of 616,000 characters that is gigabytes of memory, and the system ends the app.
+ * Text that Android cannot lay out. It shapes a run of text with no place to break the shaping as one word: each of
+ * its lines that is measured or drawn takes the whole run, and Android's layout cache keeps a copy of the run for each
+ * of up to 5000 of them. For one run of 616,000 characters that is gigabytes of memory, and the system ends the app.
  */
 object LongLines {
     /**
      * Chosen by what version 2.40 can still open, so that no note loses being edited: on a 3 GB emulator a run of this
-     * length opens and scrolls at a peak of some 800 MB and is slow to type in, and at 160,000 the app stops responding.
+     * length opens and scrolls at a peak of some 800 MB and is slow to type in, and at 160,000 the app stops
+     * responding.
      */
     const val MAX_RUN_LENGTH = 120_000
 

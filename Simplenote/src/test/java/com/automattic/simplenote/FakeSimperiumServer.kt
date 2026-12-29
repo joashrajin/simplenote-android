@@ -199,8 +199,9 @@ class FakeSimperiumServer : ConnectionProvider {
         // A channel only notes that it has to start on connecting after it has asked for the socket.
         Thread.sleep(CONNECT_MILLIS)
         connectFailure?.let {
-            failedConnects++
             listener.onError(it)
+            // Counted once Simperium has it, and a wait that goes with it has been posted.
+            failedConnects++
             return@onThread
         }
         if (hangsConnects) {

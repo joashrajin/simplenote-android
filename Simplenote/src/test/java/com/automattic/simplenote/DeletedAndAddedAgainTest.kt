@@ -3,9 +3,9 @@ package com.automattic.simplenote
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.simperium.client.Bucket
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
+import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Syncable

@@ -1563,6 +1563,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // socket's thread uses it.
         private val answered = HashSet<String>()
 
+        // When each channel last got a part of a download.
+        private val downloadMessages = ConcurrentHashMap<String, Long>()
+
         @Volatile
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
@@ -1689,8 +1692,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         // As in a first login, nothing is sent before the end of the download. Simperium sends it five seconds later.
-        private fun isDownloading(channel: String, command: String): Boolean =
-            command.startsWith(CHANGE_COMMAND) && threads[channel]?.let { downloads[it] }?.isOver == false
+        private fun isDownloading(channel: String, command: String): Boolean {
+            if (!command.startsWith(CHANGE_COMMAND)) return false
+            val thread = threads[channel] ?: return false
+            if (downloads[thread]?.isOver == false) return true
+
+            // A download in the same login. Simperium can fail to finish one, so it can't hold changes for good.
+            val last = downloadMessages[channel] ?: return false
+            return (channels[thread] as? Channel)?.haveCompleteIndex() == false &&
+                SystemClock.elapsedRealtime() - last < DOWNLOAD_SILENCE_MILLIS
+        }
 
         // Simperium sends it five seconds later.
         private fun isCatchingUp(channel: String, command: String): Boolean {
@@ -1767,6 +1778,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             val download = downloads[thread]
             val command = message.substringAfter(':')
+            val isDownload = command == UNKNOWN_VERSION_COMMAND || command.startsWith(INDEX_COMMAND) ||
+                command.startsWith(ENTITY_COMMAND)
+            if (isDownload) downloadMessages[channel] = SystemClock.elapsedRealtime()
+
             if (command.startsWith(CHANGE_COMMAND)) {
                 noteMissed(thread, command)
                 noteAnswers(thread.removePrefix(CHANGE_THREAD_PREFIX), command)
@@ -1830,6 +1845,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val START_COMMAND = "init:"
         private const val CHANGE_COMMAND = "c:"
         private const val INDEX_COMMAND = "i:"
+        private const val UNKNOWN_VERSION_COMMAND = "cv:?"
+        private const val DOWNLOAD_SILENCE_MILLIS = 60_000L
         private const val RESEND_MILLIS = 5_000L
 
         // A minute, connected.

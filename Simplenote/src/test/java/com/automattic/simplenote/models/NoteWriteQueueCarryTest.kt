@@ -213,6 +213,20 @@ class NoteWriteQueueCarryTest {
         assertFalse("in the trash", stored().isDeleted)
     }
 
+    @Test
+    fun aCarriedNoteCanBeAskedForItsTagsTwiceAndGainsNoEmptyList() {
+        addNote("one")
+        fixture.ghosts.saveGhost(bucket, Ghost(KEY, 1, JSONObject().put("content", "one")))
+        edit { content = "one\ntwo" }
+        applyFromServer(2) { put("content", "zero\none") }
+        finishChange()
+        val note = bucket.getNewest(KEY)
+
+        assertFalse("an empty list would be sent", note.diffableValue.has("tags"))
+        note.tags
+        assertEquals(emptyList<String>(), note.tags)
+    }
+
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)
 
     private fun edit(change: Note.() -> Unit) = bucket.getNewest(KEY).apply(change).save()

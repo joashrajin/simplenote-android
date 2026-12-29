@@ -64,10 +64,11 @@ class NoteCharacterizationTest {
     }
 
     @Test
-    fun getTagsInitializesTagsPropertyWithEmptyStringWhenMissing() {
+    fun getTagsInitializesTagsPropertyWithEmptyListWhenMissing() {
         val note = Note("test")
         assertTrue(note.tags.isEmpty())
-        assertEquals("", note.getProperty(Note.TAGS_PROPERTY))
+        assertEquals(0, (note.getProperty(Note.TAGS_PROPERTY) as JSONArray).length())
+        assertTrue(note.tags.isEmpty())
     }
 
     @Test

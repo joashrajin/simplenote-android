@@ -194,7 +194,7 @@ class Note : BucketObject {
 
             if (tags == null) {
                 tags = JSONArray()
-                setProperty(TAGS_PROPERTY, "")
+                setProperty(TAGS_PROPERTY, tags)
             }
 
             val length = tags.length()

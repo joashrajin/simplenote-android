@@ -43,6 +43,9 @@ object AuthUtils {
         attempt { AppLockManager.getInstance().getAppLock()!!.setPassword("") }
 
         attempt { WidgetUtils.updateNoteWidgets(context) }
+
+        // A shared note can have left a file behind.
+        attempt { SharedNoteFile.clear(context) }
     }
 
     // A logout goes on with its other steps when one fails.

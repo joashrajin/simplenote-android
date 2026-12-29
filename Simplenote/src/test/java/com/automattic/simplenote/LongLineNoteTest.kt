@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.view.Menu
 import android.view.View
@@ -16,10 +17,12 @@ import com.automattic.simplenote.compose.LongLineNoteTags
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.LongLines
+import com.automattic.simplenote.utils.SharedNoteFile
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
@@ -29,8 +32,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.File
 import java.util.Calendar
 
 /**
@@ -298,6 +304,42 @@ class LongLineNoteTest {
 
         compose.onNodeWithTag(LongLineNoteTags.START).assertTextEquals(LongLines.startOf(NOTE))
     }
+
+    @Test
+    fun aNoteTooLargeForAnIntentIsSharedAsAFile() {
+        val note = "Title\n" + "x".repeat(150_000)
+        app.open(note)
+
+        share(note)
+
+        val sent = sharedIntent()
+        assertNull(sent.getStringExtra(Intent.EXTRA_TEXT))
+        val uri = sent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
+        assertNotNull(uri)
+        val shared = app.application.contentResolver.openInputStream(uri)!!.use { it.reader().readText() }
+        assertEquals(note, shared)
+        SharedNoteFile.clear(app.application)
+        assertFalse(File(app.application.cacheDir, "shared_notes").exists())
+    }
+
+    @Test
+    fun aSmallerNoteIsSharedAsText() {
+        app.open(NOTE)
+
+        share(NOTE)
+
+        assertEquals(NOTE, sharedIntent().getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    private fun share(text: String) = ReflectionHelpers.callInstanceMethod<Unit>(
+        app.pane(),
+        "showShare",
+        ClassParameter.from(String::class.java, text),
+    )
+
+    @Suppress("DEPRECATION")
+    private fun sharedIntent(): Intent =
+        shadowOf(app.screen).nextStartedActivity.getParcelableExtra(Intent.EXTRA_INTENT)!!
 
     private fun previewVersion(content: String): HistoryBottomSheetDialog {
         val fragment = app.pane()

@@ -100,6 +100,7 @@ import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
 import com.automattic.simplenote.utils.ScrollPositionKeeper
+import com.automattic.simplenote.utils.SharedNoteFile
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
@@ -137,6 +138,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.wordpress.passcodelock.AppLockManager
+import java.io.IOException
 import java.util.Calendar
 import java.util.concurrent.FutureTask
 import javax.inject.Inject
@@ -3525,12 +3527,21 @@ class NoteEditorFragment :
     }
 
     private fun showShare(text: String?) {
-        startActivity(
-            ShareCompat.IntentBuilder(requireActivity())
-                .setText(text)
-                .setType("text/plain")
-                .createChooserIntent()
-        )
+        val intent = ShareCompat.IntentBuilder(requireActivity()).setType("text/plain")
+        // Such a note can be more than an Intent holds, and then goes as a file.
+        val isSentAsFile = text != null && text.length > SharedNoteFile.MAX_INTENT_TEXT_LENGTH &&
+            LongLines.isTooLongToLayOut(text)
+        if (isSentAsFile) {
+            try {
+                intent.setStream(SharedNoteFile.write(requireContext(), text!!))
+            } catch (exception: IOException) {
+                Toast.makeText(requireContext(), R.string.note_share_failed, Toast.LENGTH_LONG).show()
+                return
+            }
+        } else {
+            intent.setText(text)
+        }
+        startActivity(intent.createChooserIntent())
     }
 
     private fun showShareSheet() {

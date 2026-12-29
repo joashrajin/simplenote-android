@@ -264,6 +264,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         private var heartbeatSentAt: Long? = null
         private var limitMillis = 0L
         private var waitEndsAt = 0L
+        private var stepDueAt = 0L
 
         // When the heartbeat was sent, or a message has come since.
         private var silentSince = 0L
@@ -423,13 +424,21 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
 
         // In steps of the shortest wait, in each of which the transfer has to go on.
         private fun scheduleWaitStep() {
+            val delayMillis = minOf(REPLY_MILLIS, waitEndsAt - SystemClock.uptimeMillis())
+            stepDueAt = SystemClock.uptimeMillis() + delayMillis
             handler.removeCallbacks(unanswered)
-            handler.postDelayed(unanswered, minOf(REPLY_MILLIS, waitEndsAt - SystemClock.uptimeMillis()))
+            handler.postDelayed(unanswered, delayMillis)
         }
 
         private fun onWaitStep() {
             synchronized(this) {
                 if (this !== current || heartbeatSentAt == null || isDelivering || !isWanted()) return
+
+                // Run this late, the whole app stood still. The reply may be there, for the socket's thread to read.
+                if (SystemClock.uptimeMillis() - stepDueAt > LATE_MILLIS) {
+                    startWait()
+                    return
+                }
 
                 val now = traffic()
                 val isOver = SystemClock.uptimeMillis() >= waitEndsAt
@@ -499,6 +508,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         const val REPLY_MILLIS = 10_000L
         const val UNCOUNTED_REPLY_MILLIS = 30_000L
         const val MAX_REPLY_MILLIS = 160_000L
+        const val LATE_MILLIS = 2_000L
         const val STEP_RECEIVED = 16 * 1024L
         const val STEP_SENT = 32 * 1024L
         const val WAIT_RECEIVED = 32 * 1024L

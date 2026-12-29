@@ -27,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkInfo
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 import java.time.Duration
@@ -618,6 +619,36 @@ class DeadConnectionTest {
         app.assertStaysStopped(sockets = 2)
     }
 
+    // The phone runs nothing for a while, and then looks at the wait before the socket's thread has read the reply.
+    @Test
+    fun aStallOfTheWholePhoneDoesNotDropTheConnection() {
+        val app = syncedApp()
+        val socket = server.socket
+        app.sendHeartbeat()
+
+        stall(seconds = 60)
+
+        assertTrue("kept", !socket.isClosed)
+        answerHeartbeat()
+        pass(seconds = 60)
+        assertTrue("kept", !socket.isClosed)
+    }
+
+    @Test
+    fun aConnectionThatDiedDuringAStallIsStillDropped() {
+        val app = syncedApp()
+        val socket = server.socket
+        app.sendHeartbeat()
+        socket.die()
+
+        stall(seconds = 60)
+        pass(seconds = 11)
+
+        assertTrue(socket.isClosed)
+        app.awaitChannels(sockets = 2)
+        app.assertSendsAndReceives()
+    }
+
     // As when BackgroundWrites holds a change back: Simperium doesn't see it, and sends no other heartbeat.
     @Test
     fun aMessageThatSimperiumNeverSeesDoesNotEndTheWait() {
@@ -881,6 +912,12 @@ class DeadConnectionTest {
     }.also { assertEquals(sockets, server.socketCount) }
 
     private fun pass(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+    // The clock moves on with nothing run, and what is then overdue runs late.
+    private fun stall(seconds: Long) {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(seconds))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     // The shadow takes the active network's id from the type of its info.
     private fun becomeDefault(network: Int) {

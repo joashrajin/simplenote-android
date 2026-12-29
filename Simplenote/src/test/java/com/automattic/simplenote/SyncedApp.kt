@@ -217,9 +217,12 @@ class SyncedApp(
      * that was answered again five seconds later.
      */
     fun awaitSleep(bucket: String) {
-        val thread = ReflectionHelpers.getField<Thread>(processor(bucket), "mThread")
+        val processor = processor(bucket)
         val deadline = System.currentTimeMillis() + 10_000
-        while (thread.state != Thread.State.WAITING && System.currentTimeMillis() < deadline) Thread.sleep(1)
+        // Simperium can still be about to start the thread.
+        fun isAsleep() =
+            ReflectionHelpers.getField<Thread?>(processor, "mThread")?.state == Thread.State.WAITING
+        while (!isAsleep() && System.currentTimeMillis() < deadline) Thread.sleep(1)
     }
 
     /** Does what each bucket's thread does with the changes that wait to be sent. */

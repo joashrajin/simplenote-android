@@ -97,6 +97,7 @@ class FullStorageSyncTest {
     @Test
     fun aChangeThatCannotBeQueuedForRoomIsSentOnceThereIsRoom() {
         startWithSyncedNote()
+        app.awaitSleep("note")
         app.disconnect()
         save("first")
         app.waitUntil("the first save is queued") { app.queuedChanges("note").size == 1 }
@@ -583,6 +584,7 @@ class FullStorageSyncTest {
     private fun clashWithNoRoom(kept: String, touchCopy: (String) -> Unit) {
         val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
         startWithSyncedNote("Title\nbuy milk today")
+        app.awaitSleep("note")
         app.disconnect()
         save("Title\nbuy bread today")
         app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }
@@ -691,6 +693,7 @@ class FullStorageSyncTest {
     @Test
     fun aClashCopyIsNotStoredWithoutItsSyncedCopy() {
         startWithSyncedNote("Title\nbuy milk today")
+        app.awaitSleep("note")
         app.disconnect()
         save("Title\nbuy bread today")
         app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }

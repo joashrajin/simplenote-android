@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.os.Handler
+import android.os.Looper
 import com.automattic.simplenote.networking.Traffic
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
@@ -57,7 +59,11 @@ class FakeSimperiumServer : ConnectionProvider {
             onThread { listener.onDisconnect(null) }
         }
 
-        override fun send(message: String) = onThread {
+        override fun send(message: String) {
+            if (postsSends) Handler(Looper.getMainLooper()).post { arrive(message) } else arrive(message)
+        }
+
+        private fun arrive(message: String) = onThread {
             if (isDead) return@onThread
             requests.add(message)
             if (holdsChanges && message.substringAfter(":").startsWith("c:")) {
@@ -134,6 +140,10 @@ class FakeSimperiumServer : ConnectionProvider {
     /** Sends what one socket changes to the account's other sockets at once. */
     @Volatile
     var pushesChanges = false
+
+    /** Posts what is sent to the main thread before it leaves, as the real socket does. */
+    @Volatile
+    var postsSends = false
 
     /** Sends a heartbeat back, as the real server does. */
     @Volatile

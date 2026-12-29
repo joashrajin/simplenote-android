@@ -649,6 +649,52 @@ class DeadConnectionTest {
         app.assertSendsAndReceives()
     }
 
+    @Test
+    fun aStallThatEndsJustAfterTheWaitDoesNotDropTheConnection() {
+        val app = syncedApp()
+        val socket = server.socket
+        app.sendHeartbeat()
+
+        stall(seconds = 11)
+
+        assertTrue("kept", !socket.isClosed)
+        answerHeartbeat()
+        pass(seconds = 60)
+        assertTrue("kept", !socket.isClosed)
+    }
+
+    // The real socket posts what it sends to the main thread, so a blocked one holds the heartbeat back as well.
+    @Test
+    fun aHeartbeatThatABlockedMainThreadHeldBackCanStillBeAnswered() {
+        val app = syncedApp()
+        val socket = server.socket
+        server.postsSends = true
+        app.sendHeartbeat()
+
+        stall(seconds = 11)
+
+        assertTrue("kept", !socket.isClosed)
+        app.waitUntil("the heartbeat has left") { server.await { server.requests.any { it.startsWith("h:") } } }
+        answerHeartbeat()
+        pass(seconds = 60)
+        assertTrue("kept", !socket.isClosed)
+    }
+
+    @Test
+    fun aSecondStallDoesNotMakeTheWaitStartAgain() {
+        val app = syncedApp()
+        val socket = server.socket
+        app.sendHeartbeat()
+        socket.die()
+
+        stall(seconds = 60)
+        stall(seconds = 60)
+
+        assertTrue(socket.isClosed)
+        app.awaitChannels(sockets = 2)
+        app.assertSendsAndReceives()
+    }
+
     // As when BackgroundWrites holds a change back: Simperium doesn't see it, and sends no other heartbeat.
     @Test
     fun aMessageThatSimperiumNeverSeesDoesNotEndTheWait() {
@@ -722,6 +768,7 @@ class DeadConnectionTest {
             app.sendHeartbeat()
             val socket = server.socket
             transfer(limit)
+            pass(seconds = 1)
             assertTrue("dropped after $limit seconds", socket.isClosed)
             app.awaitChannels(sockets = dropped + 2)
             RobolectricTestSync.awaitQuiet()

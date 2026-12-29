@@ -264,7 +264,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         private var heartbeatSentAt: Long? = null
         private var limitMillis = 0L
         private var waitEndsAt = 0L
-        private var stepDueAt = 0L
+        private var isLastCheck = false
 
         // When the heartbeat was sent, or a message has come since.
         private var silentSince = 0L
@@ -414,6 +414,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         }
 
         private fun startWait() {
+            isLastCheck = false
             trafficAtStart = traffic()
             trafficBefore = trafficAtStart
             // Without the bytes, a large message on a slow line can't be told from a lost connection.
@@ -424,21 +425,13 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
 
         // In steps of the shortest wait, in each of which the transfer has to go on.
         private fun scheduleWaitStep() {
-            val delayMillis = minOf(REPLY_MILLIS, waitEndsAt - SystemClock.uptimeMillis())
-            stepDueAt = SystemClock.uptimeMillis() + delayMillis
             handler.removeCallbacks(unanswered)
-            handler.postDelayed(unanswered, delayMillis)
+            handler.postDelayed(unanswered, minOf(REPLY_MILLIS, waitEndsAt - SystemClock.uptimeMillis()))
         }
 
         private fun onWaitStep() {
             synchronized(this) {
                 if (this !== current || heartbeatSentAt == null || isDelivering || !isWanted()) return
-
-                // Run this late, the whole app stood still. The reply may be there, for the socket's thread to read.
-                if (SystemClock.uptimeMillis() - stepDueAt > LATE_MILLIS) {
-                    startWait()
-                    return
-                }
 
                 val now = traffic()
                 val isOver = SystemClock.uptimeMillis() >= waitEndsAt
@@ -452,6 +445,13 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
                 trafficBefore = now
                 if (!isOver) {
                     scheduleWaitStep()
+                    return
+                }
+                // The reply can be there and not read yet, as the socket's thread may have stood still. Or the
+                // heartbeat only just left, from a main thread that was busy. So one more look, a moment later.
+                if (!isLastCheck) {
+                    isLastCheck = true
+                    handler.postDelayed(unanswered, LAST_CHECK_MILLIS)
                     return
                 }
                 // A connection that is only slow gets longer the next time, so that it isn't dropped again and again.
@@ -508,7 +508,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         const val REPLY_MILLIS = 10_000L
         const val UNCOUNTED_REPLY_MILLIS = 30_000L
         const val MAX_REPLY_MILLIS = 160_000L
-        const val LATE_MILLIS = 2_000L
+        const val LAST_CHECK_MILLIS = 1_000L
         const val STEP_RECEIVED = 16 * 1024L
         const val STEP_SENT = 32 * 1024L
         const val WAIT_RECEIVED = 32 * 1024L

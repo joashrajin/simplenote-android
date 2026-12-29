@@ -2,6 +2,9 @@ package com.simperium.android
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import androidx.annotation.VisibleForTesting
+import com.automattic.simplenote.networking.Traffic
+import com.automattic.simplenote.networking.WatchedWebSocketManager
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.Channel
@@ -18,6 +21,14 @@ class GuardedAndroidClient(
 ) : AndroidClient(context) {
     private val restoredKeys = ConcurrentHashMap<String, Set<String>>()
 
+    /** What opens the sockets instead of Simperium's own, from before the buckets are built. */
+    @VisibleForTesting
+    var sockets: ConnectionProvider? = null
+
+    /** Counts what the app transfers, from before the buckets are built. */
+    @VisibleForTesting
+    var traffic: () -> Traffic? = Traffic::own
+
     /** Where the buckets are stored. */
     val database: SQLiteDatabase get() = mDatabase
 
@@ -27,14 +38,16 @@ class GuardedAndroidClient(
     override fun buildStorageProvider(): PersistentStore =
         super.buildStorageProvider().also { DatabaseMaintenance.stubIndexesIfEmpty(mDatabase) }
 
-    // As in AndroidClient, apart from the guards.
-    override fun buildChannelProvider(appId: String?) = WebSocketManager(
+    // As in AndroidClient, apart from the guards and a manager that gets a lost connection back.
+    override fun buildChannelProvider(appId: String?): WebSocketManager = WatchedWebSocketManager(
         mExecutor,
         appId,
         mSessionId,
         guardQueue(ResettableQueue()),
-        guardSockets(AsyncWebSocketProvider(appId, mSessionId, mHttpClient)),
+        sockets ?: AsyncWebSocketProvider(appId, mSessionId, mHttpClient),
+        guardSockets,
         mContext,
+        traffic,
     )
 
     private inner class ResettableQueue : QueueSerializer(mDatabase) {

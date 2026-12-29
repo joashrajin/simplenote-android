@@ -946,15 +946,15 @@ class NoteEditorFragment :
 
     /** An update passes where the text was, and only a load goes to the saved position. */
     private fun setScroll(keptScroll: Int? = null) {
-        // A saved position is one in the whole text, which isn't shown.
-        if (isTextTooLongToEdit) {
+        // A saved position is one in the whole text, which only the Preview shows.
+        if (isTextTooLongToEdit && !isTabletMarkdownVisible()) {
             mScrollKeeper?.cancel()
             mScrollView?.scrollTo(0, 0)
             return
         }
 
         // If a note was loaded with search matches, scroll to the first match in the editor
-        if (mMatchOffsets != null) {
+        if (mMatchOffsets != null && !isTextTooLongToEdit) {
             if (!isAdded) {
                 return
             }

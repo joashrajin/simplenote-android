@@ -138,6 +138,22 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var answersHeartbeats = false
 
+    /** What the next connects fail with, instead of opening a socket. */
+    @Volatile
+    var connectFailure: Exception? = null
+
+    /** How many connects [connectFailure] has failed. */
+    @Volatile
+    var failedConnects = 0
+        private set
+
+    /** Keeps the next connects without an answer, as when nothing comes back from the server. */
+    @Volatile
+    var hangsConnects = false
+
+    /** The connects that [hangsConnects] kept. */
+    val hungConnects = CopyOnWriteArrayList<ConnectionListener>()
+
     private val sockets = CopyOnWriteArrayList<Socket>()
 
     /** What clients sent. */
@@ -171,9 +187,26 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var onChannelStarted: (bucket: String) -> Unit = {}
 
+    /** Opens a socket, late, for the first connect that [hangsConnects] kept. */
+    fun openHungConnect() = await {
+        val hung = Socket(hungConnects.removeAt(0))
+        sockets.add(hung)
+        hung.open()
+        hung
+    }
+
     override fun connect(listener: ConnectionListener) = onThread {
         // A channel only notes that it has to start on connecting after it has asked for the socket.
         Thread.sleep(CONNECT_MILLIS)
+        connectFailure?.let {
+            failedConnects++
+            listener.onError(it)
+            return@onThread
+        }
+        if (hangsConnects) {
+            hungConnects.add(listener)
+            return@onThread
+        }
         socket = Socket(listener)
         sockets.add(socket)
         socketCount++

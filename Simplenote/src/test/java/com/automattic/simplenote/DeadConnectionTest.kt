@@ -22,15 +22,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.util.ReflectionHelpers
+import java.io.IOException
 import java.time.Duration
 import java.util.Timer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeoutException
 import kotlin.concurrent.schedule
 
 /**
- * A connection can be gone without the socket saying so. Over Simperium's own client, sockets, channels and database,
- * with a fake server.
+ * A connection can be gone without the socket saying so, and a connect can fail in a way that Simperium does not try
+ * again. Over Simperium's own client, sockets, channels and database, with a fake server.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -231,6 +233,70 @@ class DeadConnectionTest {
         setNetwork(online)
         app.reconnect()
         app.awaitChannels(sockets = 2)
+    }
+
+    @Test
+    fun aConnectThatTimesOutIsTriedAgain() {
+        val app = syncedApp()
+        server.connectFailure = TimeoutException()
+        server.await { server.socket.disconnect() }
+        app.waitUntil("the connect has failed") { server.failedConnects == 1 }
+
+        server.connectFailure = null
+
+        app.awaitChannels(sockets = 2)
+    }
+
+    @Test
+    fun aServerThatKeepsRefusingIsAskedLessOften() {
+        val app = syncedApp()
+        server.connectFailure = Exception("Unable to complete websocket handshake")
+        server.await { server.socket.disconnect() }
+        app.waitUntil("two connects have failed") { server.failedConnects == 2 }
+
+        // Longer than Simperium's retry delay, which runs in real time. The wait of its own runs on the looper's clock.
+        RobolectricTestSync.awaitQuiet(PAST_RETRY_DELAY)
+        assertEquals("held back", 2, server.failedConnects)
+
+        pass(seconds = 3)
+        app.waitUntil("the third connect has failed") { server.failedConnects == 3 }
+        server.connectFailure = null
+        pass(seconds = 6)
+        app.awaitChannels(sockets = 2)
+    }
+
+    @Test
+    fun aStoppedSimperiumStopsTryingToConnect() {
+        val app = syncedApp()
+        server.connectFailure = IOException("refused")
+        server.await { server.socket.disconnect() }
+        app.waitUntil("a connect has failed") { server.failedConnects == 1 }
+
+        app.buckets.values.forEach { it.stop() }
+        RobolectricTestSync.awaitQuiet(PAST_RETRY_DELAY)
+
+        assertEquals(1, server.failedConnects)
+        server.connectFailure = null
+        app.start()
+        app.awaitChannels(sockets = 2)
+    }
+
+    @Test
+    fun aStopGivesUpTheConnectOnItsWay() {
+        val app = syncedApp()
+        server.hangsConnects = true
+        server.await { server.socket.disconnect() }
+        app.waitUntil("a connect hangs") { server.hungConnects.size == 1 }
+        app.buckets.values.forEach { it.stop() }
+        server.hangsConnects = false
+
+        app.start()
+        app.awaitChannels(sockets = 2)
+
+        val late = server.openHungConnect()
+        RobolectricTestSync.awaitQuiet()
+        assertTrue("the late socket is closed", late.isClosed)
+        app.writeAndSync()
     }
 
     // It can be on the socket's thread while the socket is given up on, and then finds Simperium's timer cancelled.

@@ -543,8 +543,7 @@ class NoteWriteQueue private constructor(
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
         val taken = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
-        // [onSyncObject] takes a waiting save over the change.
-        if (synchronized(lock) { waitingSave(note.simperiumKey) } != null) return
+        if (synchronized(lock) { isLeftToCarryOver(note) }) return
         val unstored = newest(note.simperiumKey)
         val local = unstored ?: note
         val ownSource = arriving.get()?.takeIf { it.note === note }?.ownSource
@@ -554,6 +553,8 @@ class NoteWriteQueue private constructor(
 
         if (unstored != null || changeThreadWrites == null) {
             local.save()
+            // An earlier save can still be on its way to the row without what was merged in.
+            synchronized(lock) { writes[note.simperiumKey]?.isOvertaken = true }
         } else {
             // A save's write on the pool could land after the next change of this batch, and undo it.
             changeThreadWrites.store(bucket, local)
@@ -561,15 +562,24 @@ class NoteWriteQueue private constructor(
         }
     }
 
-    // Call with the lock held. The newest save, unless it found no room: that one is kept apart from a change.
+    // Call with the lock held. Whether [carryOver] will put the change that [note] now has into the newest save, which
+    // it does only for one made without it. A save that had failed by now is for [keepApartFromChange].
+    private fun isLeftToCarryOver(note: Note): Boolean {
+        val after = note.syncedGhost ?: return false
+        val pending = writes[note.simperiumKey]?.takeIf { note.simperiumKey !in failedKeys } ?: return false
+        return pending.handedOver.isOlderThan(after) && pending.newest?.isOlderThan(after) == true
+    }
+
+    // Call with the lock held. The newest save, unless it found no room.
     private fun waitingSave(key: String): Note? = writes[key]?.newest.takeIf { key !in failedKeys }
 
     // Has the newest save of the note take the change from [before] to [after], if it was made without it. A save the
-    // bucket has from before the change is overtaken either way, also one that was taken for stored.
+    // bucket has from before the change is overtaken either way, also one that was taken for stored. A save that fails
+    // as the change arrives takes it too, and is tried again with it.
     private fun carryOver(key: String, before: Ghost, after: Ghost) {
         while (true) {
             val (pending, save) = synchronized(lock) {
-                val pending = writes[key]?.takeIf { key !in failedKeys && it.handedOver.isOlderThan(after) } ?: return
+                val pending = writes[key]?.takeIf { it.handedOver.isOlderThan(after) } ?: return
                 pending to (pending.newest ?: pending.takenForStored ?: return)
             }
             // Without room for the synced copy, it was put back, and the server sends the change again.

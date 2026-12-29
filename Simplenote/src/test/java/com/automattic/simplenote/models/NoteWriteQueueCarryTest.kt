@@ -1,6 +1,7 @@
 package com.automattic.simplenote.models
 
 import android.app.Application
+import android.database.sqlite.SQLiteFullException
 import com.simperium.client.Bucket
 import com.simperium.client.Ghost
 import com.simperium.client.RemoteChange
@@ -10,6 +11,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -76,6 +78,84 @@ class NoteWriteQueueCarryTest {
         edit { content = "$content\nthree" }
         queue.onSaveObject(bucket, first)
         return runUnreported()
+    }
+
+    @Test
+    fun aSaveReadAfterTheSyncedCopyWasStoredGetsAChangeThatCannotBeApplied() {
+        leaveAnEditThatTheChangeCannotBeAppliedTo()
+        val tagsAsQueued = ArrayList<List<String>>()
+        // Simperium queues a stored save's change before it reports the save.
+        whenever(fixture.channel.queueLocalChange(KEY)).thenAnswer {
+            queue.onLocalQueueChange(bucket, setOf(KEY))
+            tagsAsQueued.add(stored().tags)
+            null
+        }
+        fixture.ghosts.afterSave = {
+            fixture.ghosts.afterSave = {}
+            edit { content = "one\ntwo\nthree" }
+        }
+
+        applyFromServer(2) { sameDeletionAndATag() }
+        finishChange()
+        pool.runAll()
+
+        assertEquals(listOf("remote"), stored().tags)
+        assertEquals("one\ntwo\nthree", stored().content)
+        assertEquals(List(tagsAsQueued.size) { listOf("remote") }, tagsAsQueued)
+    }
+
+    @Test
+    fun aSaveThatFailsBeforeTheChangeIsDoneStillGetsIt() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+
+        applyFromServer(2) { put("content", "zero\none") }
+        failTheNextSave()
+        finishChange()
+        makeRoomAndRetry()
+
+        assertEquals("zero\none\ntwo", stored().content)
+        assertEquals("notes", 1, fixture.store.rows.size)
+    }
+
+    @Test
+    fun aSaveThatFailsBeforeAChangeThatCannotBeAppliedIsDoneStillGetsIt() {
+        leaveAnEditThatTheChangeCannotBeAppliedTo()
+        edit { content = "one\ntwo\nthree" }
+
+        applyFromServer(2) { sameDeletionAndATag() }
+        failTheNextSave()
+        finishChange()
+        makeRoomAndRetry()
+
+        assertEquals(listOf("remote"), stored().tags)
+        assertEquals("one\ntwo\nthree", stored().content)
+        assertEquals("notes", 1, fixture.store.rows.size)
+    }
+
+    // The app can't apply a deletion again to a row that has made it.
+    private fun leaveAnEditThatTheChangeCannotBeAppliedTo() {
+        addNote("one\nmilk and bread\ntwo")
+        edit { content = "one\ntwo" }
+        pool.runAll()
+    }
+
+    private fun JSONObject.sameDeletionAndATag() {
+        put("content", "one\ntwo")
+        put("tags", list("remote"))
+    }
+
+    private fun failTheNextSave() {
+        writes.isFull = true
+        fixture.store.beforeSave = { throw SQLiteFullException("database or disk is full") }
+        pool.runNext()
+    }
+
+    private fun makeRoomAndRetry() {
+        writes.isFull = false
+        fixture.store.beforeSave = {}
+        bucket.retryFailedSaves()
+        pool.runAll()
     }
 
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)

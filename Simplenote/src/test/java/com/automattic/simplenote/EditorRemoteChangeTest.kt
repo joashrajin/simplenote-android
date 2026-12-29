@@ -587,6 +587,8 @@ class EditorRemoteChangeTest {
         app.type(" Mine.")
         app.activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, pin)
         app.waitUntil("the pin waits to be stored") { app.changesToEditor.heldCount > 0 }
+        // Until the typed text is stored, the pin takes it from memory and reads nothing for afterNextRead to see.
+        app.waitUntil("the pin will read the database") { app.notes.getUnstored(SyncedEditor.KEY) == null }
 
         // The autosave comes due between the pin reading the note and storing it.
         var isAutosaved = false
@@ -594,7 +596,8 @@ class EditorRemoteChangeTest {
             app.pane().saveNoteNow()
             isAutosaved = true
         }
-        app.changesToEditor.runHeld()
+        // Only the pin, which was held first, so that the read is its own.
+        app.changesToEditor.runNextHeld()
         assertTrue("the autosave came between", isAutosaved)
         app.settle()
 

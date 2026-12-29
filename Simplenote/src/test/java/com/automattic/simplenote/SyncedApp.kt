@@ -9,6 +9,7 @@ import com.simperium.Simperium
 import com.simperium.android.GuardedAndroidClient
 import com.simperium.android.QueueSerializer
 import com.simperium.android.WebSocketManager
+import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
@@ -45,14 +46,19 @@ class SyncedApp(
     /** Go between the guard and the stores, to fail their writes. */
     storeFault: (BucketStore<*>) -> BucketStore<*> = { it },
     ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
+    /** Goes between Simperium and everything that watches or guards its sockets. */
+    socketHook: (ConnectionProvider) -> ConnectionProvider = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
         GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
-            backgroundWrites.guardSockets(server)
+            socketHook(backgroundWrites.guardSockets(it))
         }
     } else {
-        GuardedAndroidClient(context, { it }) { server }
+        GuardedAndroidClient(context, { it }) { socketHook(it) }
+    }.also {
+        it.sockets = server
+        it.traffic = { server.traffic }
     }
     private lateinit var sockets: WebSocketManager
 
@@ -211,9 +217,12 @@ class SyncedApp(
      * that was answered again five seconds later.
      */
     fun awaitSleep(bucket: String) {
-        val thread = ReflectionHelpers.getField<Thread>(processor(bucket), "mThread")
+        val processor = processor(bucket)
         val deadline = System.currentTimeMillis() + 10_000
-        while (thread.state != Thread.State.WAITING && System.currentTimeMillis() < deadline) Thread.sleep(1)
+        // Simperium can still be about to start the thread.
+        fun isAsleep() =
+            ReflectionHelpers.getField<Thread?>(processor, "mThread")?.state == Thread.State.WAITING
+        while (!isAsleep() && System.currentTimeMillis() < deadline) Thread.sleep(1)
     }
 
     /** Does what each bucket's thread does with the changes that wait to be sent. */

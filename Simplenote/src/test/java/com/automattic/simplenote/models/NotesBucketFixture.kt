@@ -39,6 +39,8 @@ class NotesBucketFixture(
     backgroundWrites: BackgroundWrites = BackgroundWrites(),
     /** Goes between the guard of the store of notes and the store, to fail its writes. */
     storeFault: (BucketStore<Note>) -> BucketStore<Note> = { it },
+    /** What the write queue is given for the writes it makes itself. It has none without this. */
+    changeThreadWrites: ChangeThreadWrites? = null,
 ) {
     val pool = HeldPool()
     val store = NoteStore()
@@ -78,7 +80,7 @@ class NotesBucketFixture(
         whenever(simperium.bucket(any<Tag.Schema>())).thenReturn(mock<Bucket<Tag>>())
         whenever(simperium.bucket(any<Preferences.Schema>())).thenReturn(mock<Bucket<Preferences>>())
         whenever(simperium.bucket(any<Account.Schema>())).thenReturn(mock<Bucket<Account>>())
-        bucket = SimperiumBuckets(context, simperium).notes
+        bucket = SimperiumBuckets(context, simperium, changeThreadWrites = changeThreadWrites).notes
     }
 
     /** A note stored and synced as [content] before the test starts. */

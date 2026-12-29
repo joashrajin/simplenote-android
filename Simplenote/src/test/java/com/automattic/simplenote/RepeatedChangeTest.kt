@@ -148,6 +148,7 @@ class RepeatedChangeTest {
     @Test
     fun sendsADeletionThatWaitedWhileAChangeCameTwice() {
         startWithTheNote()
+        app.awaitSleep("note")
         app.disconnect()
         note().get(KEY).delete()
         app.waitUntil("the note is deleted") { app.content(KEY) == null && app.queuedChanges("note").size == 1 }
@@ -166,6 +167,7 @@ class RepeatedChangeTest {
     @Test
     fun keepsANoteMadeAgainElsewhereWhileItsDeletionWaited() {
         startWithTheNote()
+        app.awaitSleep("note")
         app.disconnect()
         note().get(KEY).delete()
         app.waitUntil("the note is deleted") { app.content(KEY) == null && app.queuedChanges("note").size == 1 }
@@ -428,6 +430,7 @@ class RepeatedChangeTest {
     @Test
     fun keepsANoteMadeAgainAfterItsQueuedDeletionWasSent() {
         startWithTheNote()
+        app.awaitSleep("note")
         app.disconnect()
         note().get(KEY).delete()
         app.waitUntil("the note is deleted") { app.content(KEY) == null && app.queuedChanges("note").size == 1 }
@@ -1071,11 +1074,15 @@ class RepeatedChangeTest {
     @Test
     fun storesANoteThatIsMadeAgainAfterItsDeletion() {
         addAndChangeTwice()
+        app.awaitSleep("note")
         push(server.await { server.change(server.account(ACCOUNT), "note", KEY, null) })
-        app.waitUntil("the note is deleted") { app.content(KEY) == null }
+        // The synced copy goes first. A row that is deleted later would take the note that is made again with it.
+        app.waitUntil("the note is deleted") { !hasRow() }
+        app.awaitSleep("note")
 
         push(elsewhere(START).single())
         app.waitUntil("the note is made again") { copy() == 1 to START && app.content(KEY) == START }
+        app.awaitSleep("note")
         push(elsewhere(THEIRS).single())
 
         assertSynced(2, THEIRS)
@@ -1115,6 +1122,7 @@ class RepeatedChangeTest {
         startWithTheNote()
         val add = server.await { JSONObject(server.account(ACCOUNT).changesOf("note").first().toString()) }
         val (first, second) = elsewhere(THEIRS, THEIRS_TOO)
+        app.awaitSleep("note")
         push(first, second)
         waitUntilApplied(second)
 
@@ -1321,6 +1329,7 @@ class RepeatedChangeTest {
         waitForRequest("\"name\":\"note\"")
         app.waitUntil("the index is in") { note().hasChangeVersion() }
         val (first) = elsewhere(START)
+        app.awaitSleep("note")
         push(first)
         app.waitUntil("the note arrives") { copy() == 1 to START && app.content(KEY) == START }
         server.requests.clear()
@@ -1433,6 +1442,10 @@ class RepeatedChangeTest {
     // The change version is stored once the row is, which is after the synced copy.
     private fun waitUntilApplied(change: JSONObject) =
         app.waitUntil("the change is applied") { note().changeVersion == change.getString("cv") }
+
+    private fun hasRow(): Boolean = app.database
+        .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf("note", KEY))
+        .use { it.moveToFirst() }
 
     private fun serverNote(): Pair<Int, String>? = server.await {
         server.account(ACCOUNT).entitiesOf("note")[KEY]?.let { it.version to it.data.getString("content") }

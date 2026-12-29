@@ -876,20 +876,24 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             override fun delete(note: T) = writeUnlessLoggedOut({ endLocalChange(note) }) {
                 val delete = { store.delete(note) }
+                var isKept = false
 
                 // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
                 if (isServerWrite()) {
                     // Simperium's change thread goes on meanwhile, and can have added the same key again.
                     storedFromServer(name) {
-                        synchronized(rowStoredAt) { if (!isStoredSinceHandedOver(name, note.simperiumKey)) delete() }
+                        synchronized(rowStoredAt) {
+                            isKept = isStoredSinceHandedOver(name, note.simperiumKey)
+                            if (!isKept) delete()
+                        }
                     }
                 } else if (!wroteWithRoom(delete) && note is Note && hasRow(name, note.simperiumKey)) {
                     // The row is deleted before its indexes, which alone can find no room.
                     note.onDeleteFailed()
                 }
                 // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
-                // of room.
-                if (note is Note) deletedByServer.remove(note.simperiumKey)
+                // of room. A row that was added again can have the mark of a later delete.
+                if (note is Note && !isKept) deletedByServer.remove(note.simperiumKey)
             }
         }
 
@@ -929,6 +933,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             synchronized(rowStoredAt) {
                 write()
                 rowStoredAt[name to key] = ++rowStores
+                // A note that was deleted is back.
+                if (name == Note.BUCKET_NAME) deletedByServer.remove(key)
             }
         } else {
             write()

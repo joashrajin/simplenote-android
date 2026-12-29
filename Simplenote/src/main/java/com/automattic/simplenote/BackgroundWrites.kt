@@ -5,10 +5,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
-import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
@@ -768,9 +768,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             ghostVersion(asked.bucketName, asked.key) < asked.copyVersion
 
     /**
-     * Puts back what Simperium took off its queue when it couldn't apply the change that [asked] is for, as far as there
-     * is still something to send. A deletion made since goes out by itself, with nothing after it, and one that was
-     * dropped isn't for a note that [isMadeAgain] under its key.
+     * Puts back what Simperium took off its queue when it couldn't apply the change that [asked] is for, as far as
+     * there is still something to send. A deletion made since goes out by itself, with nothing after it, and one that
+     * was dropped isn't for a note that [isMadeAgain] under its key.
      */
     private fun queueAgain(asked: Rejected, isMadeAgain: Boolean) {
         val bucketName = asked.bucketName
@@ -904,11 +904,34 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (isLeftOut(name, key)) return
         if (isChangeThreadOf(name) && addLeftOut.get() == key) return addLeftOut.remove()
 
-        save()
         val answer = answering.get()?.takeIf { it.isFor(name, key) }
-        if (answer != null || isChangeThreadOf(name)) unwrittenRows?.remove(name, key)
+        if (answer != null || isChangeThreadOf(name)) {
+            inOneCommit({ unwrittenRows?.remove(name, key) }, save)
+        } else {
+            save()
+        }
         if (copyStored.get() == key) copyStored.remove()
         answer?.let { storeCopyOfMergedRow(bucket, it) }
+    }
+
+    // Writes [record] in the commit of [write], so that it costs no flush of its own. If the two can't be written
+    // together, [write] goes alone, and then [record], which only logs a failure.
+    private fun inOneCommit(record: () -> Unit, write: () -> Unit) {
+        val database = database ?: return write()
+
+        try {
+            database.beginTransaction()
+            try {
+                write()
+                record()
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        } catch (_: SQLiteException) {
+            write()
+            record()
+        }
     }
 
     private fun isChangeThreadOf(bucketName: String) = Thread.currentThread().name == CHANGE_THREAD_PREFIX + bucketName
@@ -1002,8 +1025,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     val name = bucket?.name.orEmpty()
                     if (isLeftOut(name, ghost.simperiumKey)) return@writeUnlessLoggedOut
 
-                    noteUnwrittenRow(name, ghost)
-                    if (storedFromServer(name) { ghosts.saveGhost(bucket, ghost) }) {
+                    val save = { ghosts.saveGhost(bucket, ghost) }
+                    if (storedFromServer(name) { inOneCommit({ noteUnwrittenRow(name, ghost) }, save) }) {
                         // An earlier one can't arrive again.
                         ownChanges[name to ghost.simperiumKey]?.keys?.removeAll { it < ghost.version }
                     }

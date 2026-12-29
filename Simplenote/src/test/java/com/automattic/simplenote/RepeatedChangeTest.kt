@@ -294,23 +294,11 @@ class RepeatedChangeTest {
 
     @Test
     fun takesTheVersionWhenTheProcessThatStoredItsCopyIsGone() {
-        var isFatal = false
-        ghostFault = { ghosts ->
-            object : GhostStorageProvider by ghosts {
-                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
-                    ghosts.saveGhost(bucket, ghost)
-                    if (isFatal && bucket?.name == "note") {
-                        isFatal = false
-                        throw Error("the process ends between the synced copy and the row")
-                    }
-                }
-            }
-        }
         startWithTheNote()
         val handler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, _ -> }
         try {
-            isFatal = true
+            betweenCopyAndRow(2) { throw Error("the process ends between the synced copy and the row") }
             val (first) = elsewhere(THEIRS)
             push(first)
             app.waitUntil("the copy is stored") { copy() == 2 to THEIRS }
@@ -805,21 +793,12 @@ class RepeatedChangeTest {
     @Test
     fun takesNoVersionWhileAChangeHasStoredItsCopyAndNotItsRow() {
         val resume = CountDownLatch(1)
-        val isHeld = AtomicBoolean()
         val isBetween = AtomicBoolean()
-        ghostFault = { ghosts ->
-            object : GhostStorageProvider by ghosts {
-                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
-                    ghosts.saveGhost(bucket, ghost)
-                    if (isHeld.compareAndSet(true, false)) {
-                        isBetween.set(true)
-                        resume.await(10, TimeUnit.SECONDS)
-                    }
-                }
-            }
-        }
         val (release, first, second) = holdTheTaskOfANewerVersion()
-        isHeld.set(true)
+        betweenCopyAndRow(3) {
+            isBetween.set(true)
+            resume.await(10, TimeUnit.SECONDS)
+        }
         push(together(first, second))
         app.waitUntil("the copy is stored") { isBetween.get() }
 
@@ -859,26 +838,18 @@ class RepeatedChangeTest {
 
     @Test
     fun repairsARowThatAProcessLeftBehindItsSyncedCopy() {
-        val isStuck = AtomicBoolean()
         val stored = CountDownLatch(1)
         val end = CountDownLatch(1)
-        ghostFault = { ghosts ->
-            object : GhostStorageProvider by ghosts {
-                override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
-                    ghosts.saveGhost(bucket, ghost)
-                    if (bucket?.name == "note" && ghost.version == 2 && isStuck.compareAndSet(false, true)) {
-                        stored.countDown()
-                        end.await(30, TimeUnit.SECONDS)
-                    }
-                }
-            }
-        }
         startWithTheNote()
+        betweenCopyAndRow(2) {
+            stored.countDown()
+            end.await(30, TimeUnit.SECONDS)
+        }
         val (first) = elsewhere(THEIRS)
         push(first)
         assertTrue("the copy is stored", stored.await(10, TimeUnit.SECONDS))
         killWithItsChangeThread()
-        assertEquals("the row is behind", START, app.content(KEY))
+        assertEquals("the row is behind", (2 to THEIRS) to START, copy() to app.content(KEY))
 
         app = newApp()
         app.start()
@@ -1325,6 +1296,25 @@ class RepeatedChangeTest {
         },
     )
 
+    @Test
+    fun storesTheCopyAndRowWhenTheirRecordCannotBeWritten() = storesAChangeWhenItsRecordIsRefused("INSERT")
+
+    @Test
+    fun storesTheRowWhenItsRecordCannotBeRemoved() = storesAChangeWhenItsRecordIsRefused("DELETE")
+
+    // The refusal rolls back the transaction that it is in, as a full disk can.
+    private fun storesAChangeWhenItsRecordIsRefused(write: String) {
+        startWithTheNote()
+        createRecord()
+        app.execSql("CREATE TRIGGER t BEFORE $write ON unwritten_rows BEGIN SELECT RAISE(ROLLBACK, 'refused'); END")
+        val (first) = elsewhere(THEIRS)
+
+        push(first)
+        waitUntilApplied(first)
+
+        assertEquals("synced copy, row", (2 to THEIRS) to THEIRS, copy() to app.content(KEY))
+    }
+
     private fun startWithTheNote() {
         app = newApp()
         app.logIn(ACCOUNT)
@@ -1334,6 +1324,24 @@ class RepeatedChangeTest {
         push(first)
         app.waitUntil("the note arrives") { copy() == 1 to START && app.content(KEY) == START }
         server.requests.clear()
+    }
+
+    // Simperium looks in this map for the note that it hands to the app, once the synced copy at [version] is stored
+    // and before it writes the row. A transaction is open during either write, which every other read would wait for.
+    @Suppress("UNCHECKED_CAST")
+    private fun betweenCopyAndRow(version: Int, action: () -> Unit) {
+        val bucket = note()
+        val backups = ReflectionHelpers.getField<MutableMap<String, Any>>(bucket, "mBackupStore")
+        val isArmed = AtomicBoolean(true)
+        val watched = object : MutableMap<String, Any> by backups {
+            override fun get(key: String): Any? {
+                val isChangeThread = Thread.currentThread().name == "simperium.processor.note"
+                if (isChangeThread && copy()?.first == version && isArmed.compareAndSet(true, false)) action()
+
+                return backups[key]
+            }
+        }
+        ReflectionHelpers.setField(bucket, "mBackupStore", watched)
     }
 
     // The interrupted wait of a change thread that a test holds ends the thread where it stands, as a process would.
@@ -1347,11 +1355,13 @@ class RepeatedChangeTest {
         }
     }
 
+    private fun createRecord() = app.execSql(
+        "CREATE TABLE IF NOT EXISTS unwritten_rows " +
+            "(bucket TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (bucket, key))",
+    )
+
     private fun mark(version: Int) {
-        app.execSql(
-            "CREATE TABLE IF NOT EXISTS unwritten_rows " +
-                "(bucket TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (bucket, key))",
-        )
+        createRecord()
         app.execSql("INSERT OR REPLACE INTO unwritten_rows VALUES ('note', '$KEY', $version)")
     }
 

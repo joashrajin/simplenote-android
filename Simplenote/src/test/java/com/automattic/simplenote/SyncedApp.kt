@@ -31,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 
 /**
@@ -158,6 +159,21 @@ class SyncedApp(
     fun reconnect() = sockets.connect()
 
     fun resendUnanswered() = backgroundWrites.resendUnanswered()
+
+    /** Keeps Simperium's pool from starting what it is handed. Each permit released frees one of its threads. */
+    fun holdPool(): Semaphore {
+        val threads = Semaphore(0)
+        repeat(pool.corePoolSize) {
+            pool.execute {
+                try {
+                    threads.acquire()
+                } catch (_: InterruptedException) {
+                    // [kill] ends the pool.
+                }
+            }
+        }
+        return threads
+    }
 
     /** Ends the threads. What they had stored stays. */
     fun kill() {

@@ -1099,6 +1099,7 @@ class NoteEditorFragment :
 
         val note = readSettingsChangedElsewhere(openNote)
         updateSheets()
+        refreshLongLineNotice()
 
         if (note.isMarkdownEnabled != mIsMarkdownEnabled) {
             mIsMarkdownEnabled = note.isMarkdownEnabled
@@ -2411,6 +2412,12 @@ class NoteEditorFragment :
             activity?.invalidateOptionsMenu()
             notifyEditorContentChangedForFind()
         }
+    }
+
+    // What the notice offers is as the note was when it was shown, and it can have been trashed or restored since.
+    private fun refreshLongLineNotice() {
+        val heldText = mContentEditText?.heldText ?: return
+        mLongLineNote?.let { showStartOfHeldText(it, heldText) }
     }
 
     private fun showStartOfHeldText(longLineNote: ComposeView, heldText: String) {

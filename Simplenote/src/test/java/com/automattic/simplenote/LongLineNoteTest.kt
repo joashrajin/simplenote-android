@@ -379,6 +379,30 @@ class LongLineNoteTest {
         assertEquals(EDITABLE_NOTE, sharedIntent().getStringExtra(Intent.EXTRA_TEXT))
     }
 
+    @Test
+    fun theNoticeOffersShareAsTheNoteIsAfterBeingTrashedOrRestoredElsewhere() {
+        app.open(NOTE)
+        compose.waitForIdle()
+        val share = app.application.getString(R.string.share)
+
+        listOf(true, false).forEach { isTrashed ->
+            app.controller.pause()
+            // As after any save then, a paused editor hears of no more changes.
+            app.pane().onNoteSaved(app.notes.get(SyncedEditor.KEY))
+            app.changeNoteElsewhere({ it.put("deleted", isTrashed) })
+            app.waitUntilReceived()
+            app.settle()
+            app.controller.resume()
+            app.settle()
+            compose.waitForIdle()
+
+            val button = compose.onNodeWithText(share)
+            if (isTrashed) button.assertDoesNotExist() else button.assertExists()
+        }
+
+        assertEverywhere(NOTE)
+    }
+
     private fun share(text: String) = ReflectionHelpers.callInstanceMethod<Unit>(
         app.pane(),
         "showShare",

@@ -12,6 +12,7 @@ class LongLinesTest {
 
     @Test
     fun aRunAsLongAsTheLimitIsLaidOut() {
+        assertFalse(isTooLong("a".repeat(max - 1)))
         assertFalse(isTooLong("a".repeat(max)))
         assertTrue(isTooLong("a".repeat(max + 1)))
     }
@@ -71,7 +72,7 @@ class LongLinesTest {
 
     @Test
     fun theStartOfALongTextSaysThatItGoesOn() {
-        assertEquals("a".repeat(5_000) + "…", LongLines.startOf("a".repeat(40_000)))
+        assertEquals("a".repeat(5_000) + "…", LongLines.startOf("a".repeat(max + 1)))
     }
 
     @Test

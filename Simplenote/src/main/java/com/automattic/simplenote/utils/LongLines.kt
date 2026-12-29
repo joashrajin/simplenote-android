@@ -6,8 +6,11 @@ package com.automattic.simplenote.utils
  * to 5000 of them. For one run of 616,000 characters that is gigabytes of memory, and the system ends the app.
  */
 object LongLines {
-    /** About 800 lines on a phone, with at worst about 50 MB of cached copies. */
-    const val MAX_RUN_LENGTH = 32_000
+    /**
+     * Chosen by what version 2.40 can still open, so that no note loses being edited: on a 3 GB emulator a run of this
+     * length opens and scrolls at a peak of some 800 MB and is slow to type in, and at 160,000 the app stops responding.
+     */
+    const val MAX_RUN_LENGTH = 120_000
 
     /** How much of a text too long to lay out is shown: little enough to lay out whatever is in it. */
     private const val START_LENGTH = 5_000

@@ -22,7 +22,6 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
@@ -96,6 +95,21 @@ class LongLineNoteTest {
 
         assertOnlyTheStartIsShown(NOTE)
         assertUnchanged(NOTE)
+    }
+
+    @Test
+    fun aNoteWithALineJustShortEnoughIsEditedAsUsual() {
+        app.open(EDITABLE_NOTE)
+        app.settle()
+
+        assertNull(app.editor().heldText)
+        assertEquals(EDITABLE_NOTE, app.editor().text.toString())
+        assertUnchanged(EDITABLE_NOTE)
+
+        app.type(" typed")
+        app.settle()
+
+        assertEverywhere("$EDITABLE_NOTE typed")
     }
 
     @Test
@@ -306,29 +320,27 @@ class LongLineNoteTest {
     }
 
     @Test
-    fun aNoteTooLargeForAnIntentIsSharedAsAFile() {
-        val note = "Title\n" + "x".repeat(150_000)
-        app.open(note)
+    fun aNoteThatCantBeEditedIsSharedAsAFile() {
+        app.open(NOTE)
 
-        share(note)
+        share(NOTE)
 
         val sent = sharedIntent()
         assertNull(sent.getStringExtra(Intent.EXTRA_TEXT))
         val uri = sent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
-        assertNotNull(uri)
         val shared = app.application.contentResolver.openInputStream(uri)!!.use { it.reader().readText() }
-        assertEquals(note, shared)
+        assertEquals(NOTE, shared)
         SharedNoteFile.clear(app.application)
         assertFalse(File(app.application.cacheDir, "shared_notes").exists())
     }
 
     @Test
-    fun aSmallerNoteIsSharedAsText() {
-        app.open(NOTE)
+    fun aNoteThatCanBeEditedIsSharedAsText() {
+        app.open(EDITABLE_NOTE)
 
-        share(NOTE)
+        share(EDITABLE_NOTE)
 
-        assertEquals(NOTE, sharedIntent().getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(EDITABLE_NOTE, sharedIntent().getStringExtra(Intent.EXTRA_TEXT))
     }
 
     private fun share(text: String) = ReflectionHelpers.callInstanceMethod<Unit>(
@@ -395,10 +407,14 @@ class LongLineNoteTest {
 
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private val LONG_RUN = "x".repeat(LongLines.MAX_RUN_LENGTH + 100)
+        private val LONG_RUN = "x".repeat(LongLines.MAX_RUN_LENGTH + 1)
 
         // Line ends, spaces and checklists as an editor would not write them, so that a save of its own would show.
         private val NOTE = "Title\r\n- [ ] first  \n  - [X] second\n$LONG_RUN\nlast line \n"
+
+        // Just short enough to be edited, among lines of the usual kind.
+        private val EDITABLE_NOTE = "Title\n" + "Buy milk and bread on the way home.\n".repeat(200) +
+            "x".repeat(LongLines.MAX_RUN_LENGTH - 1) + "\nlast line"
 
         @JvmStatic
         @BeforeClass

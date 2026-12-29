@@ -7,9 +7,6 @@ import java.io.File
 
 /** A note too large for an Intent, as a file that the app it is shared with reads. */
 object SharedNoteFile {
-    /** An Intent to share can carry its text twice, and all that is on its way has about a megabyte. */
-    const val MAX_INTENT_TEXT_LENGTH = 100_000
-
     private const val DIRECTORY = "shared_notes"
     private const val NAME = "note.txt"
 

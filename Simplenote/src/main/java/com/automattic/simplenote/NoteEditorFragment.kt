@@ -3528,12 +3528,10 @@ class NoteEditorFragment :
 
     private fun showShare(text: String?) {
         val intent = ShareCompat.IntentBuilder(requireActivity()).setType("text/plain")
-        // Such a note can be more than an Intent holds, and then goes as a file.
-        val isSentAsFile = text != null && text.length > SharedNoteFile.MAX_INTENT_TEXT_LENGTH &&
-            LongLines.isTooLongToLayOut(text)
-        if (isSentAsFile) {
+        // An Intent to share can carry its text twice and holds about a megabyte, so such a note goes as a file.
+        if (text != null && LongLines.isTooLongToLayOut(text)) {
             try {
-                intent.setStream(SharedNoteFile.write(requireContext(), text!!))
+                intent.setStream(SharedNoteFile.write(requireContext(), text))
             } catch (exception: IOException) {
                 Toast.makeText(requireContext(), R.string.note_share_failed, Toast.LENGTH_LONG).show()
                 return

@@ -85,6 +85,30 @@ class ClosingEditorRemoteChangeTest {
     }
 
     @Test
+    fun aSecondChangeStaysWhenTheEditorsMergeIsStillOnItsWayToTheStore() {
+        app.open(NOTE)
+        val releaseMerge = holdSaves()
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.waitUntil("the editor has the change") { app.text().startsWith("Big title") }
+        // Holds the save that the editor makes as it goes, which is handed over once the merge's is stored.
+        val release = holdSaves()
+        app.destroy()
+        val stored = CountDownLatch(1)
+        app.notes.addOnSaveObjectListener { _, _ -> stored.countDown() }
+        releaseMerge()
+        app.waitUntil("the merge is stored") { stored.count == 0L }
+
+        app.changeElsewhere(editFirst)
+        app.waitUntilReceived()
+        release()
+        app.settle()
+
+        assertEverywhere(editFirst(editTitle(NOTE)))
+        assertNeverUndone("Opening")
+    }
+
+    @Test
     fun theNoteOpenAgainBeforeTheSaveIsStoredShowsBoth() {
         app.open(NOTE)
         val release = holdSaves()

@@ -69,6 +69,21 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aChangeThatComesTwiceIsShownByTheEditor() {
+        app.open(NOTE)
+        app.server.holdsEntities = true
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhereAndSendItTwice(editTitle)
+        app.waitUntil("the second one is refused") {
+            app.server.requests.any { it.endsWith(":e:${SyncedEditor.KEY}.2") }
+        }
+        app.settle()
+
+        assertEquals(editTitle(NOTE), app.text())
+    }
+
+    @Test
     fun typedTextThatOneChangeTookSurvivesTheNext() {
         app.open(NOTE)
         app.type(" Mine.")

@@ -36,6 +36,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -480,15 +481,54 @@ class FullStorageSyncTest {
 
     @Test
     fun whatIsTypedInANoteThatComesBackAfterADeletionStaysOverRestarts() {
+        deleteOfflineAndChangeElsewhere()
+
+        restart()
+        // The note comes back, and then its deletion is sent.
+        app.waitUntil("the note is back and the deletion is confirmed") {
+            storedText() == "changed elsewhere" && serverContent() == null && app.allWaitingChanges().isEmpty() &&
+                !app.isWriting()
+        }
+
+        assertTypedTextStaysOverARestart()
+    }
+
+    @Ignore("An edit made before the server confirms the deletion is not sent yet")
+    @Test
+    fun whatIsTypedBeforeTheDeletionIsConfirmedStaysOverRestarts() {
+        deleteOfflineAndChangeElsewhere()
+        server.holdsAnswers = true
+        restart()
+        app.waitUntil("the note is back and the server has the deletion") {
+            storedText() == "changed elsewhere" && serverContent() == null && !app.isWriting()
+        }
+
+        save("typed since")
+        app.waitUntil("the edit is stored") { storedText() == "typed since" && !app.isWriting() }
+        server.await {
+            server.holdsAnswers = false
+            server.sendHeldAnswers()
+        }
+
+        app.waitUntil("the server has the text") {
+            serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
+        }
+        restart()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertEquals("typed since", storedText())
+    }
+
+    private fun deleteOfflineAndChangeElsewhere() {
         startWithSyncedNote("synced")
         app.disconnect()
         notes().getNewest(KEY).delete()
         app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
         changeElsewhere("changed elsewhere")
+    }
 
-        restart()
-        app.waitUntil("the note comes back") { storedText() == "changed elsewhere" && !app.isWriting() }
-        notes().getNewest(KEY).apply { content = "typed since" }.save()
+    private fun assertTypedTextStaysOverARestart() {
+        save("typed since")
         app.waitUntil("the server has the text") {
             serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
         }

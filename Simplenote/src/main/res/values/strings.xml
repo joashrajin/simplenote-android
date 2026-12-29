@@ -185,6 +185,11 @@
     <string name="link">Link</string>
     <string name="link_copied">Link copied.</string>
     <string name="link_copied_failure">Link could not be copied.</string>
+
+    <string name="long_line_note_title">This note has a very long line</string>
+    <string name="long_line_note_message">It can’t be edited here, so only its start is shown. The note is unchanged. Copy or share it to get all of it.</string>
+    <string name="note_copied">Note copied.</string>
+    <string name="note_copy_too_large">This note is too large to copy. Share it instead.</string>
     <string name="copy">Copy</string>
 
     <!-- account setup -->

@@ -45,6 +45,8 @@ import androidx.annotation.MainThread
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.ActionMode
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.app.ShareCompat
 import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
@@ -65,6 +67,8 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_CON
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_EDITED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUBLISHED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
+import com.automattic.simplenote.compose.LongLineNote
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
@@ -89,6 +93,7 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.FindHighlights
 import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.InNoteFindController
+import com.automattic.simplenote.utils.LongLines
 import com.automattic.simplenote.utils.MatchOffsetHighlighter
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -936,6 +941,13 @@ class NoteEditorFragment :
 
     /** An update passes where the text was, and only a load goes to the saved position. */
     private fun setScroll(keptScroll: Int? = null) {
+        // A saved position is one in the whole text, which isn't shown.
+        if (isTextTooLongToEdit) {
+            mScrollKeeper?.cancel()
+            mScrollView?.scrollTo(0, 0)
+            return
+        }
+
         // If a note was loaded with search matches, scroll to the first match in the editor
         if (mMatchOffsets != null) {
             if (!isAdded) {
@@ -1768,7 +1780,7 @@ class NoteEditorFragment :
             }
 
             if (note != null) {
-                findInNoteItem?.isEnabled = true
+                findInNoteItem?.isEnabled = !isTextTooLongToEdit
                 infoItem.isVisible = true
                 infoItem.isEnabled = true
                 DrawableUtils.setMenuItemAlpha(infoItem, 1.0) // 1.0 is 100% opacity.
@@ -1795,8 +1807,8 @@ class NoteEditorFragment :
                     publishItem.isEnabled = true
                     copyLinkItem.isEnabled = note.isPublished
                     markdownItem.isEnabled = true
-                    checklistItem.isEnabled = !isPreview
-                    DrawableUtils.setMenuItemAlpha(checklistItem, if (isPreview) 0.3 else 1.0)
+                    checklistItem.isEnabled = !isPreview && !isTextTooLongToEdit
+                    DrawableUtils.setMenuItemAlpha(checklistItem, if (checklistItem.isEnabled) 1.0 else 0.3)
                 }
 
                 // Show delete action only when note is in Trash.
@@ -1829,7 +1841,7 @@ class NoteEditorFragment :
     }
 
     fun insertChecklist() {
-        if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
+        if (isNoteTrashed || isTextTooLongToEdit || mMarkdown?.visibility == View.VISIBLE) {
             return
         }
 
@@ -2212,7 +2224,7 @@ class NoteEditorFragment :
             val note = mNote ?: return
             val contentEditText = mContentEditText!!
             val hadTyped = mHasTypedSinceShown
-            contentEditText.setText(note.content)
+            showInEditor(note.content)
             mScrollBeforeHistory?.let { mRootView?.post { setScroll(it) } }
             // An editor rebuilt under the sheet has only recorded the revision as its text. Left like that, the
             // note would pass for a local edit, and the next save could write it over newer stored text.
@@ -2352,6 +2364,63 @@ class NoteEditorFragment :
         }
     }
 
+    /** Whether the note's text is too long to lay out, so that only its start shows and it can't be edited. */
+    internal val isTextTooLongToEdit: Boolean
+        get() = mContentEditText?.heldText != null
+
+    // A text too long to lay out is only held by the editor. Its start shows instead, under ways to get all of it.
+    private fun showInEditor(content: String) {
+        val contentEditText = mContentEditText!!
+        val wasHeld = isTextTooLongToEdit
+        val hadFocus = contentEditText.hasFocus()
+        contentEditText.setNoteText(content)
+
+        val root = mRootView!!
+        val heldText = contentEditText.heldText
+        root.findViewById<View>(R.id.note_content_scroll).visibility = if (heldText == null) View.VISIBLE else View.GONE
+        var longLineNote: ComposeView? = root.findViewById(R.id.long_line_note)
+        if (heldText == null) {
+            longLineNote?.visibility = View.GONE
+        } else {
+            if (hadFocus) {
+                DisplayUtils.hideKeyboard(root)
+            }
+            if (longLineNote == null) {
+                longLineNote = root.findViewById<ViewStub>(R.id.stub_long_line).inflate() as ComposeView
+            }
+            longLineNote.visibility = View.VISIBLE
+            showStartOfHeldText(longLineNote, heldText)
+        }
+
+        if (wasHeld != (heldText != null)) {
+            activity?.invalidateOptionsMenu()
+        }
+    }
+
+    private fun showStartOfHeldText(longLineNote: ComposeView, heldText: String) {
+        val start = LongLines.startOf(heldText)
+        val canShare = !isNoteTrashed
+        longLineNote.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        longLineNote.setContent {
+            SimplenoteTheme {
+                LongLineNote(start, onCopy = ::copyHeldText, onShare = if (canShare) ::shareNote else null)
+            }
+        }
+    }
+
+    private fun copyHeldText() {
+        val heldText = mContentEditText?.heldText ?: return
+        val anchorView = snackbarAnchorView() ?: return
+        // The clipboard goes through another process, which has a limit on what it takes at once.
+        if (BrowserUtils.copyToClipboard(requireContext(), heldText)) {
+            HapticFeedbackUtils.performConfirm(anchorView)
+            Snackbar.make(anchorView, R.string.note_copied, Snackbar.LENGTH_SHORT).show()
+        } else {
+            HapticFeedbackUtils.performReject(anchorView)
+            Snackbar.make(anchorView, R.string.note_copy_too_large, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
     // Holds the lock so that a save in the background is either before the new text or sees that its copy is older.
     private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true): Unit = synchronized(mSaveLock) {
         if (mNote != null) {
@@ -2370,7 +2439,7 @@ class NoteEditorFragment :
             clearSearchMatchLocationCache()
             val keptScroll = if (isNoteUpdate) mScrollBeforeHistory ?: mScrollView?.scrollY else null
             mPreviewScrollOverUpdate = keptScroll?.takeIf { isTabletMarkdownVisible() }
-            contentEditText.setText(displayContent)
+            showInEditor(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
             mRootView!!.post { setScroll(keptScroll) }
@@ -2620,7 +2689,7 @@ class NoteEditorFragment :
             }
             mNote = null
             mTypingState = null
-            mContentEditText!!.setText("")
+            showInEditor("")
             cancelLinkifyJob()
             mTwoPaneFindController?.close(returnFocusToEditor = false)
         }
@@ -2953,7 +3022,7 @@ class NoteEditorFragment :
         if (mScrollBeforeHistory == null) {
             mScrollBeforeHistory = mScrollView?.scrollY?.takeIf { it > 0 }
         }
-        mContentEditText!!.setText(content)
+        showInEditor(content)
         mHasTypedSinceShown = hadTyped
         mIsMarkdownDirty = true
         updateMarkdownView()
@@ -3938,6 +4007,11 @@ class NoteEditorFragment :
 
         refreshContent(false)
 
+        // A search's matches are places in the whole text.
+        if (isTextTooLongToEdit && mMatchOffsets != null) {
+            clearSearchMatches()
+        }
+
         if (mMatchOffsets != null) {
             val columnIndex = mNote!!.getBucket().getSchema().getFullTextIndex()
                 .getColumnIndex(Note.CONTENT_PROPERTY)
@@ -4109,6 +4183,10 @@ class NoteEditorFragment :
     }
 
     fun openInNoteFind(): Boolean {
+        if (isTextTooLongToEdit) {
+            return false
+        }
+
         val hostActivity = activity
         if (hostActivity is NoteEditorActivity) {
             hostActivity.openInNoteFind()

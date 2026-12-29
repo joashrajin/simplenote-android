@@ -48,6 +48,7 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.LinkTokenizer
+import com.automattic.simplenote.utils.LongLines
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_ID
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
@@ -90,6 +91,14 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mSelectionMenu: ActionMode? = null
     private var mIsUndoingOrRedoing = false
     private var mIsSettingText = false
+    private var mTextToHold: String? = null
+
+    /**
+     * The text of a note that is too long to lay out, see [LongLines]. The editor holds it here and shows none of it,
+     * so that whatever reads the editor, a save above all, gets exactly what was put in.
+     */
+    var heldText: String? = null
+        private set
 
     // Nullable because TextView's constructor calls onSelectionChanged before this field is assigned.
     private val listeners: MutableList<OnSelectionChangedListener?>?
@@ -454,6 +463,9 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     override fun setText(text: CharSequence?, type: TextView.BufferType?) {
         // Another text altogether, so a scroll to the old one's cursor is over.
         mFollowingCursor = false
+        // Before the watchers hear of the new text, so that none of them reads the old held one or none.
+        heldText = mTextToHold
+        mTextToHold = null
         mIsSettingText = true
         try {
             super.setText(text, type)
@@ -811,13 +823,25 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         fun onSelectionChanged(selStart: Int, selEnd: Int)
     }
 
+    /** Shows a note's [content] to be edited, or only holds it if it is too long to lay out. */
+    fun setNoteText(content: String) {
+        if (LongLines.isTooLongToLayOut(content)) {
+            mTextToHold = content
+            setText("")
+        } else {
+            setText(content)
+        }
+    }
+
     // Replaces any CheckableSpans with their markdown counterpart (e.g. '- [ ]')
     open val plainTextContent: String
-        get() = serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN, ChecklistUtils.UNCHECKED_MARKDOWN)
+        get() = heldText
+            ?: serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN, ChecklistUtils.UNCHECKED_MARKDOWN)
 
     // Replaces any CheckableSpans with their markdown preview counterpart (e.g. '- [⨯]')
     open val previewTextContent: String
-        get() = serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW, ChecklistUtils.UNCHECKED_MARKDOWN)
+        get() = heldText
+            ?: serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW, ChecklistUtils.UNCHECKED_MARKDOWN)
 
     private fun serializeChecklists(
         checkedMarker: String,

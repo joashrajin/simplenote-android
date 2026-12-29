@@ -36,6 +36,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -90,6 +91,11 @@ class AuthUtilsTest {
         val accountStreamsStatic = Mockito.mockStatic(AccountStreams::class.java, Mockito.CALLS_REAL_METHODS)
         val analyticsStatic = Mockito.mockStatic(AnalyticsTracker::class.java)
         val widgetUtilsStatic = Mockito.mockStatic(WidgetUtils::class.java)
+        val sharedNoteDir = File(context.applicationContext.cacheDir, "shared_notes")
+        val sharedNoteFile = File(File(sharedNoteDir, "sample"), "note.txt").apply {
+            parentFile?.mkdirs()
+            writeText("shared note")
+        }
         try {
             entryPointStatic.`when`<PendingSharesEntryPoint> {
                 EntryPointAccessors.fromApplication(context.applicationContext, PendingSharesEntryPoint::class.java)
@@ -117,13 +123,10 @@ class AuthUtilsTest {
             assertFalse(events.contains("callback"))
 
             logoutGate.complete(Unit)
-            val deadline = System.currentTimeMillis() + 5_000
-            while (completed.count > 0 && System.currentTimeMillis() < deadline) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
-            assertTrue("Expected AuthUtils.logOut callback to run", completed.await(1, TimeUnit.SECONDS))
+            awaitLogout(completed)
             assertTrue("Expected auth-utils-io, got ${clearThread.get()}", clearThread.get().startsWith("auth-utils-io"))
+            assertFalse("Expected shared note file to be deleted on logout", sharedNoteFile.exists())
+            assertFalse("Expected shared note directory to be deleted on logout", sharedNoteDir.exists())
             assertEquals(
                 listOf(
                     "pending-shares-clear",
@@ -138,6 +141,7 @@ class AuthUtilsTest {
             )
         } finally {
             AppLockManager.getInstance().setCurrentAppLock(previousAppLock)
+            sharedNoteDir.deleteRecursively()
             entryPointStatic.close()
             accountStreamsStatic.close()
             analyticsStatic.close()
@@ -176,9 +180,7 @@ class AuthUtilsTest {
             }.thenReturn(repository)
 
             AuthUtils.logOut(context) { completed.countDown() }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            assertTrue(completed.await(5, TimeUnit.SECONDS))
+            awaitLogout(completed)
             verify(pendingShareStore, never()).clear()
         } finally {
             AppLockManager.getInstance().setCurrentAppLock(previousAppLock)
@@ -295,9 +297,7 @@ class AuthUtilsTest {
                     Mockito.mockStatic(WidgetUtils::class.java).use { widgets ->
                         // There is no app lock here, so that step fails too.
                         AuthUtils.logOut(context) { completed.countDown() }
-                        shadowOf(Looper.getMainLooper()).idle()
-
-                        assertTrue(completed.await(5, TimeUnit.SECONDS))
+                        awaitLogout(completed)
                         runBlocking {
                             verify(repository).rememberLogout()
                             verify(repository).logout()
@@ -307,5 +307,14 @@ class AuthUtilsTest {
                 }
             }
         }
+    }
+
+    private fun awaitLogout(completed: CountDownLatch) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (completed.count > 0 && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("Expected AuthUtils.logOut callback to run", completed.await(1, TimeUnit.SECONDS))
     }
 }

@@ -45,6 +45,15 @@
     java.util.List revisionCollectors;
 }
 
+# BackgroundWrites stores the answer to a refused change under the lock that changes are applied under. It finds the
+# lock by these names, and without it an answer can replace newer text.
+-keepclassmembers class com.simperium.client.Channel {
+    com.simperium.client.Channel$ChangeProcessor mChangeProcessor;
+}
+-keepclassmembers class com.simperium.client.Channel$ChangeProcessor {
+    java.lang.Object mLock;
+}
+
 # Room instantiates WorkDatabase_Impl reflectively via its no-arg constructor at WorkManager
 # startup. Under AGP 9 strict full mode, Room 2.6's consumer rule (`-keep class * extends
 # androidx.room.RoomDatabase`) no longer implies `<init>()`.

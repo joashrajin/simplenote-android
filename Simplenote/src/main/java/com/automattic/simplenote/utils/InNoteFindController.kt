@@ -24,6 +24,10 @@ class InNoteFindController(
         fun scrollToStaticMatchByteOffset(byteOffset: Int)
         fun clearStaticSearchMatches()
         fun focusEditorContent()
+
+        /** Whether the editor shows text to search. */
+        val isTextSearchable: Boolean
+            get() = true
     }
 
     interface PreviewFindTarget {
@@ -248,7 +252,7 @@ class InNoteFindController(
         }
         isPreviewMode = preview
         cancelPendingSearch()
-        if (!isOpen) {
+        if (closeWithoutText() || !isOpen) {
             return
         }
         if (preview) {
@@ -274,14 +278,14 @@ class InNoteFindController(
     }
 
     fun onEditorContentChanged() {
-        if (!isInteractiveQueryActive() || isPreviewMode) {
+        if (closeWithoutText() || !isInteractiveQueryActive() || isPreviewMode) {
             return
         }
         scheduleSearch(scrollToActive = false, preserveIndex = true)
     }
 
     fun onNoteLoaded() {
-        if (!isOpen) {
+        if (closeWithoutText() || !isOpen) {
             return
         }
         if (query.isNotEmpty()) {
@@ -290,6 +294,15 @@ class InNoteFindController(
             val offsets = staticMatchOffsets!!
             findBar.updateMatchStatus(staticMatchIndex + 1, offsets.size)
         }
+    }
+
+    // Over an editor with no text to search the bar has nothing to do. Returns whether it closed for that.
+    private fun closeWithoutText(): Boolean {
+        if (!isOpen || isPreviewMode || editTarget?.isTextSearchable != false) {
+            return false
+        }
+        close(returnFocusToEditor = false)
+        return true
     }
 
     fun onPreviewContentLoaded() {

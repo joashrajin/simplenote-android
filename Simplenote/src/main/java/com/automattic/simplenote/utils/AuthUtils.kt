@@ -14,6 +14,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -36,10 +37,12 @@ object AuthUtils {
         var pendingShareStore: PendingShareStore? = null
         var ioDispatcher: CoroutineDispatcher? = null
         attempt {
+            ioDispatcher = pendingShares.ioDispatcher()
+        }
+        attempt {
             shouldClearPendingShares = pendingShares.simperium().user?.hasStoredLogin() == true
             if (shouldClearPendingShares) {
                 pendingShareStore = pendingShares.pendingShareStore()
-                ioDispatcher = pendingShares.ioDispatcher()
             }
         }
         val repository = AccountStreams.accountRepository(appContext)
@@ -50,18 +53,18 @@ object AuthUtils {
         // the main thread after storage cleanup completes so widgets never read stale notes.
         return AccountStreams.logOut(
             repository = repository,
-            beforeLogout = if (shouldClearPendingShares) {
-                {
-                    val store = pendingShareStore
-                    val dispatcher = ioDispatcher
-                    if (store != null && dispatcher != null) {
-                        withContext(NonCancellable + dispatcher) {
+            beforeLogout = {
+                withContext(NonCancellable + (ioDispatcher ?: Dispatchers.IO)) {
+                    if (shouldClearPendingShares) {
+                        val store = pendingShareStore
+                        if (store != null) {
                             attempt { store.clear() }
                         }
                     }
+
+                    // A shared note can have left a file behind.
+                    attempt { SharedNoteFile.clear(appContext) }
                 }
-            } else {
-                null
             },
             onComplete = {
                 // Resets analytics user back to 'anon' type

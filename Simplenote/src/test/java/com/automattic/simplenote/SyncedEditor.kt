@@ -96,10 +96,16 @@ class SyncedEditor {
     val screen: AppCompatActivity get() = controller.get()
     val activity: NoteEditorActivity get() = screen as NoteEditorActivity
 
-    fun open(content: String, tags: List<String> = emptyList(), isTrashed: Boolean = false) {
+    fun open(
+        content: String,
+        tags: List<String> = emptyList(),
+        isTrashed: Boolean = false,
+        extras: Intent.() -> Unit = {},
+    ) {
         download(content, tags, isTrashed)
 
         val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+            .apply(extras)
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         waitUntilShown()
     }
@@ -128,7 +134,8 @@ class SyncedEditor {
 
     private fun waitUntilShown() {
         waitUntil("the editor shows the note") {
-            editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
+            (editor().text.isNotEmpty() || editor().heldText != null) &&
+                !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
         }
         waitUntilSynced()
     }
@@ -250,6 +257,15 @@ class SyncedEditor {
             server.change(account, "note", KEY, data)
         }
         server.socket.receive("note", "c:" + JSONArray(made))
+    }
+
+    /** As the server can around a reconnect: the change that [edit] makes on another device arrives twice. */
+    fun changeElsewhereAndSendItTwice(edit: (String) -> String) = server.onThread {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        data.put("content", edit(data.getString("content")))
+        val change = server.change(account, "note", KEY, data)
+        server.socket.receive("note", "c:" + JSONArray(listOf(change, change)))
     }
 
     /**

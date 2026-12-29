@@ -91,6 +91,11 @@ class FakeSimperiumServer : ConnectionProvider {
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
     private val heldChanges = ArrayList<() -> Unit>()
+    private val heldEntities = ArrayList<() -> Unit>()
+
+    /** Keeps the answers to requests for a version of an entity until [sendHeldEntities]. */
+    @Volatile
+    var holdsEntities = false
 
     /** Keeps the client's changes from arriving until [sendHeldChanges], as with a device that is offline. */
     @Volatile
@@ -216,6 +221,12 @@ class FakeSimperiumServer : ConnectionProvider {
         heldChanges.clear()
     }
 
+    fun sendHeldEntities() = await {
+        holdsEntities = false
+        heldEntities.forEach { it() }
+        heldEntities.clear()
+    }
+
     fun sendHeldAnswers() {
         val answers = heldAnswers.toList()
         heldAnswers.clear()
@@ -300,7 +311,10 @@ class FakeSimperiumServer : ConnectionProvider {
                 val key = content.substringBeforeLast(".")
                 val version = content.substringAfterLast(".").toInt()
                 val data = socket.account.versions[Triple(socket.buckets.getValue(channel), key, version)]
-                socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                val answer = {
+                    socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                }
+                if (holdsEntities) heldEntities.add(answer) else answer()
             }
             "c" -> {
                 val bucket = socket.buckets.getValue(channel)

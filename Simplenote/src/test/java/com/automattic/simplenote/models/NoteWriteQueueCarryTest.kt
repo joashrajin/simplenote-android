@@ -9,6 +9,7 @@ import com.simperium.util.JSONDiff
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.whenever
@@ -156,6 +157,60 @@ class NoteWriteQueueCarryTest {
         fixture.store.beforeSave = {}
         bucket.retryFailedSaves()
         pool.runAll()
+    }
+
+    // Another device's change can be under ours, when the server made ours from an older version than the app has.
+    @Test
+    fun aPinAndTrashTakenBackStaySoInTheStoredNoteOnAnotherDevicesChange() {
+        addNote("title")
+        writes.ownChanges[2] = 0
+
+        applyFromServer(2) { pinnedAndTrashed() }
+        finishChange()
+
+        assertNotPinnedOrTrashed()
+    }
+
+    @Test
+    fun aTrashTakenBackStaysSoInTheStoredNote() {
+        addNote("title")
+        writes.ownChanges[2] = 1
+
+        applyFromServer(2) { pinnedAndTrashed() }
+        finishChange()
+
+        assertNotPinnedOrTrashed()
+    }
+
+    @Test
+    fun aPinAndTrashTakenBackStaySoInAWaitingSaveOnAnotherDevicesChange() {
+        addNote("title")
+        edit {
+            isPinned = true
+            isDeleted = true
+        }
+        pool.runAll()
+        edit {
+            isPinned = false
+            isDeleted = false
+        }
+        writes.ownChanges[2] = 0
+
+        applyFromServer(2) { pinnedAndTrashed() }
+        finishChange()
+        pool.runAll()
+
+        assertNotPinnedOrTrashed()
+    }
+
+    private fun JSONObject.pinnedAndTrashed() {
+        put("systemTags", list("pinned"))
+        put("deleted", true)
+    }
+
+    private fun assertNotPinnedOrTrashed() {
+        assertFalse("pinned", stored().isPinned)
+        assertFalse("in the trash", stored().isDeleted)
     }
 
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)

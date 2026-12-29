@@ -489,9 +489,11 @@ class NoteWriteQueue private constructor(
         // An answer is merged without onBeforeUpdateObject, into a row that still has its synced copy.
         val before = (if (answer == null) taken else note.syncedGhost) ?: return keepRowOfOwnAdd(note, properties)
         val theirs = answer ?: note.syncedGhost ?: return
-        val base = mergeBase(note, before, note.content, theirs)
+        val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version)
+        val base = mergeBase(note, before, note.content, theirs, source)
         note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties, theirs)
+        val areSettingsKept = source != null && keepSettings(note, theirs, properties)
         var isTextEdited = false
 
         if (!note.isTextFromEditor) {
@@ -504,7 +506,7 @@ class NoteWriteQueue private constructor(
 
         // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
         // the answer only updates the synced copy here. So the note has to be sent again.
-        if (areListsEdited || isTextEdited) {
+        if (areListsEdited || areSettingsKept || isTextEdited) {
             changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
     }
@@ -534,9 +536,28 @@ class NoteWriteQueue private constructor(
         source: Int? = theirs?.let { changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, it.version) },
     ): Ghost {
         if (theirs == null || source == null) return base
-        // It can have another device's change under it, which [ours] then lost in a clash.
-        return if (source != base.version && ours == base.content) base else theirs
+        // It can have another device's change under it, which the text of [ours] then lost in a clash. Lists and
+        // settings don't clash, so there [ours] has what was done here.
+        if (source == base.version || ours != base.content) return theirs
+        val properties = JSONObject(theirs.diffableValue.toString()).put(Note.CONTENT_PROPERTY, base.content)
+        return Ghost(base.simperiumKey, base.version, properties)
     }
+
+    // For our own change, the server's copy in [theirs] has nothing that [note] lacks. Simperium takes a setting that
+    // was put back to what it was for one that wasn't changed here. Returns whether [into] got any of the note's.
+    private fun keepSettings(note: Note, theirs: Ghost, into: JSONObject): Boolean {
+        val from = readBackWithDefaults(theirs)
+        val ours = JSONObject(note.diffableValue.toString())
+        val names = ours.keys().asSequence().filter {
+            it != Note.CONTENT_PROPERTY && it !in LIST_PROPERTIES && ours.get(it).toString() != from.opt(it)?.toString()
+        }.toList()
+        names.forEach { into.put(it, ours.get(it)) }
+        return names.isNotEmpty()
+    }
+
+    // With defaults, as a note has them, and read back, as a stored number can have another type.
+    private fun readBackWithDefaults(ghost: Ghost) =
+        JSONObject((bucket.schema as Note.Schema).withDefaults(ghost.diffableValue).toString())
 
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
     private fun mergeIfTheBucketCouldNot(key: String?) {
@@ -619,8 +640,7 @@ class NoteWriteQueue private constructor(
 
     /** A copy of [save] with what was done to its note since [before], on top of [after]. */
     private fun withChange(save: Note, before: Ghost, after: Ghost): Note {
-        // With defaults, as the save has them, and read back, as a stored number can have another type.
-        val from = JSONObject((bucket.schema as Note.Schema).withDefaults(before.diffableValue).toString())
+        val from = readBackWithDefaults(before)
         val ours = save.diffableValue
         val properties = JSONObject(after.diffableValue.toString())
 
@@ -659,7 +679,7 @@ class NoteWriteQueue private constructor(
         val remote = theirs?.diffableValue ?: return false
         var isEdited = false
 
-        for (name in listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)) {
+        for (name in LIST_PROPERTIES) {
             val ours = note.diffableValue.optJSONArray(name) ?: continue
             val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
             val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
@@ -825,6 +845,9 @@ class NoteWriteQueue private constructor(
         private const val TAG = "NoteWriteQueue"
         internal const val FIRST_RETRY_DELAY_MILLIS = 5_000L
         private const val MAX_RETRY_DELAY_MILLIS = 15_000L
+
+        // Merged entry by entry.
+        private val LIST_PROPERTIES = listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {

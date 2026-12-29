@@ -1,6 +1,11 @@
 package com.automattic.simplenote.networking
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,8 +24,9 @@ import java.util.concurrent.Executor
 
 /**
  * Simperium's [WebSocketManager], with what it lacks to get a connection back. It sends heartbeats and never looks for
- * the answers, so a connection that was lost without an error stays in use. And it only tries a failed connect again if
- * the failure is an [IOException], which a timeout or a refused handshake isn't.
+ * the answers, so a connection that was lost without an error stays in use. It takes no request to connect while it
+ * holds a socket, also one on a network that the device has left. And it only tries a failed connect again if the
+ * failure is an [IOException], which a timeout or a refused handshake isn't.
  *
  * The watch over [sockets] sits next to them, so that what is [around] it never hears of a socket that was given up.
  */
@@ -42,12 +48,21 @@ class WatchedWebSocketManager private constructor(
         sockets: ConnectionProvider,
         around: (ConnectionProvider) -> ConnectionProvider,
         context: Context,
-    ) : this(executor, appId, sessionId, serializer, sockets, around, context, SocketWatch())
+    ) : this(executor, appId, sessionId, serializer, sockets, around, context, SocketWatch(context))
 
     private val channels = CopyOnWriteArrayList<Channel>()
 
     // The channels that have asked for a socket and not given it up.
     private val waiting = Collections.newSetFromMap(ConcurrentHashMap<Channel, Boolean>())
+
+    init {
+        watch.reconnect = ::connect
+    }
+
+    override fun connect() {
+        watch.start()
+        super.connect()
+    }
 
     // Also what Simperium does once no bucket is started, and after a rejected login.
     override fun disconnect() {
@@ -72,14 +87,21 @@ class WatchedWebSocketManager private constructor(
 }
 
 /**
- * Gives up on the current socket if a heartbeat isn't answered. Its waits run on the main looper's clock, which doesn't
- * wake the device.
+ * Gives up on the current socket if a heartbeat isn't answered, or if the default network is no longer the one that the
+ * socket was opened on. It asks for another only while Simperium has not disconnected. Its waits run on the main
+ * looper's clock, which doesn't wake the device.
  */
-private class SocketWatch {
+private class SocketWatch(context: Context) {
+    lateinit var reconnect: () -> Unit
+
     private val handler = Handler(Looper.getMainLooper())
+    private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
     @Volatile
     private var current: WatchedSocket? = null
+
+    @Volatile
+    private var isStopped = false
 
     // How long the answer to a heartbeat may take.
     @Volatile
@@ -89,23 +111,100 @@ private class SocketWatch {
     @Volatile
     private var failures = 0
 
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    // Only the main thread uses it.
+    private var defaultNetwork: Network? = null
+
+    // Several callbacks come for one change, so this waits for the last of them.
+    private val checkNetwork = Runnable { onDefaultNetworkSettled() }
+
     fun guard(sockets: ConnectionProvider) = ConnectionProvider { listener ->
-        val socket = WatchedSocket(listener)
+        val socket = WatchedSocket(listener, connectivity?.activeNetwork)
         current?.abandon()
         current = socket
         sockets.connect(socket)
     }
 
+    @Synchronized
+    fun start() {
+        isStopped = false
+        if (networkCallback == null) networkCallback = watchDefaultNetwork()
+    }
+
     fun stop() {
-        failures = 0
+        synchronized(this) {
+            isStopped = true
+            failures = 0
+            networkCallback?.let { unwatch(it) }
+            networkCallback = null
+        }
+        handler.removeCallbacks(checkNetwork)
         // Nothing waits for an attempt now, and Simperium makes no other before it has heard of the end of this one.
         current?.giveUpAttempt()
+    }
+
+    // Simperium asks this before it connects, and gives up without a retry if the answer is no.
+    @Suppress("DEPRECATION")
+    private fun onDefaultNetworkSettled() {
+        val socket = current ?: return
+        if (isStopped || socket.network == null || socket.network == defaultNetwork) return
+        if (connectivity?.activeNetworkInfo?.isConnected != true) return
+
+        log("Network changed, reconnecting")
+        replyMillis = REPLY_MILLIS
+        failures = 0
+        // Nothing to give up if it is gone already, and Simperium then waits to try again.
+        socket.giveUp()
+        reconnect()
+    }
+
+    private fun watchDefaultNetwork(): ConnectivityManager.NetworkCallback? {
+        val manager = connectivity ?: return null
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // Before Android 7 this hears of every network, not only of the default one.
+                val default = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) network else manager.activeNetwork
+                handler.post {
+                    defaultNetwork = default ?: return@post
+                    handler.removeCallbacks(checkNetwork)
+                    handler.postDelayed(checkNetwork, NETWORK_SETTLE_MILLIS)
+                }
+            }
+        }
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                manager.registerDefaultNetworkCallback(callback)
+            } else {
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                manager.registerNetworkCallback(request, callback)
+            }
+            callback
+        } catch (exception: RuntimeException) {
+            // Some devices refuse it. The heartbeats still find a lost connection.
+            log("Can't watch the network: $exception")
+            null
+        }
+    }
+
+    private fun unwatch(callback: ConnectivityManager.NetworkCallback) {
+        try {
+            connectivity?.unregisterNetworkCallback(callback)
+        } catch (exception: RuntimeException) {
+            log("Can't stop watching the network: $exception")
+        }
     }
 
     private fun log(message: String) = AppLog.add(AppLog.Type.NETWORK, message)
 
     /** One socket, between Simperium and what opens it. Nothing more of it reaches Simperium once it [isGone]. */
-    private inner class WatchedSocket(private val listener: ConnectionListener) : ConnectionListener, Connection {
+    private inner class WatchedSocket(
+        private val listener: ConnectionListener,
+        val network: Network?,
+    ) : ConnectionListener, Connection {
         @Volatile
         var isGone = false
             private set
@@ -248,6 +347,7 @@ private class SocketWatch {
         const val HEARTBEAT_PREFIX = "h:"
         const val REPLY_MILLIS = 10_000L
         const val MAX_REPLY_MILLIS = 160_000L
+        const val NETWORK_SETTLE_MILLIS = 500L
         const val HOLD_MILLIS = 3_000L
         const val MAX_HOLD_MILLIS = 30_000L
     }

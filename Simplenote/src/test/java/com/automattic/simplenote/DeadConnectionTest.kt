@@ -174,6 +174,63 @@ class DeadConnectionTest {
     }
 
     @Test
+    fun aNewDefaultNetworkReplacesTheSocketWithoutWaiting() {
+        val app = syncedApp()
+        val old = server.socket
+
+        becomeDefault(network = 101)
+        pass(seconds = 1)
+        RobolectricTestSync.awaitQuiet()
+
+        assertEquals("without Simperium's retry delay", 2, server.socketCount)
+        app.awaitChannels(sockets = 2)
+        assertTrue("no second socket beside the first", old.isClosed)
+        app.writeAndSync()
+    }
+
+    @Test
+    fun aNewNetworkConnectsAfterTheSocketWasAlreadyLost() {
+        val app = syncedApp()
+        // Without Simperium's own retry, which leaves only the network to bring it back.
+        app.disconnect()
+
+        becomeDefault(network = 101)
+        pass(seconds = 1)
+
+        app.awaitChannels(sockets = 2)
+        app.writeAndSync()
+    }
+
+    @Test
+    fun severalNetworkCallbacksReplaceTheSocketOnce() {
+        val app = syncedApp()
+
+        becomeDefault(network = 101)
+        becomeDefault(network = 101)
+        becomeDefault(network = 102)
+        pass(seconds = 1)
+        app.awaitChannels(sockets = 2)
+        becomeDefault(network = 102)
+        pass(seconds = 5)
+        RobolectricTestSync.awaitQuiet()
+
+        assertEquals(2, server.socketCount)
+    }
+
+    @Test
+    fun theNetworkThatTheSocketIsOnKeepsIt() {
+        val app = syncedApp()
+
+        connectivity.networkCallbacks().forEach { it.onAvailable(connectivity.activeNetwork!!) }
+        pass(seconds = 5)
+        RobolectricTestSync.awaitQuiet()
+
+        assertEquals(1, server.socketCount)
+        assertTrue("watched", connectivity.networkCallbacks().isNotEmpty())
+        app.assertSyncedWith(ACCOUNT)
+    }
+
+    @Test
     fun aStoppedSimperiumIsLeftAlone() {
         val app = syncedApp()
         app.sendHeartbeat()
@@ -297,6 +354,25 @@ class DeadConnectionTest {
         RobolectricTestSync.awaitQuiet()
         assertTrue("the late socket is closed", late.isClosed)
         app.writeAndSync()
+    }
+
+    @Test
+    fun aNewNetworkStartsAnotherConnectWhileOneHangs() {
+        val app = syncedApp()
+        server.hangsConnects = true
+        server.await { server.socket.disconnect() }
+        app.waitUntil("a connect hangs") { server.hungConnects.size == 1 }
+        server.hangsConnects = false
+
+        becomeDefault(network = 101)
+        pass(seconds = 1)
+        app.awaitChannels(sockets = 2)
+
+        val late = server.openHungConnect()
+        RobolectricTestSync.awaitQuiet()
+        assertTrue("the late socket is closed", late.isClosed)
+        app.writeAndSync()
+        assertEquals(2, server.socketCount)
     }
 
     // It can be on the socket's thread while the socket is given up on, and then finds Simperium's timer cancelled.

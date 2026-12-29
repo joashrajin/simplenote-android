@@ -11,6 +11,8 @@ import com.simperium.android.WebSocketManager
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
+import com.simperium.client.Bucket
+import com.simperium.client.GhostStorageProvider
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
@@ -29,8 +31,8 @@ import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 import java.time.Duration
 import java.util.Timer
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -585,6 +587,129 @@ class DeadConnectionTest {
         app.assertSendsAndReceives()
     }
 
+    @Test
+    fun aStopWhileChannelsAreStartedAgainStartsNoneAfterwards() {
+        val hold = Hold()
+        val app = appThatStartedWithAStoredLogin(hold::around)
+        app.start()
+        app.awaitChannels(sockets = 2)
+        hold.point = Point.BETWEEN_CHANNELS
+        server.await { server.socket.disconnect() }
+        hold.awaitReached()
+
+        app.buckets.values.forEach { it.stop() }
+        hold.release()
+
+        app.assertStaysStopped(sockets = 3)
+    }
+
+    // The channel is started, and its first message is only sent once the stop is over.
+    @Test
+    fun aStopWhileAChannelIsStartingLeavesItStopped() {
+        val hold = Hold()
+        val app = syncedApp(ghostFault = hold::around)
+        hold.point = Point.STARTING
+        server.await { server.socket.disconnect() }
+        hold.awaitReached()
+
+        app.buckets.values.forEach { it.stop() }
+        hold.release()
+
+        app.assertStaysStopped(sockets = 2)
+    }
+
+    // As when BackgroundWrites holds a change back: Simperium doesn't see it, and sends no other heartbeat.
+    @Test
+    fun aMessageThatSimperiumNeverSeesDoesNotEndTheWait() {
+        var holdsBack = false
+        val app = syncedApp({ sockets ->
+            ConnectionProvider { listener ->
+                sockets.connect(object : ConnectionListener by listener {
+                    override fun onMessage(message: String) {
+                        if (!holdsBack) listener.onMessage(message)
+                    }
+                })
+            }
+        })
+        app.sendHeartbeat()
+        holdsBack = true
+        server.await { server.socket.receive("0:c:[]") }
+        holdsBack = false
+        server.socket.die()
+
+        pass(seconds = 11)
+
+        app.awaitChannels(sockets = 2)
+        app.assertSendsAndReceives()
+    }
+
+    // Below what keeps a wait going step by step, so that only a long enough wait sees it.
+    @Test
+    fun aTransferJustBelowTheStepThresholdsIsLetThroughInTheEnd() =
+        assertKeptAfterTwoDrops { it.copy(received = it.received + 12_000) }
+
+    @Test
+    fun anUploadJustBelowTheStepThresholdsIsLetThroughInTheEnd() =
+        assertKeptAfterTwoDrops { it.copy(sent = it.sent + 20_000) }
+
+    // A large change is sent again every five seconds, which can go on for as long as the server says nothing.
+    @Test
+    fun bytesThatOnlyLeaveDoNotKeepASilentConnectionForEver() {
+        val app = syncedApp()
+        val socket = server.socket
+        app.sendHeartbeat()
+        val send = { seconds: Int ->
+            repeat(seconds / 10) {
+                server.traffic = server.traffic!!.let { it.copy(sent = it.sent + 40_000) }
+                pass(seconds = 10)
+            }
+        }
+
+        send(20 * 60)
+        server.await { server.socket.receive("0:c:[]") }
+        RobolectricTestSync.awaitQuiet()
+        send(29 * 60)
+        assertTrue("kept for half an hour after the last message", !socket.isClosed)
+        send(2 * 60)
+
+        assertTrue(socket.isClosed)
+        app.awaitChannels(sockets = 2)
+        app.assertSendsAndReceives()
+    }
+
+    private fun assertKeptAfterTwoDrops(more: (Traffic) -> Traffic) {
+        val app = syncedApp()
+        val transfer = { seconds: Int ->
+            repeat(seconds / 10) {
+                server.traffic = more(server.traffic!!)
+                pass(seconds = 10)
+            }
+        }
+
+        // After 10 and 20 seconds there is too little to tell it from a lost connection.
+        listOf(10, 20).forEachIndexed { dropped, limit ->
+            app.sendHeartbeat()
+            val socket = server.socket
+            transfer(limit)
+            assertTrue("dropped after $limit seconds", socket.isClosed)
+            app.awaitChannels(sockets = dropped + 2)
+            RobolectricTestSync.awaitQuiet()
+        }
+        app.sendHeartbeat()
+        val socket = server.socket
+        transfer(10 * 60)
+
+        assertTrue("kept", !socket.isClosed)
+    }
+
+    private fun SyncedApp.assertStaysStopped(sockets: Int) {
+        // Longer than Simperium's retry delay, which runs in real time.
+        RobolectricTestSync.awaitQuiet(PAST_RETRY_DELAY)
+        assertEquals(emptyList<String>(), buckets.keys.filter { channel(it).isStarted })
+        assertEquals("no other socket", sockets, server.socketCount)
+        assertTrue("nothing left to wake the app", connectivity.networkCallbacks().isEmpty())
+    }
+
     private fun assertSyncsAfterANetworkChangeAt(point: Point) {
         val hold = Hold()
         val app = syncedApp(hold::around)
@@ -618,9 +743,11 @@ class DeadConnectionTest {
     }
 
     // As after Android has started the process, where Simperium connects before any bucket is started.
-    private fun appThatStartedWithAStoredLogin(): SyncedApp {
+    private fun appThatStartedWithAStoredLogin(
+        hook: (ConnectionProvider) -> ConnectionProvider = { it },
+    ): SyncedApp {
         syncedApp().kill()
-        return SyncedApp(context, server).also { app ->
+        return SyncedApp(context, server, socketHook = hook).also { app ->
             apps.add(app)
             app.waitUntil("the socket is open") { server.socketCount == 2 }
             RobolectricTestSync.awaitQuiet()
@@ -663,15 +790,17 @@ class DeadConnectionTest {
         socket.onMessage("h:1")
     }
 
-    private fun syncedApp(hook: (ConnectionProvider) -> ConnectionProvider = { it }) =
-        SyncedApp(context, server, socketHook = hook).also {
-            apps.add(it)
-            it.logIn(ACCOUNT)
-            it.assertSyncedWith(ACCOUNT)
-            RobolectricTestSync.awaitQuiet()
-        }
+    private fun syncedApp(
+        hook: (ConnectionProvider) -> ConnectionProvider = { it },
+        ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
+    ) = SyncedApp(context, server, ghostFault = ghostFault, socketHook = hook).also {
+        apps.add(it)
+        it.logIn(ACCOUNT)
+        it.assertSyncedWith(ACCOUNT)
+        RobolectricTestSync.awaitQuiet()
+    }
 
-    private enum class Point { BEFORE_TAKING, BETWEEN_CHANNELS, AFTER_TAKING, DELIVERY }
+    private enum class Point { BEFORE_TAKING, STARTING, BETWEEN_CHANNELS, AFTER_TAKING, DELIVERY }
 
     // Stops the socket's thread once, at the point that is asked for.
     private class Hold {
@@ -690,6 +819,14 @@ class DeadConnectionTest {
             point = null
             reached.countDown()
             released.await()
+        }
+
+        // A channel reads this after it has noted that it is started, and before it says so to the server.
+        fun around(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
+            override fun getChangeVersion(bucket: Bucket<*>?): String? {
+                if (Thread.currentThread().name == FakeSimperiumServer.THREAD_NAME) at(Point.STARTING)
+                return ghosts.getChangeVersion(bucket)
+            }
         }
 
         fun around(sockets: ConnectionProvider) = ConnectionProvider { listener ->

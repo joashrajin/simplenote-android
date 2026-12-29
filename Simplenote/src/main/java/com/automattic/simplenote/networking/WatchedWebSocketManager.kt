@@ -84,7 +84,12 @@ class WatchedWebSocketManager private constructor(
 
     // A channel that is started on an open socket says so with nothing but its first message.
     override fun onMessage(event: Channel.MessageEvent) {
-        if (event.message.startsWith(INIT_PREFIX)) want(event.source as Channel)
+        val channel = event.source as Channel
+        // A channel can have been stopped since it wrote the message, on another thread.
+        if (event.message.startsWith(INIT_PREFIX) && channel.isStarted) {
+            want(channel)
+            if (!channel.isStarted) unwant(channel)
+        }
         super.onMessage(event)
     }
 
@@ -93,18 +98,28 @@ class WatchedWebSocketManager private constructor(
     override fun onClose(channel: Channel) {
         wanted.remove(channel)
         super.onClose(channel)
-        if (wanted.isEmpty() && channels.none { it.isStarted }) disconnect()
+        disconnectIfNothingIsWanted()
     }
 
     // A channel can still say that it is started on a socket that is gone, and would then not start on this one.
     override fun onConnect() {
         channels.forEach { it.onDisconnect() }
         super.onConnect()
-        wanted.forEach { it.start() }
+        // A stop can land meanwhile, and the loop may still hold a channel that it has taken out.
+        wanted.forEach { if (it in wanted && isConnected) it.start() }
     }
 
     private fun want(channel: Channel) {
         if (wanted.add(channel)) watch.resume()
+    }
+
+    private fun unwant(channel: Channel) {
+        wanted.remove(channel)
+        disconnectIfNothingIsWanted()
+    }
+
+    private fun disconnectIfNothingIsWanted() {
+        if (wanted.isEmpty() && channels.none { it.isStarted }) disconnect()
     }
 
     private companion object {
@@ -250,7 +265,11 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         private var limitMillis = 0L
         private var waitEndsAt = 0L
 
-        // What had been transferred when the current step of the wait began.
+        // When the heartbeat was sent, or a message has come since.
+        private var silentSince = 0L
+
+        // What had been transferred when the wait began, and when its current step did.
+        private var trafficAtStart: Traffic? = null
         private var trafficBefore: Traffic? = null
 
         // A failure that Simperium hasn't been told of yet.
@@ -389,11 +408,13 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         private fun awaitReply() {
             if (isGone || heartbeatSentAt != null) return
             heartbeatSentAt = SystemClock.uptimeMillis()
+            silentSince = SystemClock.uptimeMillis()
             startWait()
         }
 
         private fun startWait() {
-            trafficBefore = traffic()
+            trafficAtStart = traffic()
+            trafficBefore = trafficAtStart
             // Without the bytes, a large message on a slow line can't be told from a lost connection.
             limitMillis = if (trafficBefore == null) maxOf(replyMillis, UNCOUNTED_REPLY_MILLIS) else replyMillis
             waitEndsAt = SystemClock.uptimeMillis() + limitMillis
@@ -411,13 +432,16 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
                 if (this !== current || heartbeatSentAt == null || isDelivering || !isWanted()) return
 
                 val now = traffic()
-                val before = trafficBefore
-                if (now != null && before != null && now.hasMovedSince(before)) {
+                val isOver = SystemClock.uptimeMillis() >= waitEndsAt
+                // A step shows a fast transfer at once, the whole wait a slow one.
+                if (isTransfer(now, trafficBefore, STEP_RECEIVED, STEP_SENT) ||
+                    isOver && isTransfer(now, trafficAtStart, WAIT_RECEIVED, WAIT_SENT)
+                ) {
                     startWait()
                     return
                 }
                 trafficBefore = now
-                if (SystemClock.uptimeMillis() < waitEndsAt) {
+                if (!isOver) {
                     scheduleWaitStep()
                     return
                 }
@@ -429,22 +453,38 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
             giveUp()
         }
 
-        // Any message shows that the connection lives.
+        // More has to have been sent than received, as a lost connection still sends what it has in hand, now and then
+        // again. And what only leaves stops counting at some point: Simperium repeats a change for as long as it has no
+        // answer. That is late enough for a large change on a slow line.
+        private fun isTransfer(now: Traffic?, before: Traffic?, received: Long, sent: Long): Boolean {
+            if (now == null || before == null) return false
+            val isStillUploading = SystemClock.uptimeMillis() - silentSince < MAX_SENDING_MILLIS
+            return now.received - before.received >= received || isStillUploading && now.sent - before.sent >= sent
+        }
+
+        // Only the answer to a heartbeat ends the wait. Simperium may never see another message, when
+        // BackgroundWrites holds it back, and then sends no other heartbeat.
         @Synchronized
         private fun startDelivery(message: String) {
             isDelivering = true
             val sentAt = heartbeatSentAt ?: return
+            if (!message.startsWith(HEARTBEAT_PREFIX)) {
+                handler.removeCallbacks(unanswered)
+                return
+            }
             val isInTime = SystemClock.uptimeMillis() - sentAt <= REPLY_MILLIS
             // Without the bytes, one answer in time says nothing about how long a large message takes.
-            if (isInTime && trafficBefore != null && message.startsWith(HEARTBEAT_PREFIX)) replyMillis = REPLY_MILLIS
+            if (isInTime && trafficBefore != null) replyMillis = REPLY_MILLIS
             stopWaiting()
         }
 
-        // A heartbeat sent meanwhile has its whole wait from here.
+        // After a message the wait for an answer starts again, also for a heartbeat that was sent during its delivery.
         @Synchronized
         private fun endDelivery() {
             isDelivering = false
-            if (heartbeatSentAt != null) startWait()
+            if (heartbeatSentAt == null) return
+            silentSince = SystemClock.uptimeMillis()
+            startWait()
         }
 
         @Synchronized
@@ -459,6 +499,11 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
         const val REPLY_MILLIS = 10_000L
         const val UNCOUNTED_REPLY_MILLIS = 30_000L
         const val MAX_REPLY_MILLIS = 160_000L
+        const val STEP_RECEIVED = 16 * 1024L
+        const val STEP_SENT = 32 * 1024L
+        const val WAIT_RECEIVED = 32 * 1024L
+        const val WAIT_SENT = 64 * 1024L
+        const val MAX_SENDING_MILLIS = 30 * 60_000L
         const val NETWORK_SETTLE_MILLIS = 500L
         const val HOLD_MILLIS = 3_000L
         const val MAX_HOLD_MILLIS = 30_000L

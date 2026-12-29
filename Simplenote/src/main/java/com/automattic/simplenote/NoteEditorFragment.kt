@@ -4265,8 +4265,9 @@ class NoteEditorFragment :
         }
     }
 
+    // While another note is read, the editor still has the one being left, which says nothing of the next.
     override val isTextSearchable: Boolean
-        get() = !isTextTooLongToEdit
+        get() = mReadingNoteKey != null || !isTextTooLongToEdit
 
     override fun getEditableText(): CharSequence? = mContentEditText?.text
 

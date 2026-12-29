@@ -263,6 +263,15 @@ class LongLineNoteTest {
         assertUnchanged(NOTE)
     }
 
+    // With the editor gone, a hardware keyboard's focus goes to the page, which Android would tint all over.
+    @Test
+    fun thePageTakesTheKeyboardsFocusWithoutBeingTinted() {
+        app.open(NOTE)
+
+        assertTrue(view(R.id.note_editor).isFocusable)
+        assertFalse(view(R.id.note_editor).defaultFocusHighlightEnabled)
+    }
+
     @Test
     fun searchMatchesAreLeftOut() {
         app.open(NOTE) { putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 0 0 5 1 0 30000 5") }

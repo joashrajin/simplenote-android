@@ -93,7 +93,8 @@ class NoteWriteQueue private constructor(
         // The store failed, so the bucket has nothing of this to report any more.
         var isWaitingForRetry = false
 
-        // handedOver is from before a change from another device, which newest has. See [onLocalQueueChange].
+        // handedOver is from before a change from another device, which newest has, or follows a save that was. See
+        // [onLocalQueueChange].
         var isOvertaken = false
 
         // newest became null as the bucket's copy looked like handedOver, which may not be what stored it.
@@ -749,7 +750,11 @@ class NoteWriteQueue private constructor(
         val save = pending.newest.takeIf { it !== pending.handedOver }
         val next = when {
             delete != null -> Writes(delete, isDelete = true).apply { newest = pending.newest }
-            save != null -> Writes(save, isDelete = false).apply { newest = save }
+            // A late write of the save before can land on this one, so it stays marked until no save follows.
+            save != null -> Writes(save, isDelete = false).apply {
+                newest = save
+                isOvertaken = pending.isOvertaken
+            }
             else -> null
         }
 

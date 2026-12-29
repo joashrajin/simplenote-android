@@ -9,6 +9,7 @@ import com.simperium.Simperium
 import com.simperium.android.GuardedAndroidClient
 import com.simperium.android.QueueSerializer
 import com.simperium.android.WebSocketManager
+import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
@@ -45,15 +46,20 @@ class SyncedApp(
     /** Go between the guard and the stores, to fail their writes. */
     storeFault: (BucketStore<*>) -> BucketStore<*> = { it },
     ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
+    /** Goes between Simperium and everything that watches or guards its sockets. */
+    socketHook: (ConnectionProvider) -> ConnectionProvider = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
         GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
-            backgroundWrites.guardSockets(it)
+            socketHook(backgroundWrites.guardSockets(it))
         }
     } else {
-        GuardedAndroidClient(context, { it }) { it }
-    }.also { it.sockets = server }
+        GuardedAndroidClient(context, { it }) { socketHook(it) }
+    }.also {
+        it.sockets = server
+        it.traffic = { server.traffic }
+    }
     private lateinit var sockets: WebSocketManager
 
     /** How often the user was told that there was no room for a change. */

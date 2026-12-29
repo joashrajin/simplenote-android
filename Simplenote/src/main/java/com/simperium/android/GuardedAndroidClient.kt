@@ -3,6 +3,7 @@ package com.simperium.android
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.annotation.VisibleForTesting
+import com.automattic.simplenote.networking.Traffic
 import com.automattic.simplenote.networking.WatchedWebSocketManager
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
@@ -24,6 +25,10 @@ class GuardedAndroidClient(
     @VisibleForTesting
     var sockets: ConnectionProvider? = null
 
+    /** Counts what the app transfers, from before the buckets are built. */
+    @VisibleForTesting
+    var traffic: () -> Traffic? = Traffic::own
+
     /** Where the buckets are stored. */
     val database: SQLiteDatabase get() = mDatabase
 
@@ -42,6 +47,7 @@ class GuardedAndroidClient(
         sockets ?: AsyncWebSocketProvider(appId, mSessionId, mHttpClient),
         guardSockets,
         mContext,
+        traffic,
     )
 
     private inner class ResettableQueue : QueueSerializer(mDatabase) {

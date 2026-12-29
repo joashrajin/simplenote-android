@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import com.automattic.simplenote.networking.Traffic
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
@@ -137,6 +138,10 @@ class FakeSimperiumServer : ConnectionProvider {
     /** Sends a heartbeat back, as the real server does. */
     @Volatile
     var answersHeartbeats = false
+
+    /** What the app has transferred, or null as where Android doesn't count it. */
+    @Volatile
+    var traffic: Traffic? = Traffic(0, 0)
 
     /** What the next connects fail with, instead of opening a socket. */
     @Volatile

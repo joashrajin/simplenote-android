@@ -25,8 +25,11 @@ import java.util.concurrent.Executor
 /**
  * Simperium's [WebSocketManager], with what it lacks to get a connection back. It sends heartbeats and never looks for
  * the answers, so a connection that was lost without an error stays in use. It takes no request to connect while it
- * holds a socket, also one on a network that the device has left. And it only tries a failed connect again if the
- * failure is an [IOException], which a timeout or a refused handshake isn't.
+ * holds a socket, also one on a network that the device has left. It only tries a failed connect again if the failure
+ * is an [IOException], which a timeout or a refused handshake isn't. And a channel that was first started on an open
+ * socket doesn't start again on the next one.
+ *
+ * Without a channel that is started, or waiting to be, a lost socket or a failed connect stays with Simperium.
  *
  * The watch over [sockets] sits next to them, so that what is [around] it never hears of a socket that was given up.
  */
@@ -48,19 +51,21 @@ class WatchedWebSocketManager private constructor(
         sockets: ConnectionProvider,
         around: (ConnectionProvider) -> ConnectionProvider,
         context: Context,
-    ) : this(executor, appId, sessionId, serializer, sockets, around, context, SocketWatch(context))
+        traffic: () -> Traffic?,
+    ) : this(executor, appId, sessionId, serializer, sockets, around, context, SocketWatch(context, traffic))
 
     private val channels = CopyOnWriteArrayList<Channel>()
 
-    // The channels that have asked for a socket and not given it up.
-    private val waiting = Collections.newSetFromMap(ConcurrentHashMap<Channel, Boolean>())
+    // The channels that are started, or waiting for a socket to start on.
+    private val wanted = Collections.newSetFromMap(ConcurrentHashMap<Channel, Boolean>())
 
     init {
+        watch.isWanted = { wanted.isNotEmpty() }
         watch.reconnect = ::connect
     }
 
     override fun connect() {
-        watch.start()
+        if (wanted.isNotEmpty()) watch.start()
         super.connect()
     }
 
@@ -73,26 +78,48 @@ class WatchedWebSocketManager private constructor(
     override fun buildChannel(bucket: Bucket<*>): Channel = super.buildChannel(bucket).also { channels.add(it) }
 
     override fun onOpen(channel: Channel) {
-        waiting.add(channel)
+        want(channel)
         super.onOpen(channel)
+    }
+
+    // A channel that is started on an open socket says so with nothing but its first message.
+    override fun onMessage(event: Channel.MessageEvent) {
+        if (event.message.startsWith(INIT_PREFIX)) want(event.source as Channel)
+        super.onMessage(event)
     }
 
     // Simperium only disconnects here if it is connected or connecting. Between two attempts it would go on trying, in
     // the background too.
     override fun onClose(channel: Channel) {
-        waiting.remove(channel)
+        wanted.remove(channel)
         super.onClose(channel)
-        if (waiting.isEmpty() && channels.none { it.isStarted }) disconnect()
+        if (wanted.isEmpty() && channels.none { it.isStarted }) disconnect()
+    }
+
+    // A channel can still say that it is started on a socket that is gone, and would then not start on this one.
+    override fun onConnect() {
+        channels.forEach { it.onDisconnect() }
+        super.onConnect()
+        wanted.forEach { it.start() }
+    }
+
+    private fun want(channel: Channel) {
+        if (wanted.add(channel)) watch.resume()
+    }
+
+    private companion object {
+        const val INIT_PREFIX = "init:"
     }
 }
 
 /**
- * Gives up on the current socket if a heartbeat isn't answered, or if the default network is no longer the one that the
- * socket was opened on. It asks for another only while Simperium has not disconnected. Its waits run on the main
- * looper's clock, which doesn't wake the device.
+ * Gives up on the current socket if a heartbeat isn't answered and nothing is being transferred, or if the default
+ * network is no longer the one that the socket was opened on. It only does so while [isWanted], and asks for another
+ * only while Simperium has not disconnected. Its waits run on the main looper's clock, which doesn't wake the device.
  */
-private class SocketWatch(context: Context) {
+private class SocketWatch(context: Context, private val traffic: () -> Traffic?) {
     lateinit var reconnect: () -> Unit
+    lateinit var isWanted: () -> Boolean
 
     private val handler = Handler(Looper.getMainLooper())
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -113,9 +140,6 @@ private class SocketWatch(context: Context) {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
-    // Only the main thread uses it.
-    private var defaultNetwork: Network? = null
-
     // Several callbacks come for one change, so this waits for the last of them.
     private val checkNetwork = Runnable { onDefaultNetworkSettled() }
 
@@ -130,6 +154,12 @@ private class SocketWatch(context: Context) {
     fun start() {
         isStopped = false
         if (networkCallback == null) networkCallback = watchDefaultNetwork()
+    }
+
+    /** A channel needs the socket now. What was left alone while none did is taken up again. */
+    fun resume() {
+        start()
+        current?.resumeWait()
     }
 
     fun stop() {
@@ -148,28 +178,24 @@ private class SocketWatch(context: Context) {
     @Suppress("DEPRECATION")
     private fun onDefaultNetworkSettled() {
         val socket = current ?: return
-        if (isStopped || socket.network == null || socket.network == defaultNetwork) return
-        if (connectivity?.activeNetworkInfo?.isConnected != true) return
+        // Not the network that the callback names: before Android 8.1 that can be the one under a VPN.
+        val active = connectivity?.activeNetwork ?: return
+        if (isStopped || !isWanted() || socket.network == null || socket.network == active) return
+        if (connectivity.activeNetworkInfo?.isConnected != true) return
 
         log("Network changed, reconnecting")
         replyMillis = REPLY_MILLIS
         failures = 0
         // Nothing to give up if it is gone already, and Simperium then waits to try again.
-        socket.giveUp()
-        reconnect()
+        socket.giveUp { if (!isStopped) reconnect() }
     }
 
     private fun watchDefaultNetwork(): ConnectivityManager.NetworkCallback? {
         val manager = connectivity ?: return null
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                // Before Android 7 this hears of every network, not only of the default one.
-                val default = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) network else manager.activeNetwork
-                handler.post {
-                    defaultNetwork = default ?: return@post
-                    handler.removeCallbacks(checkNetwork)
-                    handler.postDelayed(checkNetwork, NETWORK_SETTLE_MILLIS)
-                }
+                handler.removeCallbacks(checkNetwork)
+                handler.postDelayed(checkNetwork, NETWORK_SETTLE_MILLIS)
             }
         }
 
@@ -212,39 +238,62 @@ private class SocketWatch(context: Context) {
         @Volatile
         private var connection: Connection? = null
 
-        // When the heartbeat that has no answer yet was sent.
+        // Simperium is taking the socket, and can't be told of its end at the same time.
+        private var isOpening = false
+        private var afterOpening: (() -> Unit)? = null
+
+        // Nothing behind the message that Simperium has in hand can be read, the answer to a heartbeat included.
+        private var isDelivering = false
+
+        // When the heartbeat that has no answer yet was sent, how long its answer may take, and until when that is.
         private var heartbeatSentAt: Long? = null
+        private var limitMillis = 0L
+        private var waitEndsAt = 0L
+
+        // What had been transferred when the current step of the wait began.
+        private var trafficBefore: Traffic? = null
 
         // A failure that Simperium hasn't been told of yet.
         private var report: Runnable? = null
 
-        private val unanswered = Runnable {
-            if (this === current && isAwaitingReply()) {
-                log("Heartbeat unanswered, reconnecting")
-                // A connection that is only slow gets longer the next time, so that it isn't dropped again and again.
-                replyMillis = minOf(replyMillis * 2, MAX_REPLY_MILLIS)
-                giveUp()
-            }
-        }
+        private val unanswered = Runnable { onWaitStep() }
 
         override fun onConnect(connection: Connection) {
-            if (isGone) {
+            if (!open(connection)) {
                 connection.close()
                 return
             }
 
-            this.connection = connection
-            failures = 0
-            listener.onConnect(this)
+            try {
+                listener.onConnect(this)
+            } finally {
+                opened()?.invoke()
+            }
+        }
 
-            // Given up while Simperium was taking it, which would leave it with a socket that is closed.
-            if (isGone && this === current) listener.onDisconnect(null)
+        // In one step with giving up, so that a connection is either closed by that or here.
+        @Synchronized
+        private fun open(connection: Connection): Boolean {
+            if (isGone) return false
+            this.connection = connection
+            isOpening = true
+            return true
+        }
+
+        @Synchronized
+        private fun opened() = afterOpening.also {
+            isOpening = false
+            afterOpening = null
         }
 
         override fun onMessage(message: String) {
             if (isGone) return
-            heard(message)
-            listener.onMessage(message)
+            startDelivery(message)
+            try {
+                listener.onMessage(message)
+            } finally {
+                endDelivery()
+            }
         }
 
         override fun onDisconnect(exception: Exception?) {
@@ -254,7 +303,7 @@ private class SocketWatch(context: Context) {
         override fun onError(exception: Exception) {
             if (isGone) return
 
-            if (exception is IOException) {
+            if (exception is IOException || !isWanted()) {
                 if (retire()) listener.onError(exception)
                 return
             }
@@ -285,17 +334,30 @@ private class SocketWatch(context: Context) {
             connection?.close()
         }
 
-        fun giveUp() {
-            val open = connection
-            if (!retire()) return
-
-            open?.close()
-
-            if (open == null) {
-                listener.onError(IOException("Gave up connecting"))
-            } else {
-                listener.onDisconnect(null)
+        /**
+         * Tells Simperium that it is lost, then does [then]. While Simperium is taking it, the socket's thread does
+         * both once that is done.
+         */
+        fun giveUp(then: () -> Unit = {}) {
+            val isRetired = synchronized(this) {
+                if (isOpening) {
+                    afterOpening = { giveUp(then) }
+                    return
+                }
+                retire()
             }
+
+            if (isRetired) {
+                val open = connection
+                open?.close()
+
+                if (open == null) {
+                    listener.onError(IOException("Gave up connecting"))
+                } else {
+                    listener.onDisconnect(null)
+                }
+            }
+            then()
         }
 
         fun giveUpAttempt() {
@@ -305,6 +367,11 @@ private class SocketWatch(context: Context) {
         /** Closes it without a word to Simperium, which has asked for another one. */
         fun abandon() {
             if (retire()) connection?.close()
+        }
+
+        @Synchronized
+        fun resumeWait() {
+            if (heartbeatSentAt != null && !isDelivering) startWait()
         }
 
         @Synchronized
@@ -321,19 +388,62 @@ private class SocketWatch(context: Context) {
         private fun awaitReply() {
             if (isGone || heartbeatSentAt != null) return
             heartbeatSentAt = SystemClock.uptimeMillis()
-            handler.postDelayed(unanswered, replyMillis)
+            startWait()
         }
 
-        @Synchronized
-        private fun isAwaitingReply() = heartbeatSentAt != null
+        private fun startWait() {
+            trafficBefore = traffic()
+            // Without the bytes, a large message on a slow line can't be told from a lost connection.
+            limitMillis = if (trafficBefore == null) maxOf(replyMillis, UNCOUNTED_REPLY_MILLIS) else replyMillis
+            waitEndsAt = SystemClock.uptimeMillis() + limitMillis
+            scheduleWaitStep()
+        }
+
+        // In steps of the shortest wait, in each of which the transfer has to go on.
+        private fun scheduleWaitStep() {
+            handler.removeCallbacks(unanswered)
+            handler.postDelayed(unanswered, minOf(REPLY_MILLIS, waitEndsAt - SystemClock.uptimeMillis()))
+        }
+
+        private fun onWaitStep() {
+            synchronized(this) {
+                if (this !== current || heartbeatSentAt == null || isDelivering || !isWanted()) return
+
+                val now = traffic()
+                val before = trafficBefore
+                if (now != null && before != null && now.hasMovedSince(before)) {
+                    startWait()
+                    return
+                }
+                trafficBefore = now
+                if (SystemClock.uptimeMillis() < waitEndsAt) {
+                    scheduleWaitStep()
+                    return
+                }
+                // A connection that is only slow gets longer the next time, so that it isn't dropped again and again.
+                replyMillis = minOf(limitMillis * 2, MAX_REPLY_MILLIS)
+            }
+
+            log("Heartbeat unanswered, reconnecting")
+            giveUp()
+        }
 
         // Any message shows that the connection lives.
         @Synchronized
-        private fun heard(message: String) {
+        private fun startDelivery(message: String) {
+            isDelivering = true
             val sentAt = heartbeatSentAt ?: return
             val isInTime = SystemClock.uptimeMillis() - sentAt <= REPLY_MILLIS
-            if (isInTime && message.startsWith(HEARTBEAT_PREFIX)) replyMillis = REPLY_MILLIS
+            // Without the bytes, one answer in time says nothing about how long a large message takes.
+            if (isInTime && trafficBefore != null && message.startsWith(HEARTBEAT_PREFIX)) replyMillis = REPLY_MILLIS
             stopWaiting()
+        }
+
+        // A heartbeat sent meanwhile has its whole wait from here.
+        @Synchronized
+        private fun endDelivery() {
+            isDelivering = false
+            if (heartbeatSentAt != null) startWait()
         }
 
         @Synchronized
@@ -346,6 +456,7 @@ private class SocketWatch(context: Context) {
     private companion object {
         const val HEARTBEAT_PREFIX = "h:"
         const val REPLY_MILLIS = 10_000L
+        const val UNCOUNTED_REPLY_MILLIS = 30_000L
         const val MAX_REPLY_MILLIS = 160_000L
         const val NETWORK_SETTLE_MILLIS = 500L
         const val HOLD_MILLIS = 3_000L

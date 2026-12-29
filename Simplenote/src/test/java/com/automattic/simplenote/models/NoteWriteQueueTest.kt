@@ -210,6 +210,20 @@ class NoteWriteQueueTest {
         assertTrue(stored.isPinned)
     }
 
+    // The editor's listener can run first, and puts in the text of the save that waits.
+    @Test
+    fun aWaitingSaveIsNotTakenForStoredOnceTheEditorsTextIsInTheNote() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        val note = bucket.get(KEY)
+        note.content = "typed"
+        note.isTextFromEditor = true
+
+        (bucket.schema as Note.Schema).writeQueue!!.onBeforeUpdateObject(bucket, note)
+
+        assertEquals("typed", bucket.getUnstored(KEY)?.content)
+    }
+
     private fun remoteTag(tag: String): RemoteChange {
         val replaceTags = JSONObject().put("o", "r").put("v", JSONArray(listOf(tag)))
         return RemoteChange(

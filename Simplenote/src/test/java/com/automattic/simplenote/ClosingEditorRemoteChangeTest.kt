@@ -40,6 +40,7 @@ class ClosingEditorRemoteChangeTest {
     private val app = SyncedEditor()
     private val heldSaves = mutableListOf<CountDownLatch>()
     private lateinit var unheld: Any
+    private lateinit var releaseHeld: () -> Unit
 
     @After
     fun close() {
@@ -304,7 +305,7 @@ class ClosingEditorRemoteChangeTest {
     }
 
     @Test
-    fun aRewriteThatCannotBeMergedKeepsThisTextOnceInANewNote() {
+    fun aRewriteOverTheWaitingTextKeepsItOnceInANewNote() {
         app.open(NOTE)
         val release = holdSaves()
         app.type(" Mine.")
@@ -379,6 +380,71 @@ class ClosingEditorRemoteChangeTest {
 
         assertEverywhere(NOTE.replace("Title", "Big title") + TOO_MUCH_TEXT)
         assertNeverUndone("Big title")
+    }
+
+    @Test
+    fun anUnsentEditAndAWaitingOneBothStayWithAChangeMadeMeanwhile() {
+        leaveAnUnsentEditAndAWaitingSave()
+
+        app.changeWhileDisconnected { it.put("content", editTitle(it.getString("content"))) }
+        app.reconnect()
+        app.waitUntilReceived()
+        releaseHeld()
+        app.settle()
+
+        assertEverywhere("$MERGED More.")
+        assertNeverUndone("Big title")
+    }
+
+    @Test
+    fun anUnsentEditAndAWaitingOneStayOnceWhenARewriteCannotBeMerged() {
+        leaveAnUnsentEditAndAWaitingSave()
+
+        app.changeWhileDisconnected { it.put("content", REWRITE) }
+        app.reconnect()
+        app.waitUntilReceived()
+        releaseHeld()
+        app.settle()
+
+        assertEquals(REWRITE, app.storedContent())
+        assertEquals(REWRITE, app.serverContent())
+        assertEquals(listOf("$NOTE Mine. More."), app.otherNotes())
+        assertNeverUndone("Something else")
+    }
+
+    @Test
+    fun anUnsentEditAndAWaitingOneThatClashAreKeptOnceInOneNewNote() {
+        app.open(NOTE)
+        app.disconnect()
+        app.editor().text!!.replace(NOTE.indexOf("Last"), NOTE.indexOf("Last") + "Last".length, "Final")
+        app.pane().saveNoteNow()
+        app.waitUntil("the first save is stored") { app.notes.getUnstored(SyncedEditor.KEY) == null }
+        val release = holdSaves()
+        app.type(" More.")
+        app.destroy()
+
+        app.changeWhileDisconnected { it.put("content", it.getString("content").replace("Last", "Closing")) }
+        app.reconnect()
+        app.waitUntilReceived()
+        release()
+        app.settle()
+
+        val theirs = NOTE.replace("Last", "Closing")
+        assertEquals(theirs, app.storedContent())
+        assertEquals(theirs, app.serverContent())
+        assertEquals(listOf("${NOTE.replace("Last", "Final")} More."), app.otherNotes())
+    }
+
+    /** Offline, with " Mine." stored and not sent, and " More." typed after it in a save that is held. */
+    private fun leaveAnUnsentEditAndAWaitingSave() {
+        app.open(NOTE)
+        app.disconnect()
+        app.type(" Mine.")
+        app.pane().saveNoteNow()
+        app.waitUntil("the first save is stored") { app.notes.getUnstored(SyncedEditor.KEY) == null }
+        releaseHeld = holdSaves()
+        app.type(" More.")
+        app.destroy()
     }
 
     private fun openAgain() {

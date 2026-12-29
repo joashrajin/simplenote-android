@@ -538,16 +538,23 @@ class NoteWriteQueue private constructor(
             // Not with the lock held, as a clash makes a new note.
             val carried = if (save.isOlderThan(after)) withChange(save, before, after) else save
 
-            synchronized(lock) {
-                val pending = writes[key]
-
+            val isTaken = synchronized(lock) {
                 // Saved or deleted meanwhile otherwise.
-                if (pending != null && pending.newest === save) {
+                val pending = writes[key]?.takeIf { it.newest === save }
+
+                if (pending != null) {
                     pending.newest = carried
                     pending.isOvertaken = true
                     if (carried !== save && !carried.isSaveWithNothingToSync) savesToSync++
-                    return
                 }
+
+                pending != null
+            }
+
+            if (isTaken) {
+                // At once too, so that the row isn't behind the synced copy until then.
+                changeThreadWrites?.store(bucket, carried)
+                return
             }
         }
     }

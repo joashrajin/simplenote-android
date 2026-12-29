@@ -277,6 +277,7 @@ private class SocketWatch(context: Context, private val traffic: () -> Traffic?)
             if (isGone) return false
             this.connection = connection
             isOpening = true
+            failures = 0
             return true
         }
 

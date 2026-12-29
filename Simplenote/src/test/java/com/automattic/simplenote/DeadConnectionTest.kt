@@ -328,6 +328,23 @@ class DeadConnectionTest {
         app.awaitChannels(sockets = 2)
     }
 
+    // Simperium's retries run in real time, and what is held back waits for the looper's clock, which isn't moved.
+    @Test
+    fun aFailureAfterASuccessfulConnectIsToldAtOnce() {
+        val app = syncedApp()
+        server.connectFailure = Exception("Unable to complete websocket handshake")
+        server.await { server.socket.disconnect() }
+        app.waitUntil("two connects have failed") { server.failedConnects == 2 }
+        server.connectFailure = null
+        pass(seconds = 3)
+        app.awaitChannels(sockets = 2)
+
+        server.connectFailure = Exception("Unable to complete websocket handshake")
+        server.await { server.socket.disconnect() }
+
+        app.waitUntil("tried again without a wait of its own") { server.failedConnects == 4 }
+    }
+
     @Test
     fun aStoppedSimperiumStopsTryingToConnect() {
         val app = syncedApp()

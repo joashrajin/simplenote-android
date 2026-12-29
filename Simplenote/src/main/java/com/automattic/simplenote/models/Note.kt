@@ -190,12 +190,8 @@ class Note : BucketObject {
 
     var tags: List<String>
         get() {
-            var tags = getProperty(TAGS_PROPERTY) as JSONArray?
-
-            if (tags == null) {
-                tags = JSONArray()
-                setProperty(TAGS_PROPERTY, tags)
-            }
+            // A missing list isn't stored: another thread can be reading a note that the write queue has.
+            val tags = getProperty(TAGS_PROPERTY) as JSONArray? ?: return ArrayList()
 
             val length = tags.length()
 
@@ -310,14 +306,8 @@ class Note : BucketObject {
         setProperty(TAGS_PROPERTY, tags)
     }
 
-    fun getSystemTags(): JSONArray {
-        var tags = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray?
-        if (tags == null) {
-            tags = JSONArray()
-            setProperty(SYSTEM_TAGS_PROPERTY, tags)
-        }
-        return tags
-    }
+    // A missing list isn't stored, as with tags.
+    fun getSystemTags(): JSONArray = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray? ?: JSONArray()
 
     fun enableMarkdown() {
         isMarkdownEnabled = true
@@ -493,7 +483,7 @@ class Note : BucketObject {
 
         // Ensure we don't add the same tag again
         if (!hasSystemTag(tag)) {
-            getSystemTags().put(tag)
+            setProperty(SYSTEM_TAGS_PROPERTY, getSystemTags().put(tag))
         }
     }
 

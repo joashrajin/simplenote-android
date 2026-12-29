@@ -386,6 +386,35 @@ class NoteWriteQueueCarryTest {
         fixture.store.beforeSave = {}
     }
 
+    @Test
+    fun readingTheListsOfACarriedNoteLeavesItAsItWas() {
+        addNote("one")
+        fixture.ghosts.saveGhost(bucket, Ghost(KEY, 1, JSONObject().put("content", "one").put("deleted", false)))
+        edit { content = "one\ntwo" }
+        applyFromServer(2) { put("content", "zero\none") }
+        finishChange()
+        // The instance that the queue keeps, which the main thread copies.
+        val carried = writes.lastStored!!
+        val names = carried.diffableValue.keys()
+        names.next()
+
+        carried.tags
+        carried.isPinned
+
+        names.next()
+        assertFalse("an empty list would be sent", carried.diffableValue.has("tags"))
+        assertFalse("an empty list would be sent", carried.diffableValue.has("systemTags"))
+    }
+
+    @Test
+    fun aSystemTagAddedToANoteWithoutTheListIsKept() {
+        val note = Note(KEY)
+
+        note.isPinned = true
+
+        assertTrue(note.isPinned)
+    }
+
     private fun addNote(content: String) = fixture.addSyncedNote(KEY, content)
 
     private fun edit(change: Note.() -> Unit) = bucket.getNewest(KEY).apply(change).save()

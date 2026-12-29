@@ -29,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.ThreadPoolExecutor
 
@@ -152,6 +153,21 @@ class SyncedApp(
     fun reconnect() = sockets.connect()
 
     fun resendUnanswered() = backgroundWrites.resendUnanswered()
+
+    /** Keeps Simperium's pool from starting what it is handed, until the returned function is called. */
+    fun holdPool(): () -> Unit {
+        val release = CountDownLatch(1)
+        repeat(pool.corePoolSize) {
+            pool.execute {
+                try {
+                    release.await()
+                } catch (_: InterruptedException) {
+                    // [kill] ends the pool.
+                }
+            }
+        }
+        return release::countDown
+    }
 
     /** Ends the threads. What they had stored stays. */
     fun kill() {

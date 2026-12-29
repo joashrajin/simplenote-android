@@ -135,7 +135,11 @@ class NotesBucketFixture(
         private val held = ArrayList<Runnable>()
         var holds = true
 
+        /** Runs as a task is handed over, on the thread that saves. */
+        var beforeHold: () -> Unit = {}
+
         override fun execute(task: Runnable) {
+            beforeHold()
             if (holds) held.add(task) else task.run()
         }
 

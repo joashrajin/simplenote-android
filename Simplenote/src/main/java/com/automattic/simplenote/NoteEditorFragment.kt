@@ -71,6 +71,7 @@ import com.automattic.simplenote.compose.LongLineNote
 import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteSaves
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
@@ -495,7 +496,14 @@ class NoteEditorFragment :
 
             mPublishRestoreValue?.let {
                 note.isPublished = it
-                note.save()
+                // Into the newest copy, as this one may be older than a pin from the list. Before Retry reads it.
+                holdingSaveLocks {
+                    try {
+                        mNotesBucket.getNewestOf(note).apply { isPublished = it }.save()
+                    } catch (_: BucketObjectMissingException) {
+                        // Gone, so there is nothing to put back.
+                    }
+                }
             }
 
             updatePublishedState(false)
@@ -3136,6 +3144,9 @@ class NoteEditorFragment :
         )
     }
 
+    // NoteSaves too, so that a pin or the trash from the list can't land between this save's read and its store.
+    private inline fun <T> holdingSaveLocks(save: () -> T): T = synchronized(mSaveLock) { synchronized(NoteSaves, save) }
+
     @MainThread
     private fun saveNote() {
         saveNote(newMarkdownEnabled = null)
@@ -3154,7 +3165,7 @@ class NoteEditorFragment :
      * Stores [copy] unless the editor has moved on since: a newer copy, text or note is saved by itself. Runs on the
      * main thread or in the background, so it touches no views. Returns whether it changed the note's stored text.
      */
-    private fun storeCopy(copy: SaveCopy): Boolean = synchronized(mSaveLock) {
+    private fun storeCopy(copy: SaveCopy): Boolean = holdingSaveLocks {
         val held = mNote
         if (copy.version != mSaveVersion || held == null || copy.noteKey != held.simperiumKey) {
             return false

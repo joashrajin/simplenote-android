@@ -9,6 +9,7 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteSaves
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getStored
@@ -29,6 +30,7 @@ import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.GhostMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -408,11 +410,12 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = write {
         keys.mapNotNull { key ->
-            getOrSkip(key)?.also { note ->
-                if (note.isDeleted != trashed) {
-                    note.isDeleted = trashed
-                    note.modificationDate = Calendar.getInstance()
-                    note.save()
+            changeNewest(key) { note ->
+                (note.isDeleted != trashed).also {
+                    if (it) {
+                        note.isDeleted = trashed
+                        note.modificationDate = Calendar.getInstance()
+                    }
                 }
             }
         }
@@ -441,11 +444,12 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = write {
         keys.mapNotNull { key ->
-            getOrSkip(key)?.also { note ->
-                if (note.isPinned != pinned) {
-                    note.isPinned = pinned
-                    note.modificationDate = Calendar.getInstance()
-                    note.save()
+            changeNewest(key) { note ->
+                (note.isPinned != pinned).also {
+                    if (it) {
+                        note.isPinned = pinned
+                        note.modificationDate = Calendar.getInstance()
+                    }
                 }
             }
         }
@@ -475,9 +479,9 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun setPublished(key: String, published: Boolean) = write {
-        getOrSkip(key)?.also { note ->
+        changeNewest(key) { note ->
             note.isPublished = published
-            note.save()
+            true
         }
     }
 
@@ -529,6 +533,39 @@ class SimperiumNotesRepository @Inject constructor(
 
     // The newest save, stored or not: a flag written to an older copy would bring the older text back.
     private fun getOrSkip(key: String): Note? = notesBucket.getUnstored(key) ?: getStoredOrSkip(key)
+
+    /**
+     * Saves the newest copy of [key] after [change], unless that returns false. The save writes the whole note, so it
+     * starts over if this note was saved since it was read, or its synced copy changed while it was read. It doesn't
+     * see a change from another device that is only half stored, or one that comes after that.
+     */
+    private fun changeNewest(key: String, change: (Note) -> Boolean): Note? {
+        while (true) {
+            val saves = NoteSaves.watch(key)
+            try {
+                // A stored note has the version that was read before its row. A waiting save can have an older one.
+                val before = if (notesBucket.getUnstored(key) != null) syncedVersion(key) else null
+                val note = getOrSkip(key)
+                if (note == null || !change(note)) return note
+                // A change from another device is stored without a save.
+                if (syncedVersion(key) != (before ?: note.syncedVersion)) continue
+                synchronized(NoteSaves) {
+                    if (!saves.isSaved) {
+                        note.save()
+                        return note
+                    }
+                }
+            } finally {
+                NoteSaves.end(saves)
+            }
+        }
+    }
+
+    private fun syncedVersion(key: String): Int = try {
+        nullIfTooLong { notesBucket.getGhost(key)?.version } ?: 0
+    } catch (_: GhostMissingException) {
+        0
+    }
 
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also

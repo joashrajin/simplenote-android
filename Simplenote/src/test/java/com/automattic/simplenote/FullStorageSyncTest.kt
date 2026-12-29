@@ -486,9 +486,18 @@ class FullStorageSyncTest {
         app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
         changeElsewhere("changed elsewhere")
 
+        // The answer to the deletion is on the way, so the note is back to be typed into.
+        server.holdsAnswers = true
         restart()
-        app.waitUntil("the note comes back") { storedText() == "changed elsewhere" && !app.isWriting() }
+        app.waitUntil("the note comes back") {
+            serverContent() == null && storedText() == "changed elsewhere" && !app.isWriting()
+        }
         notes().getNewest(KEY).apply { content = "typed since" }.save()
+        app.waitUntil("the text is stored") { storedText() == "typed since" && !app.isWriting() }
+        server.await {
+            server.holdsAnswers = false
+            server.sendHeldAnswers()
+        }
         app.waitUntil("the server has the text") {
             serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
         }
@@ -496,6 +505,16 @@ class FullStorageSyncTest {
         app.waitFor(Duration.ofSeconds(8))
 
         assertEquals("typed since", storedText())
+        assertEquals("typed since", serverContent())
+        val context = SecondDevice(ApplicationProvider.getApplicationContext<Application>())
+        val second = SyncedApp(context, server)
+        try {
+            second.logIn(ACCOUNT)
+            second.assertSyncedWith(ACCOUNT)
+            assertEquals("typed since", second.content(KEY))
+        } finally {
+            second.kill()
+        }
     }
 
     @Test

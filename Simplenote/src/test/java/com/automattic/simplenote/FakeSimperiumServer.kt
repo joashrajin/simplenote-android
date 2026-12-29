@@ -227,6 +227,9 @@ class FakeSimperiumServer : ConnectionProvider {
         heldEntities.clear()
     }
 
+    /** What [holdsAnswers] kept never arrives, as with a connection that was lost. */
+    fun loseHeldAnswers() = heldAnswers.clear()
+
     fun sendHeldAnswers() {
         val answers = heldAnswers.toList()
         heldAnswers.clear()

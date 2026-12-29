@@ -96,10 +96,16 @@ class SyncedEditor {
     val screen: AppCompatActivity get() = controller.get()
     val activity: NoteEditorActivity get() = screen as NoteEditorActivity
 
-    fun open(content: String, tags: List<String> = emptyList(), isTrashed: Boolean = false) {
+    fun open(
+        content: String,
+        tags: List<String> = emptyList(),
+        isTrashed: Boolean = false,
+        extras: Intent.() -> Unit = {},
+    ) {
         download(content, tags, isTrashed)
 
         val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+            .apply(extras)
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         waitUntilShown()
     }
@@ -128,7 +134,8 @@ class SyncedEditor {
 
     private fun waitUntilShown() {
         waitUntil("the editor shows the note") {
-            editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
+            (editor().text.isNotEmpty() || editor().heldText != null) &&
+                !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
         }
         waitUntilSynced()
     }

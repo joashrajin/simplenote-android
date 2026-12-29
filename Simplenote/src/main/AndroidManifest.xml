@@ -361,6 +361,17 @@
             android:required="false">
         </uses-library>
 
+        <!-- A note too large to share in an Intent goes to the chosen app as a file. -->
+        <provider
+            android:name=".utils.SharedNoteFileProvider"
+            android:authorities="${applicationId}.sharednotes"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_note_paths" />
+        </provider>
+
     </application>
 
 </manifest>

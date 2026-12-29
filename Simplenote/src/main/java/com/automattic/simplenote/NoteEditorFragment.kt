@@ -743,6 +743,12 @@ class NoteEditorFragment :
                         if (mMarkdown!!.visibility == View.VISIBLE) {
                             Handler(Looper.getMainLooper()).postDelayed(
                                 {
+                                    // The editor scrolls to no saved position in a text too long to edit, and so
+                                    // has not started to save this page's. A note being read is not this page's.
+                                    if (!mIsLoadingNote && mNote?.simperiumKey != null) {
+                                        scrollKeeper()?.listen()
+                                    }
+
                                     // A find scrolls to its match, which the saved position would undo.
                                     if (mNote != null && mNote!!.simperiumKey != null &&
                                         mFindViewport?.isOn != true
@@ -984,7 +990,8 @@ class NoteEditorFragment :
     }
 
     private fun saveScrollPosition(scrollY: Int) {
-        if (mNote != null) {
+        // The notice over a text too long to edit has no place of its own, and would replace the Preview's.
+        if (mNote != null && !(isTextTooLongToEdit && !isTabletMarkdownVisible())) {
             mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
         }
     }

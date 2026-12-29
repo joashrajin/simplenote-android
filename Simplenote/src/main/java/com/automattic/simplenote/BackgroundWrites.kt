@@ -918,6 +918,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // together, [write] goes alone, and then [record], which only logs a failure.
     private fun inOneCommit(record: () -> Unit, write: () -> Unit) {
         val database = database ?: return write()
+        val wasInTransaction = database.inTransaction()
 
         try {
             database.beginTransaction()
@@ -929,6 +930,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 database.endTransaction()
             }
         } catch (_: SQLiteException) {
+            // Simperium's indexing can have left a level of its own open, and the second try would end inside it.
+            if (!wasInTransaction) endTransactions()
             write()
             record()
         }

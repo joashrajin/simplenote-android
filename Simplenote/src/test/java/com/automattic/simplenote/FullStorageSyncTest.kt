@@ -854,6 +854,24 @@ class FullStorageSyncTest {
     }
 
     @Test
+    fun aRowWhoseIndexesFindRoomOnTheSecondTryLeavesNoTransactionBehind() {
+        startWithSyncedNote("synced")
+        assertAnotherThreadCan("add the trigger") {
+            app.execSql("CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END")
+        }
+        val secondTry = CountDownLatch(1)
+        indexesWithoutRoomOnce = secondTry
+
+        server.push(server.account(ACCOUNT), "note", changeElsewhere("changed elsewhere"))
+
+        assertTrue(secondTry.await(10, TimeUnit.SECONDS))
+        assertAnotherThreadCan("read") { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
+        app.waitUntil("the change is applied") { !app.isWriting() }
+        assertEquals("changed elsewhere", storedText())
+        app.database.rawQuery("SELECT 1 FROM unwritten_rows", null).use { assertEquals(0, it.count) }
+    }
+
+    @Test
     fun aWriteThatFailsForAnotherReasonLeavesNoTransactionBehind() =
         assertNoTransactionAfterAFailedWrite { store, note -> store.save(note, KEY, "{}", emptyList()) }
 
@@ -1029,6 +1047,9 @@ class FullStorageSyncTest {
     private fun <T : Syncable> faultyStore(store: BucketStore<T>) = object : BucketStore<T> by store {
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
             failIf("row")
+            indexesWithoutRoomOnce?.let { latch ->
+                return saveWithoutRoomInTheIndexesOnce(latch) { store.save(note, key, json, indexes) }
+            }
             if (note is Note && note.simperiumKey == KEY && "altogether" in note.content) failIf("their row")
             store.save(note, key, json, indexes)
             holdCopySave?.takeIf { note is Note && key != KEY }?.let { latch ->
@@ -1050,6 +1071,30 @@ class FullStorageSyncTest {
             store.delete(note)
             // As when the row is deleted and its indexes can't be.
             failIf("unindex")
+        }
+    }
+
+    // The next row save finds no room as it deletes the old indexes, and the one after it does. That one counts down.
+    @Volatile
+    private var indexesWithoutRoomOnce: CountDownLatch? = null
+
+    @Volatile
+    private var hasFoundNoRoomInTheIndexes = false
+
+    private fun saveWithoutRoomInTheIndexesOnce(secondTry: CountDownLatch, save: () -> Unit) {
+        if (!hasFoundNoRoomInTheIndexes) {
+            hasFoundNoRoomInTheIndexes = true
+            try {
+                save()
+            } catch (_: SQLiteConstraintException) {
+                // Simperium's indexing has left the transaction it began open.
+                throw SQLiteFullException("database or disk is full")
+            }
+        } else {
+            app.execSql("DROP TRIGGER no_room")
+            save()
+            indexesWithoutRoomOnce = null
+            secondTry.countDown()
         }
     }
 

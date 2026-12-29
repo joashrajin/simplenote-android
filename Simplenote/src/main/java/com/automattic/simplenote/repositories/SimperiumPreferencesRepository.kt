@@ -31,7 +31,8 @@ import javax.inject.Inject
 
 /**
  * A choice made with [setAnalyticsEnabled] counts until the server has acknowledged it: until then every read gives
- * the choice kept on the device, and a preferences object that says otherwise is written again.
+ * the choice kept on the device, and a preferences object that says otherwise is written again. After a download and
+ * at a start, it is also saved again while only the server's version says otherwise.
  *
  * "On" is what the app starts with, so it only counts that way once the server's version of the preferences object
  * is known. Before that, a synced "off" wins over it.
@@ -145,7 +146,7 @@ class SimperiumPreferencesRepository @Inject constructor(
             tapped = null
             refreshSnapshot()
             endWaitIfAcknowledged()
-            restoreUnacknowledgedChoice()
+            restoreUnacknowledgedChoice(isAfterDownload = true)
         }
     }
 
@@ -169,7 +170,7 @@ class SimperiumPreferencesRepository @Inject constructor(
         sharedPreferences.registerOnSharedPreferenceChangeListener(keptChoiceListener)
         // The process may have ended between an event and what follows it
         endWaitIfAcknowledged()
-        restoreUnacknowledgedChoice()
+        restoreUnacknowledgedChoice(isAfterDownload = true)
     }
 
     override suspend fun isAnalyticsEnabled(): Boolean = withContext(ioDispatcher) {
@@ -356,14 +357,19 @@ class SimperiumPreferencesRepository @Inject constructor(
         }
     }
 
-    private fun restoreUnacknowledgedChoice() {
+    // Not after a save or a change of the queue: the server's version stays behind until it answers, or if it refuses
+    private fun restoreUnacknowledgedChoice(isAfterDownload: Boolean = false) {
         if (!isUnacknowledged()) return
         mainScope.launch {
             try {
+                // Read before the object: once there is a change version, the download has stored the row too
+                val isDownloaded = isAfterDownload && preferencesBucket.hasChangeVersion()
                 val preferences = storedPreferences() ?: return@launch
                 if (!isUnacknowledged()) return@launch
                 val kept = keptChoice()
-                if (preferences.lacksAnalyticsChoice || preferences.analyticsEnabled != kept) {
+                // The row can have the choice with nothing queued that would send it
+                val isUnsent = isDownloaded && preferences.serverAnalyticsChoice != kept
+                if (preferences.lacksAnalyticsChoice || preferences.analyticsEnabled != kept || isUnsent) {
                     preferences.analyticsEnabled = kept
                     preferences.save()
                 }

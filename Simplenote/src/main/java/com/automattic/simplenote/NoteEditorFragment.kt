@@ -1520,6 +1520,10 @@ class NoteEditorFragment :
         // Another note's typing waits, as that note can still be loading.
         val typingState = mTypingState?.takeIf { it.isFor(mNote?.simperiumKey) } ?: return
         mTypingState = null
+        // There is no cursor to go on from in a text too long to edit.
+        if (isTextTooLongToEdit) {
+            return
+        }
 
         val contentEditText = mContentEditText!!
         // The user may have gone on to another field while the note loaded.
@@ -2387,7 +2391,10 @@ class NoteEditorFragment :
         }
 
         val root = mRootView!!
-        root.findViewById<View>(R.id.note_content_scroll).visibility = if (heldText == null) View.VISIBLE else View.GONE
+        val textVisibility = if (heldText == null) View.VISIBLE else View.GONE
+        root.findViewById<View>(R.id.note_content_scroll).visibility = textVisibility
+        // requestFocus() doesn't look at a parent's visibility: only its own keeps the editor from taking the focus.
+        contentEditText.visibility = textVisibility
         if (heldText == null) {
             mLongLineNote?.visibility = View.GONE
         } else {

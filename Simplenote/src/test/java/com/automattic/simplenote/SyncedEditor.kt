@@ -100,9 +100,10 @@ class SyncedEditor {
         content: String,
         tags: List<String> = emptyList(),
         isTrashed: Boolean = false,
+        others: List<Pair<String, String>> = emptyList(),
         extras: Intent.() -> Unit = {},
     ) {
-        download(content, tags, isTrashed)
+        download(content, tags, isTrashed, others)
 
         val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
             .apply(extras)

@@ -337,7 +337,11 @@ class Note : BucketObject {
     override fun save() {
         val writeQueue = getWriteQueue()
 
-        if (writeQueue == null) super.save() else writeQueue.save(this)
+        // One step, so that a change of one property can't read the save and miss its mark.
+        synchronized(NoteSaves) {
+            if (writeQueue == null) super.save() else writeQueue.save(this)
+            NoteSaves.saved(simperiumKey)
+        }
     }
 
     /** Runs after the note's earlier saves: see [NoteWriteQueue]. */

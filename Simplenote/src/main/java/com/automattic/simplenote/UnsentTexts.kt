@@ -4,12 +4,21 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.util.UUID
 
 /**
  * [text] of the note [key] that the server didn't have when a download came to replace it. [base] is what the note had
- * when it was last synced, and [note] the properties that it had with [text].
+ * when it was last synced, and [note] the properties of it that a copy takes over.
  */
-internal data class Unsent(val account: String, val key: String, val text: String, val base: String, val note: String)
+internal data class Unsent(
+    val account: String,
+    val key: String,
+    val text: String,
+    val base: String,
+    val note: String,
+    val id: Long = 0,
+)
 
 /**
  * Kept in Simperium's database until the download is over, and looked at again after a process died before that. Only
@@ -21,43 +30,50 @@ internal class UnsentTexts(private val database: SQLiteDatabase) {
     @Volatile
     private var isMade = false
 
-    /** False once [all] has found none, and until one is added. */
-    @Volatile
-    var mayHaveAny = true
-        private set
-
     fun add(unsent: Unsent) {
         make()
+        val text = unsent.text.toByteArray()
         val values = ContentValues().apply {
             put("account", unsent.account)
             put("key", unsent.key)
-            put("text", unsent.text)
-            put("base", unsent.base)
-            put("note", unsent.note)
+            put("hash", UUID.nameUUIDFromBytes(text).toString())
+            put("text", text)
+            put("base", unsent.base.toByteArray())
+            put("note", unsent.note.toByteArray())
         }
         database.insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_IGNORE)
-        mayHaveAny = true
     }
 
-    fun all(): List<Unsent> = attempt {
-        mayHaveAny = false
-        database.rawQuery("SELECT account, key, text, base, note FROM $TABLE", null).use { cursor ->
+    fun ids(): List<Long> = attempt {
+        database.rawQuery("SELECT rowid FROM $TABLE", null).use { cursor ->
             List(cursor.count) {
                 cursor.moveToPosition(it)
-                Unsent(
-                    cursor.getString(0),
-                    cursor.getString(1),
-                    cursor.getString(2),
-                    cursor.getString(3),
-                    cursor.getString(4),
-                )
+                cursor.getLong(0)
             }
-        }.also { if (it.isNotEmpty()) mayHaveAny = true }
+        }
     }.orEmpty()
 
+    /** One at a time, as each can be long. Null if it can't be read, which leaves the others. */
+    fun read(id: Long): Unsent? = attempt {
+        database.rawQuery("SELECT account, key FROM $TABLE WHERE rowid = $id", null).use {
+            if (!it.moveToFirst()) return@attempt null
+            Unsent(it.getString(0), it.getString(1), column(id, "text"), column(id, "base"), column(id, "note"), id)
+        }
+    }
+
+    // In pieces, as a row that a cursor can't hold is one that can't be read.
+    private fun column(id: Long, name: String): String {
+        val bytes = ByteArrayOutputStream()
+        do {
+            val query = "SELECT substr($name, ${bytes.size() + 1}, $PIECE) FROM $TABLE WHERE rowid = $id"
+            val piece = database.rawQuery(query, null).use { if (it.moveToFirst()) it.getBlob(0) else null }
+            if (piece != null) bytes.write(piece)
+        } while (piece?.size == PIECE)
+        return bytes.toString(Charsets.UTF_8.name())
+    }
+
     fun remove(unsent: Unsent) {
-        val where = "account = ? AND key = ? AND text = ?"
-        attempt { database.delete(TABLE, where, arrayOf(unsent.account, unsent.key, unsent.text)) }
+        attempt { database.delete(TABLE, "rowid = ${unsent.id}", null) }
     }
 
     /** Of a note that was deleted here. */
@@ -73,10 +89,11 @@ internal class UnsentTexts(private val database: SQLiteDatabase) {
     private fun make() {
         if (isMade) return
         database.execSQL(
-            "CREATE TABLE IF NOT EXISTS $TABLE (account TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, " +
-                "base TEXT NOT NULL, note TEXT NOT NULL, PRIMARY KEY (account, key, text))",
+            "CREATE TABLE IF NOT EXISTS $TABLE (account TEXT NOT NULL, key TEXT NOT NULL, hash TEXT NOT NULL, " +
+                "text BLOB NOT NULL, base BLOB NOT NULL, note BLOB NOT NULL, PRIMARY KEY (account, key, hash))",
         )
-        isMade = true
+        // A transaction that is rolled back takes the table with it.
+        isMade = !database.inTransaction()
     }
 
     private fun <T> attempt(action: () -> T): T? = try {
@@ -89,5 +106,6 @@ internal class UnsentTexts(private val database: SQLiteDatabase) {
 
     private companion object {
         const val TABLE = "unsent_texts"
+        const val PIECE = 500_000
     }
 }

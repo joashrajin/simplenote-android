@@ -287,6 +287,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private var unwrittenRows: UnwrittenRows? = null
     private var unsentTexts: UnsentTexts? = null
 
+    // What Simperium's merge made of a note during a download. What was typed is recorded before that, so the
+    // download's own write, which can follow, has nothing to record.
+    private val mergedTexts = ConcurrentHashMap<String, String>()
+
     // The tasks of the pool that store what the server sent, and are still to end.
     private val serverTasks = AtomicInteger()
     private var onWriteDropped: () -> Unit = {}
@@ -534,6 +538,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             synchronized(rejected) { rejected.clear() }
             unwrittenRows?.clear()
             unsentTexts?.clear()
+            mergedTexts.clear()
             deletedByServer.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
@@ -974,22 +979,24 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private fun isStoringDownload(): Boolean = currentTask.get()?.let { it.isInPool && it.isFromServer } == true &&
         notesChannel?.haveCompleteIndex() == false
 
-    // A save can have come in since the synced copy was stored. Simperium's merge stores a row without one, and what
-    // it makes of the two texts is not an edit made here.
+    // A save can have come in since the synced copy was stored. Simperium's merge stores a row without one, while the
+    // synced copy is still the old one.
     private fun keepUnsentBeforeRow(note: Note) {
         val key = note.simperiumKey
         val replaced = replacedGhost.get()?.takeIf { it.first == key }
 
-        if (replaced != null) {
+        val synced = if (replaced != null) {
             // Not the note's own version, as Simperium builds some without one.
-            val synced = replaced.second?.takeIf { it.version != ghostVersion(Note.BUCKET_NAME, key) }
-            synced?.let { keepUnsentText(key, it) }
+            replaced.second?.takeIf { it.version != ghostVersion(Note.BUCKET_NAME, key) }
         } else if (isStoringDownload()) {
-            val channel = notesChannel ?: return
-            val synced = runCatching { ghostStore?.getGhost(channel.bucket, key) }.getOrNull()
-            synced?.takeIf { it.version < note.syncedVersion }?.let { keepUnsentText(key, it) }
-            val account = channel.bucket.user.email
-            unsentTexts?.add(Unsent(account, key, note.content, note.content, "{}"))
+            runCatching { ghostStore?.getGhost(notesChannel?.bucket, key) }.getOrNull()
+                ?.takeIf { it.version < note.syncedVersion }
+        } else {
+            null
+        }
+        synced?.let {
+            keepUnsentText(key, it)
+            if (replaced == null) mergedTexts[key] = note.content
         }
     }
 
@@ -1004,27 +1011,41 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // Made anew at each first start, and never synced.
         if (key == NotesActivityStreams.WELCOME_NOTE_KEY && synced.version == 0) return
 
-        if (note.content.isNotBlank() && note.content != synced.content) {
-            val properties = note.diffableValue.toString()
-            unsentTexts?.add(Unsent(notes.user.email, key, note.content, synced.content, properties))
+        if (note.content.isNotBlank() && note.content != synced.content && note.content != mergedTexts[key]) {
+            // Only what a copy takes over, as the rest has the content once more.
+            val properties = JSONObject()
+                .put(Note.TAGS_PROPERTY, note.diffableValue.opt(Note.TAGS_PROPERTY))
+                .put(Note.SYSTEM_TAGS_PROPERTY, note.diffableValue.opt(Note.SYSTEM_TAGS_PROPERTY))
+            unsentTexts?.add(Unsent(notes.user.email, key, note.content, synced.content, properties.toString()))
         }
     }
 
     // Once a download has ended and nothing of it is still to be stored: each recorded text that the note doesn't have
     // now goes into a note of its own.
     private fun keepInNotes(taskLogin: Int) {
-        val texts = unsentTexts?.takeIf { it.mayHaveAny } ?: return
+        val texts = unsentTexts ?: return
         val channel = notesChannel?.takeIf { it.haveCompleteIndex() } ?: return
 
         // Not while this thread holds the lock of a logout.
         synchronized(texts) {
             try {
                 runAs(Task(taskLogin, isInPool = true, isFromServer = false)) {
-                    texts.all().forEach { keepInNote(channel, it) }
+                    texts.ids().forEach { id -> texts.read(id)?.let { keepOrLeave(channel, it) } }
                 }
             } catch (_: DiscardedWriteException) {
                 // A logout has removed the records.
             }
+        }
+    }
+
+    // One that fails stays, and neither ends the task nor holds up the others.
+    private fun keepOrLeave(channel: Channel, unsent: Unsent) {
+        try {
+            keepInNote(channel, unsent)
+        } catch (exception: SQLiteException) {
+            Log.w("BackgroundWrites", "Couldn't keep an unsent text", exception)
+        } catch (exception: JSONException) {
+            Log.w("BackgroundWrites", "Couldn't keep an unsent text", exception)
         }
     }
 

@@ -254,18 +254,21 @@ class NoteEditorActivityHistoryRestoreTest {
 
     @Test
     fun cancelAndRestoreLeaveNoHistoryTimerBehind() {
-        cancelHistory()
+        // A rebuilt sheet whose revisions stall arms the rebuilt-sheet timeout; Cancel must clear it.
+        returnAfterProcessDeath { awaitCancellation() }
+        waitUntil("the rebuilt sheet arms its timeout") { isHistoryTimerPending() }
+        HistorySheetRobot(historySheet()!!).tapClose()
+        idle()
+        assertNull(historySheet())
+        assertFalse("Cancel left the timer", isHistoryTimerPending())
+
         holdRevisions()
         markSynced(version = 2)
 
         editorFragment().showHistory()
         idle()
-        assertTrue(isHistoryTimerPending())
-        cancelHistory()
-        assertFalse("Cancel left the timer", isHistoryTimerPending())
+        assertFalse("Normal showHistory should not arm the legacy dismissal timer", isHistoryTimerPending())
 
-        editorFragment().showHistory()
-        idle()
         val sheet = historySheet()!!
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
         HistorySheetRobot(sheet).moveTo(0)
@@ -278,15 +281,12 @@ class NoteEditorActivityHistoryRestoreTest {
 
     @Test
     fun theTimeoutLeavesASheetThatLoadedItsVersionsOpen() {
-        cancelHistory()
-        holdRevisions()
-        markSynced(version = 2)
-        editorFragment().showHistory()
-        idle()
+        val gate = CompletableDeferred<RevisionsResult>()
+        returnAfterProcessDeath { gate.await() }
+        waitUntil("the rebuilt sheet arms its timeout") { isHistoryTimerPending() }
         val sheet = historySheet()!!
-        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        HistorySheetRobot(sheet).moveTo(0)
-        idle()
+        gate.complete(RevisionsResult.Success(listOf(olderRevision)))
+        waitUntil("the sheet loaded its versions") { sheet.isHistoryLoaded }
         assertTrue("the timer is not running", isHistoryTimerPending())
 
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
@@ -403,11 +403,13 @@ class NoteEditorActivityHistoryRestoreTest {
 
         assertNull(ShadowToast.getTextOfLatestToast())
         assertTrue("the sheet closed early", historySheet()!!.requireDialog().isShowing)
+        assertFalse(isHistoryTimerPending())
 
+        // Past ten seconds on the reopened sheet: stays open in-sheet with no legacy error toast.
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
 
-        assertEquals(application.getString(R.string.error_history), ShadowToast.getTextOfLatestToast())
-        assertNull(historySheet())
+        assertNull(ShadowToast.getTextOfLatestToast())
+        assertTrue("the sheet should stay open for in-sheet recovery", historySheet()!!.requireDialog().isShowing)
     }
 
     private fun cancelHistory() {

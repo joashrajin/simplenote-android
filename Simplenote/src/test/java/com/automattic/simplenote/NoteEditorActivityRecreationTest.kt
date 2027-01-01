@@ -168,12 +168,14 @@ class NoteEditorActivityRecreationTest {
     @Test
     fun ctrlHShowsHistoryMessageWithoutCrashing() {
         assertTrue(pressKey(KeyEvent.KEYCODE_H, KeyEvent.META_CTRL_ON))
+        idle()
 
-        // A note that was never synced has no earlier versions, so the editor says so.
-        assertEquals(
-            controller.get().getString(R.string.error_history),
-            ShadowToast.getTextOfLatestToast()
-        )
+        // A note that was never synced has no earlier versions, so the history sheet shows its empty state.
+        val sheet = controller.get().supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG)
+            as? HistoryBottomSheetDialog
+        assertTrue(sheet != null && sheet.requireDialog().isShowing)
+        assertTrue(HistorySheetRobot(sheet!!).isEmpty)
+        assertEquals(null, ShadowToast.getTextOfLatestToast())
     }
 
     private fun pressKey(keyCode: Int, metaState: Int): Boolean {

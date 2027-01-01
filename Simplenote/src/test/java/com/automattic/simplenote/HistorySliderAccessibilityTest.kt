@@ -7,14 +7,25 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.SeekBar
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.NetworkChecker
+import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -27,7 +38,20 @@ class HistorySliderAccessibilityTest {
     @Test
     fun revisionSliderHasANameAndRetainsItsAdjustmentSemantics() {
         holdSheetAnimations()
-        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        val notesRepository = mock<NotesRepository> {
+            onBlocking { getRevisions(any(), any()) }
+                .doSuspendableAnswer { CompletableDeferred<RevisionsResult>().await() }
+        }
+        TestAccessibilityHostActivity.factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+                HistoryBottomSheetViewModel(
+                    notesRepository,
+                    NetworkChecker { true },
+                    extras.createSavedStateHandle(),
+                ) as T
+        }
+        val controller = Robolectric.buildActivity(TestAccessibilityHostActivity::class.java)
         controller.get().setTheme(R.style.Theme_Simplestyle)
         val activity = controller.setup().get()
 
@@ -83,4 +107,13 @@ class HistorySliderAccessibilityTest {
 
     private fun stateDescription(node: AccessibilityNodeInfo): String? =
         AccessibilityNodeInfoCompat.wrap(node).stateDescription?.toString()
+
+    class TestAccessibilityHostActivity : FragmentActivity() {
+        override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+            get() = factory
+
+        companion object {
+            lateinit var factory: ViewModelProvider.Factory
+        }
+    }
 }

@@ -21,8 +21,8 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
-import com.automattic.simplenote.viewmodels.HistoryBottomSheetUiState
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
+import com.automattic.simplenote.viewmodels.HistoryUiState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
@@ -35,6 +35,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     private var viewModel: HistoryBottomSheetViewModel? = null
     private var pendingNote: Note? = null
+    private var pendingNoteVersion: Int = 0
     private var sheetState by mutableStateOf(HistorySheetState())
 
     // From the view model and not from what is drawn: the editor's timeout asks before the next frame.
@@ -61,6 +62,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
             onPositionChange = ::showPosition,
             onCancel = ::cancel,
             onRestore = ::restore,
+            onRetry = ::retry,
         )
         // The inflater's context carries the sheet's theme, which the fragment's own does not.
         val history = ComposeView(inflater.context).apply {
@@ -97,8 +99,10 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         viewModel = vm
 
         pendingNote?.let { noteToOpen ->
+            val version = pendingNoteVersion
             pendingNote = null
-            vm.startSession(noteToOpen)
+            pendingNoteVersion = 0
+            vm.startSession(noteToOpen, version)
         }
 
         if (savedInstanceState != null && vm.noteKey == null) {
@@ -118,12 +122,14 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         }
     }
 
-    fun show(manager: FragmentManager, note: Note) {
+    @JvmOverloads
+    fun show(manager: FragmentManager, note: Note, noteVersion: Int = runCatching { note.version }.getOrDefault(0)) {
         if (manager.isStateSaved || isAdded || manager.findFragmentByTag(TAG) != null) {
             return
         }
 
         pendingNote = note
+        pendingNoteVersion = maxOf(runCatching { note.version }.getOrDefault(0), noteVersion)
         showNow(manager, TAG)
         sendAction(ACTION_SHOWN)
     }
@@ -180,24 +186,31 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         sendAction(ACTION_RESTORE)
     }
 
-    private fun renderState(state: HistoryBottomSheetUiState) {
+    private fun retry() {
+        viewModel?.retry()
+    }
+
+    private fun renderState(state: HistoryUiState) {
         sheetState = when (state) {
-            HistoryBottomSheetUiState.Idle,
-            HistoryBottomSheetUiState.Loading -> sheetState.copy(status = HistoryStatus.LOADING)
-            is HistoryBottomSheetUiState.Loaded -> loaded(state)
-            HistoryBottomSheetUiState.Error -> sheetState.copy(status = HistoryStatus.ERROR)
+            HistoryUiState.Idle,
+            is HistoryUiState.Loading -> sheetState.copy(status = HistoryStatus.LOADING)
+            is HistoryUiState.Loaded -> loaded(state)
+            is HistoryUiState.Empty -> sheetState.copy(status = HistoryStatus.EMPTY)
+            is HistoryUiState.Offline -> sheetState.copy(status = HistoryStatus.OFFLINE)
+            is HistoryUiState.Error -> sheetState.copy(status = HistoryStatus.ERROR)
         }
     }
 
-    private fun loaded(state: HistoryBottomSheetUiState.Loaded): HistorySheetState {
+    private fun loaded(state: HistoryUiState.Loaded): HistorySheetState {
         val versions = state.revisions.size
         if (versions == 0) {
-            return sheetState.copy(status = HistoryStatus.LOADING)
+            return sheetState.copy(status = HistoryStatus.EMPTY)
         }
 
         val position = state.sliderPosition.coerceIn(0, versions)
+        val currentNote = state.note ?: viewModel?.note
         val noteDate = if (position == versions) {
-            state.note.modificationDate
+            currentNote?.modificationDate
         } else {
             state.revisions[position].modificationDate
         }

@@ -1,5 +1,7 @@
 package com.automattic.simplenote.compose
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -7,13 +9,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -50,6 +56,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -67,14 +74,18 @@ import kotlin.math.sign
 
 internal object HistorySheetTags {
     const val LOADING = "history_loading"
+    const val EMPTY = "history_empty"
+    const val OFFLINE = "history_offline"
     const val ERROR = "history_error"
     const val DATE = "history_date"
     const val SLIDER = "history_slider"
     const val CANCEL = "history_cancel"
     const val RESTORE = "history_restore"
+    const val CLOSE = "history_close"
+    const val RETRY = "history_retry"
 }
 
-internal enum class HistoryStatus { LOADING, ERROR, LOADED }
+internal enum class HistoryStatus { LOADING, EMPTY, OFFLINE, ERROR, LOADED }
 
 @Immutable
 internal data class HistorySheetState(
@@ -106,30 +117,118 @@ internal class HistorySheetActions(
     val onPositionChange: (Int) -> Unit,
     val onCancel: () -> Unit,
     val onRestore: () -> Unit,
+    val onRetry: () -> Unit = {},
 )
 
 @Composable
 internal fun HistorySheet(state: HistorySheetState, actions: HistorySheetActions) {
     SheetColumn {
-        Box(contentAlignment = Alignment.Center) {
-            Versions(
-                state = state,
-                actions = actions,
-                modifier = if (state.status == HistoryStatus.LOADED) Modifier else Modifier.takesRoomOnly(),
+        when (state.status) {
+            HistoryStatus.LOADED,
+            HistoryStatus.LOADING -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Versions(
+                        state = state,
+                        actions = actions,
+                        modifier = if (state.status == HistoryStatus.LOADED) Modifier else Modifier.takesRoomOnly(),
+                    )
+                    if (state.status == HistoryStatus.LOADING) {
+                        CircularProgressIndicator(modifier = Modifier.testTag(HistorySheetTags.LOADING))
+                        TextButton(
+                            onClick = actions.onCancel,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(horizontal = 8.dp)
+                                .testTag(HistorySheetTags.CLOSE),
+                        ) {
+                            Text(stringResource(R.string.history_close))
+                        }
+                    }
+                }
+            }
+            HistoryStatus.EMPTY -> RecoveryState(
+                tag = HistorySheetTags.EMPTY,
+                iconRes = R.drawable.ic_history_24dp,
+                titleRes = R.string.history_empty_title,
+                messageRes = R.string.history_empty_message,
+                onClose = actions.onCancel,
+                onRetry = null,
             )
-            when (state.status) {
-                HistoryStatus.LOADING ->
-                    CircularProgressIndicator(modifier = Modifier.testTag(HistorySheetTags.LOADING))
-                HistoryStatus.ERROR -> Text(
-                    text = stringResource(R.string.error_history),
-                    modifier = Modifier
-                        .padding(horizontal = RowHorizontalPadding)
-                        .testTag(HistorySheetTags.ERROR),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                HistoryStatus.LOADED -> Unit
+            HistoryStatus.OFFLINE -> RecoveryState(
+                tag = HistorySheetTags.OFFLINE,
+                iconRes = R.drawable.ic_cloud_off_24dp,
+                titleRes = R.string.history_offline_title,
+                messageRes = R.string.history_offline_message,
+                onClose = actions.onCancel,
+                onRetry = actions.onRetry,
+            )
+            HistoryStatus.ERROR -> RecoveryState(
+                tag = HistorySheetTags.ERROR,
+                iconRes = R.drawable.ic_warning_24dp,
+                titleRes = R.string.history_error_title,
+                messageRes = R.string.history_error_message,
+                onClose = actions.onCancel,
+                onRetry = actions.onRetry,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecoveryState(
+    tag: String,
+    @DrawableRes iconRes: Int,
+    @StringRes titleRes: Int,
+    @StringRes messageRes: Int,
+    onClose: () -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(40.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(titleRes),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(messageRes),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            TextButton(onClick = onClose, modifier = Modifier.testTag(HistorySheetTags.CLOSE)) {
+                Text(stringResource(R.string.history_close))
+            }
+            if (onRetry != null) {
+                TextButton(onClick = onRetry, modifier = Modifier.testTag(HistorySheetTags.RETRY)) {
+                    Text(stringResource(R.string.retry))
+                }
             }
         }
     }

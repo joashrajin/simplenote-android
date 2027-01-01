@@ -113,7 +113,8 @@ class HistorySheetReachTest {
                     activity,
                 ) { _, result -> actions += result.getString(HistoryBottomSheetDialog.RESULT_ACTION)!! }
                 val sheet = HistoryBottomSheetDialog()
-                sheet.show(activity.supportFragmentManager, Note("history-reach-note"))
+                sheet.show(activity.supportFragmentManager, Note("history-reach-note"), noteVersion = 2)
+                sheet.beginRevisionsRequest()
                 repeat(20) { idle() }
                 check(sheet, actions)
             }

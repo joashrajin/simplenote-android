@@ -56,15 +56,32 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     val isLoading: Boolean
         get() = nodeOrNull(HistorySheetTags.LOADING) != null
 
+    val isEmpty: Boolean
+        get() = nodeOrNull(HistorySheetTags.EMPTY) != null
+
+    val isOffline: Boolean
+        get() = nodeOrNull(HistorySheetTags.OFFLINE) != null
+
+    val isError: Boolean
+        get() = nodeOrNull(HistorySheetTags.ERROR) != null
+
     /** Null when the sheet shows no error. */
     val error: String?
-        get() = nodeOrNull(HistorySheetTags.ERROR)?.sheetTexts()?.single()
+        get() = nodeOrNull(HistorySheetTags.ERROR)?.let { node ->
+            node.sheetTexts().firstOrNull() ?: node.children.flatMap { it.sheetTexts() }.firstOrNull()
+        }
 
     val isCancelShown: Boolean
         get() = nodeOrNull(HistorySheetTags.CANCEL) != null
 
     val isRestoreShown: Boolean
         get() = nodeOrNull(HistorySheetTags.RESTORE) != null
+
+    val isCloseShown: Boolean
+        get() = nodeOrNull(HistorySheetTags.CLOSE) != null
+
+    val isRetryShown: Boolean
+        get() = nodeOrNull(HistorySheetTags.RETRY) != null
 
     val isRestoreEnabled: Boolean
         get() = !node(HistorySheetTags.RESTORE).config.contains(SemanticsProperties.Disabled)
@@ -94,6 +111,10 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     fun tapCancel() = tap(HistorySheetTags.CANCEL)
 
     fun tapRestore() = tap(HistorySheetTags.RESTORE)
+
+    fun tapClose() = tap(HistorySheetTags.CLOSE)
+
+    fun tapRetry() = tap(HistorySheetTags.RETRY)
 
     /** What TalkBack is told about the slider. */
     fun accessibilityNode(): AccessibilityNodeInfo = accessibility().createAccessibilityNodeInfo(slider.id)!!

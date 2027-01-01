@@ -48,6 +48,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import java.text.ParseException
@@ -488,23 +489,25 @@ class SimperiumNotesRepository @Inject constructor(
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = withContext(ioDispatcher) {
         // The stored copy has the version the server last accepted, which the request needs.
         val note = getStoredOrSkip(key) ?: return@withContext RevisionsResult.Failure
-        suspendCancellableCoroutine<RevisionsResult> { continuation ->
-            notesBucket.getRevisions(note, max, object : Bucket.RevisionsRequestCallbacks<Note> {
-                override fun onComplete(revisionsMap: MutableMap<Int, Note>) {
-                    if (continuation.isActive) {
-                        continuation.resume(RevisionsResult.Success(revisionsMap.values.toList()))
+        withTimeoutOrNull(REVISIONS_TIMEOUT_MS) {
+            suspendCancellableCoroutine<RevisionsResult> { continuation ->
+                notesBucket.getRevisions(note, max, object : Bucket.RevisionsRequestCallbacks<Note> {
+                    override fun onComplete(revisionsMap: MutableMap<Int, Note>) {
+                        if (continuation.isActive) {
+                            continuation.resume(RevisionsResult.Success(revisionsMap.values.toList()))
+                        }
                     }
-                }
 
-                override fun onRevision(key: String, version: Int, payload: JSONObject) = Unit
+                    override fun onRevision(key: String, version: Int, payload: JSONObject) = Unit
 
-                override fun onError(exception: Throwable) {
-                    if (continuation.isActive) {
-                        continuation.resume(RevisionsResult.Failure)
+                    override fun onError(exception: Throwable) {
+                        if (continuation.isActive) {
+                            continuation.resume(RevisionsResult.Failure)
+                        }
                     }
-                }
-            })
-        }
+                })
+            }
+        } ?: RevisionsResult.Timeout
     }
 
     override fun noteChanges(): Flow<NoteChange> = callbackFlow {
@@ -599,6 +602,7 @@ class SimperiumNotesRepository @Inject constructor(
         Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
 
     companion object {
+        internal const val REVISIONS_TIMEOUT_MS = 10_000L
         internal const val INTERLINK_SUGGESTIONS_LIMIT = 50
     }
 }

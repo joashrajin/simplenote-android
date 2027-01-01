@@ -138,8 +138,9 @@ class HistorySheetScreenshotTest {
             lateinit var sheet: HistoryBottomSheetDialog
             scenario.onActivity { activity ->
                 sheet = HistoryBottomSheetDialog()
-                sheet.show(activity.supportFragmentManager, version(5))
-                result?.let { sheet.onRevisionsResult(sheet.beginRevisionsRequest(), it) }
+                sheet.show(activity.supportFragmentManager, version(5), noteVersion = 5)
+                val gen = sheet.beginRevisionsRequest()
+                result?.let { sheet.onRevisionsResult(gen, it) }
             }
             ScreenshotHarness.settle()
             if (result is RevisionsResult.Success) {

@@ -1,10 +1,14 @@
 package com.automattic.simplenote.di
 
+import android.content.Context
 import com.automattic.simplenote.networking.HeadersInterceptor
 import com.automattic.simplenote.networking.SimpleHttp
+import com.automattic.simplenote.utils.NetworkChecker
+import com.automattic.simplenote.utils.NetworkUtils
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -25,4 +29,9 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideSimpleHttp(okHttpClient: OkHttpClient): SimpleHttp = SimpleHttp(okHttpClient)
+
+    @Provides
+    @Singleton
+    fun provideNetworkChecker(@ApplicationContext context: Context): NetworkChecker =
+        NetworkChecker { NetworkUtils.isNetworkAvailable(context) }
 }

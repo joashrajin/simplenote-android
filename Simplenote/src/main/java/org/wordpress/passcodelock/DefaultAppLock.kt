@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Base64
 import android.view.View
+import android.view.Window
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import org.wordpress.passcodelock.PasscodePreferenceStore.StoredPassword
@@ -78,13 +79,13 @@ open class DefaultAppLock internal constructor(
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.application.startActivity(intent)
         } else {
-            contentViews(activity).forEach { if (coveredViews.remove(it)) it.alpha = 1f }
+            coverableViews(activity).forEach { if (coveredViews.remove(it)) it.alpha = 1f }
         }
     }
 
     // Alpha keeps the focus, cursor and keyboard, which an invisible view would lose.
-    private fun cover(activity: Activity) {
-        contentViews(activity).forEach {
+    protected fun cover(activity: Activity) {
+        coverableViews(activity).forEach {
             it.alpha = 0f
             coveredViews.add(it)
         }
@@ -95,12 +96,16 @@ open class DefaultAppLock internal constructor(
         coveredViews.clear()
     }
 
-    /** The content of the screen's own window and of its dialog fragments' windows. */
-    private fun contentViews(activity: Activity): List<View> {
+    /** Windows of [activity] besides its own and its dialog fragments', such as a plain dialog's. */
+    protected open fun otherWindows(activity: Activity): List<Window> = emptyList()
+
+    // The content's parent, which also holds an action mode's bar. The window's background stays outside it.
+    private fun coverableViews(activity: Activity): List<View> {
         val window = activity.window ?: return emptyList()
         val dialogWindows = (activity as? FragmentActivity)?.supportFragmentManager?.fragments.orEmpty()
             .mapNotNull { (it as? DialogFragment)?.dialog?.window }
-        return (dialogWindows + window).mapNotNull { it.findViewById(android.R.id.content) }
+        return (dialogWindows + otherWindows(activity) + window)
+            .mapNotNull { it.findViewById<View>(android.R.id.content)?.parent as? View }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

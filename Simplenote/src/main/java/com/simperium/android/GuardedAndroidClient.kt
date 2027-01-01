@@ -36,7 +36,8 @@ class GuardedAndroidClient(
     fun restoredKeys(bucketName: String): Set<String> = restoredKeys[bucketName].orEmpty()
 
     override fun buildStorageProvider(): PersistentStore =
-        super.buildStorageProvider().also { DatabaseMaintenance.stubIndexesIfEmpty(mDatabase) }
+        IncrementalPersistentStore(mDatabase, { IncrementalPersistentStore.fingerprint(mContext) })
+            .also { DatabaseMaintenance.stubIndexesIfEmpty(mDatabase) }
 
     // As in AndroidClient, apart from the guards and a manager that gets a lost connection back.
     override fun buildChannelProvider(appId: String?): WebSocketManager = WatchedWebSocketManager(

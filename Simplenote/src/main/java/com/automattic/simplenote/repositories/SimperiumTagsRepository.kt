@@ -24,21 +24,25 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -47,21 +51,38 @@ import javax.inject.Inject
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
-class SimperiumTagsRepository @Inject constructor(
+class SimperiumTagsRepository internal constructor(
     private val tagsBucket: Bucket<Tag>,
     private val notesBucket: Bucket<Note>,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val collaboratorsRepository: CollaboratorsRepository,
+    private val changeDebounceMs: Long = DEFAULT_CHANGE_DEBOUNCE_MS,
 ) : TagsRepository {
+    @Inject
+    constructor(
+        tagsBucket: Bucket<Tag>,
+        notesBucket: Bucket<Note>,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+        collaboratorsRepository: CollaboratorsRepository,
+    ) : this(
+        tagsBucket = tagsBucket,
+        notesBucket = notesBucket,
+        ioDispatcher = ioDispatcher,
+        collaboratorsRepository = collaboratorsRepository,
+        changeDebounceMs = DEFAULT_CHANGE_DEBOUNCE_MS,
+    )
+
     internal constructor(
         tagsBucket: Bucket<Tag>,
         notesBucket: Bucket<Note>,
         ioDispatcher: CoroutineDispatcher,
+        changeDebounceMs: Long = DEFAULT_CHANGE_DEBOUNCE_MS,
     ) : this(
         tagsBucket = tagsBucket,
         notesBucket = notesBucket,
         ioDispatcher = ioDispatcher,
         collaboratorsRepository = SimperiumCollaboratorsRepository(notesBucket, ioDispatcher),
+        changeDebounceMs = changeDebounceMs,
     )
 
     /** A rename or delete of the tag [key], which gives its notes the tag [newKey] if there is one. */
@@ -246,7 +267,7 @@ class SimperiumTagsRepository @Inject constructor(
             tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
             AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)")
         }
-    }.conflate().flowOn(ioDispatcher)
+    }.conflate().coalesce(changeDebounceMs).conflate().flowOn(ioDispatcher)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = callbackFlow {
@@ -266,7 +287,7 @@ class SimperiumTagsRepository @Inject constructor(
             tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
             AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listeners (NotesActivity)")
         }
-    }.conflate().mapLatest {
+    }.conflate().coalesce(changeDebounceMs, emitFirstImmediately = true).conflate().mapLatest {
         withContext(ioDispatcher) {
             val query = if (sortAlphabetically) {
                 Tag.allSortedAlphabetically(tagsBucket)
@@ -481,7 +502,61 @@ class SimperiumTagsRepository @Inject constructor(
         }
     }
 
+    private fun <T> Flow<T>.coalesce(windowMs: Long, emitFirstImmediately: Boolean = false): Flow<T> {
+        if (windowMs <= 0L) return this
+        return channelFlow {
+            var isFirst = emitFirstImmediately
+            val lock = Any()
+            var pendingJob: Job? = null
+            var hasPending = false
+            var latestValue: T? = null
+
+            fun scheduleFlush(value: T) {
+                synchronized(lock) {
+                    latestValue = value
+                    hasPending = true
+                    if (pendingJob?.isActive == true) {
+                        return
+                    }
+                    pendingJob = launch {
+                        while (true) {
+                            delay(windowMs)
+                            val toSend = synchronized(lock) {
+                                if (!hasPending) {
+                                    pendingJob = null
+                                    return@launch
+                                }
+                                hasPending = false
+                                @Suppress("UNCHECKED_CAST")
+                                latestValue as T
+                            }
+                            send(toSend)
+                            synchronized(lock) {
+                                if (!hasPending) {
+                                    pendingJob = null
+                                    return@launch
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            collect { value ->
+                if (isFirst) {
+                    isFirst = false
+                    send(value)
+                } else {
+                    scheduleFlush(value)
+                }
+            }
+            val jobToJoin = synchronized(lock) { pendingJob }
+            jobToJoin?.join()
+        }
+    }
+
     companion object {
+        const val DEFAULT_CHANGE_DEBOUNCE_MS = 200L
         // Safely below SQLite's 999 bind parameter limit alongside the fixed bucket/name arguments.
         internal const val TAG_COUNT_CHUNK_SIZE = 500
     }

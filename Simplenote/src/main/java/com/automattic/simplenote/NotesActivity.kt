@@ -689,7 +689,7 @@ class NotesActivity :
 
     private fun showUnsyncedNotesDialog() {
         mAlreadyLoggedInDialog?.dismiss()
-        mLoginLinkWarning = MaterialAlertDialogBuilder(this)
+        mLoginLinkWarning = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
@@ -754,7 +754,7 @@ class NotesActivity :
     }
 
     private fun showRejectedLoginWarning() {
-        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this)
+        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAfterRejectedLogin() }
@@ -1873,7 +1873,7 @@ class NotesActivity :
 
             return true
         } else if (itemId == R.id.menu_empty_trash) {
-            val alert = MaterialAlertDialogBuilder(this)
+            val alert = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
 
             alert.setTitle(R.string.empty_trash)
             alert.setMessage(R.string.confirm_empty_trash)

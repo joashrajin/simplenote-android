@@ -21,6 +21,8 @@
         <item name="alertDialogTheme">@style/Dialog</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Simplestyle.BottomSheetDialog</item>
         <item name="colorAccent">@color/sn_primary</item>
+        <item name="colorError">@color/sn_error</item>
+        <item name="colorOnError">@color/sn_on_error</item>
         <item name="colorOnPrimary">@color/sn_on_primary</item>
         <item name="colorOnSecondaryContainer">@color/sn_primary</item>
         <item name="colorOnSurface">@color/sn_on_surface</item>

@@ -113,6 +113,7 @@ fun RemoveCollaboratorDialog(
         dismissRes = R.string.cancel,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        destructive = true,
     )
 }
 

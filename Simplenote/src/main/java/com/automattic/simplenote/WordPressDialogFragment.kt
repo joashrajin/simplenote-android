@@ -26,6 +26,7 @@ import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.MissingWordPressTokenException
 import com.automattic.simplenote.utils.PrefUtils
@@ -243,8 +244,14 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        followPasscodeLock()
+    }
+
     override fun onResume() {
         super.onResume()
+        followPasscodeLock()
 
         if (isOpenWithoutPasscode()) {
             dismissAllowingStateLoss()
@@ -293,6 +300,10 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         mActiveSitesCall?.cancel()
         mActiveSitesCall = null
         super.onDestroy()
+    }
+
+    private fun followPasscodeLock() {
+        dialog?.window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
     }
 
     // A screen a share opened skips the lock. Any other keeps the dialog behind the unlock screen until answered.

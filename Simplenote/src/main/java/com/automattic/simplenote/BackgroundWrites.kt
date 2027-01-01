@@ -979,24 +979,21 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private fun isStoringDownload(): Boolean = currentTask.get()?.let { it.isInPool && it.isFromServer } == true &&
         notesChannel?.haveCompleteIndex() == false
 
-    // A save can have come in since the synced copy was stored. Simperium's merge stores a row without one, while the
-    // synced copy is still the old one.
+    // A save can have come in since the synced copy was stored. A row that is written without one is Simperium's merge,
+    // which can have read the note before the download stored the new synced copy, and write it after.
     private fun keepUnsentBeforeRow(note: Note) {
         val key = note.simperiumKey
         val replaced = replacedGhost.get()?.takeIf { it.first == key }
 
-        val synced = if (replaced != null) {
+        if (replaced != null) {
             // Not the note's own version, as Simperium builds some without one.
             replaced.second?.takeIf { it.version != ghostVersion(Note.BUCKET_NAME, key) }
+                ?.let { keepUnsentText(key, it) }
         } else if (isStoringDownload()) {
-            runCatching { ghostStore?.getGhost(notesChannel?.bucket, key) }.getOrNull()
-                ?.takeIf { it.version < note.syncedVersion }
-        } else {
-            null
-        }
-        synced?.let {
-            keepUnsentText(key, it)
-            if (replaced == null) mergedTexts[key] = note.content
+            val synced = runCatching { ghostStore?.getGhost(notesChannel?.bucket, key) }.getOrNull() ?: return
+            // Against a newer copy than the row was made from, the server's own old text would look typed here.
+            if (synced.version < note.syncedVersion) keepUnsentText(key, synced)
+            if (note.content != synced.content) mergedTexts[key] = note.content
         }
     }
 
@@ -1414,6 +1411,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         behind.add(name)
         closedUntil = SystemClock.elapsedRealtime() + CLOSED_FOR_ROOM_MILLIS
         connection?.close()
+        // A download of the notes needs room for its records too, and starts over until there is. So the user is told.
+        if (isStoringDownload()) onWriteDropped()
         return false
     }
 

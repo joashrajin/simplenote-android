@@ -45,7 +45,7 @@ internal class UnsentTexts(private val database: SQLiteDatabase) {
     }
 
     fun ids(): List<Long> = attempt {
-        database.rawQuery("SELECT rowid FROM $TABLE", null).use { cursor ->
+        database.rawQuery("SELECT rowid FROM $TABLE ORDER BY rowid", null).use { cursor ->
             List(cursor.count) {
                 cursor.moveToPosition(it)
                 cursor.getLong(0)

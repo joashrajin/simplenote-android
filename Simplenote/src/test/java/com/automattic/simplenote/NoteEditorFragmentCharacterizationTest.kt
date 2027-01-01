@@ -81,8 +81,8 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     @Test
-    fun cursorStaysWhenBothSidesChanged() {
-        assertEquals(3, newCursorLocation("Xabcde", "abcdef", 3))
+    fun cursorFollowsItsTextWhenBothSidesChanged() {
+        assertEquals(4, newCursorLocation("Xabcde", "abcdef", 3))
     }
 
     @Test

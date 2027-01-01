@@ -37,6 +37,9 @@ class NoteEditorTypingStateTest {
     }
 
     @Test
+    fun textChangedOnBothSidesKeepsTheSelectionOnItsWords() = assertSelection("zero one two three, four", 9 to 12)
+
+    @Test
     fun aStateOfAnOlderVersionHasTheCursorAlone() {
         val state = Bundle().apply {
             putInt("state_cursor_position", 5)

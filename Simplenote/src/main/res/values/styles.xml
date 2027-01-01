@@ -149,8 +149,9 @@
 
     <!-- Destructive dialogs: only the positive button carries the error token, textColor only
          (the ripple stays accent-colored). sn_error already forks per mode (red_60 light /
-         red_10 night), so neither style needs a night counterpart. -->
-    <style name="ThemeOverlay.Simplestyle.Dialog.Destructive">
+         red_10 night), so neither style needs a night counterpart. No parent: it goes on top of the
+         style's materialAlertDialogTheme, whose surface must stay. -->
+    <style name="ThemeOverlay.Simplestyle.Dialog.Destructive" parent="">
         <item name="buttonBarPositiveButtonStyle">@style/Widget.Simplenote.Button.DialogDestructive</item>
     </style>
 

@@ -1,6 +1,7 @@
 package com.automattic.simplenote.compose
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.DialogInterface
 import android.view.ContextThemeWrapper
 import androidx.activity.ComponentActivity
@@ -31,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
@@ -169,7 +171,12 @@ class DestructiveDialogStylingTest {
         expectedPositive: Color,
         expectedNegative: Color,
     ) {
-        val themed = ContextThemeWrapper(composeRule.activity, R.style.Theme_Simplestyle_Passcode)
+        // Read from the manifest, so that the test follows the theme the passcode screen really has.
+        val activity = composeRule.activity
+        val passcodeTheme = activity.packageManager
+            .getActivityInfo(ComponentName(activity, PasscodeUnlockActivity::class.java), 0)
+            .themeResource
+        val themed = ContextThemeWrapper(activity, passcodeTheme)
         val dialog = MaterialAlertDialogBuilder(themed, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.passcode_log_out_to_reset)
             .setMessage(R.string.passcode_log_out_to_reset_message)

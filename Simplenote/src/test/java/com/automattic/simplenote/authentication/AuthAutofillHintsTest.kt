@@ -33,15 +33,6 @@ class AuthAutofillHintsTest {
     }
 
     @Test
-    fun signupLayoutSetsEmailAddressAutofillHint() {
-        val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Style_Default)
-        val layout = LayoutInflater.from(context).inflate(R.layout.fragment_signup, null)
-        val emailField = layout.findViewById<EditText>(R.id.email_edit_text)
-
-        assertArrayEquals(arrayOf(View.AUTOFILL_HINT_EMAIL_ADDRESS), emailField.autofillHints)
-    }
-
-    @Test
     fun credentialsLayoutSetsEmailAndPasswordAutofillHints() {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Style_Default)
         val layout = LayoutInflater.from(context).inflate(R.layout.new_activity_credentials, null)
@@ -95,7 +86,6 @@ class AuthAutofillHintsTest {
         val inflater = LayoutInflater.from(context)
 
         assertNotNull(inflater.inflate(R.layout.fragment_login, null))
-        assertNotNull(inflater.inflate(R.layout.fragment_signup, null))
         assertNotNull(inflater.inflate(R.layout.new_activity_credentials, null))
     }
 }

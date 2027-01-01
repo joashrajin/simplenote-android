@@ -184,7 +184,8 @@
 
         <activity
             android:name=".authentication.SimplenoteSignupActivity"
-            android:theme="@style/Style.Authentication" />
+            android:theme="@style/Style.Authentication"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity android:name=".authentication.NewCredentialsActivity"
             android:theme="@style/Style.Authentication"/>

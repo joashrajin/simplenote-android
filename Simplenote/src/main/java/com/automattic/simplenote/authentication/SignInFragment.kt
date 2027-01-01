@@ -14,11 +14,13 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.compose.isValidEmail
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.RestoredNotes
@@ -26,6 +28,7 @@ import com.automattic.simplenote.utils.WordPressOAuthResult
 import com.automattic.simplenote.utils.WordPressUtils
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
 import com.automattic.simplenote.viewmodels.RequestMagicLinkViewModel
+import com.google.android.material.textfield.TextInputLayout
 import dagger.hilt.android.AndroidEntryPoint
 import net.openid.appauth.AuthorizationService
 
@@ -37,6 +40,8 @@ class SignInFragment : MagicLinkableFragment() {
     val viewModel: RequestMagicLinkViewModel by viewModels()
 
     private var authState: String? = null
+
+    private var emailField: EditText? = null
 
     private var authService: AuthorizationService? = null
 
@@ -81,7 +86,7 @@ class SignInFragment : MagicLinkableFragment() {
         authState = savedInstanceState?.getString(STATE_AUTH_STATE)
     }
 
-    override fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+    private fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?): View {
         val view = inflater.inflate(R.layout.fragment_login, container, false)
 
         val loginWithWordpress: Button? = view.findViewById(R.id.button_login_with_wordpress)
@@ -112,8 +117,7 @@ class SignInFragment : MagicLinkableFragment() {
             )
         }
         manualLoginTextView.setOnClickListener {
-            val email = getEmailEditText()
-            launchManualLogin(email?.text?.toString())
+            launchManualLogin(emailField?.text?.toString())
         }
         if (RestoredNotes.isAwaitingSignIn(view.context)) {
             view.findViewById<TextView>(R.id.restored_notes_notice).apply {
@@ -124,7 +128,7 @@ class SignInFragment : MagicLinkableFragment() {
         return view
     }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         viewModel.magicLinkRequestUiState.observe(this.viewLifecycleOwner) { state ->
             when (state) {
                 is MagicLinkRequestUiState.Loading -> {
@@ -135,8 +139,7 @@ class SignInFragment : MagicLinkableFragment() {
                     viewModel.resetState()
                     hideDialogProgress()
                     if (state.code == 429) {
-                        val email = getEmailEditText()
-                        launchManualLogin(email?.text?.toString())
+                        launchManualLogin(emailField?.text?.toString())
                     }
                     Toast.makeText(context, getString(state.messageRes), Toast.LENGTH_LONG).show()
                 }
@@ -156,14 +159,27 @@ class SignInFragment : MagicLinkableFragment() {
                 }
             }
         }
-        return super.onCreateView(inflater, container, savedInstanceState)
+        return inflateLayout(inflater, container).also(::initLoginButton)
     }
 
-    override fun actionButtonText(): String = getString(R.string.magic_link_login)
+    override fun onDestroyView() {
+        super.onDestroyView()
+        emailField = null
+    }
 
-    override fun onActionButtonClicked(view: View, emailEditText: EditText) {
+    private fun initLoginButton(view: View) {
+        val email = (view.findViewById<View>(R.id.input_email) as TextInputLayout).editText ?: return
+        emailField = email
+        val loginButton = view.findViewById<Button>(R.id.button)
+        loginButton.text = getString(R.string.magic_link_login)
+        loginButton.isEnabled = isValidEmail(email.text)
+        email.doAfterTextChanged { loginButton.isEnabled = isValidEmail(it.toString()) }
+        loginButton.setOnClickListener { onLoginClicked() }
+    }
+
+    private fun onLoginClicked() {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
-            val email = emailEditText.text.toString()
+            val email = emailField?.text?.toString().orEmpty()
             LoginLinkRequests.record(requireContext(), email)
             viewModel.requestLogin(email)
         } else {

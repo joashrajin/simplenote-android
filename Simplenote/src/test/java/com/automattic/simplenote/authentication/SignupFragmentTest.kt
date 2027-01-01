@@ -1,6 +1,7 @@
 package com.automattic.simplenote.authentication
 
 import android.app.Application
+import com.automattic.simplenote.compose.isValidEmail
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,7 +10,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,17 +40,9 @@ class SignupFragmentTest {
 
     @Test
     fun isValidEmailUsesTheAndroidEmailPattern() {
-        val fragment = SignupFragment()
-
-        fun isValid(email: CharSequence) = ReflectionHelpers.callInstanceMethod<Boolean>(
-            fragment,
-            "isValidEmail",
-            ReflectionHelpers.ClassParameter.from(CharSequence::class.java, email)
-        )
-
-        assertTrue(isValid("ada@example.com"))
-        assertFalse(isValid("not-an-email"))
-        assertFalse(isValid(""))
+        assertTrue(isValidEmail("ada@example.com"))
+        assertFalse(isValidEmail("not-an-email"))
+        assertFalse(isValidEmail(""))
     }
 
     @Test

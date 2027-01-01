@@ -544,7 +544,8 @@ class PasscodeAccessibilityAndStateTest {
         @Suppress("DEPRECATION")
         when (val value = get(key)) {
             is Bundle -> value.contains(text)
-            else -> value.toString().contains(text)
+            // Object hashes are random and can hold any run of digits.
+            else -> value.toString().replace(Regex("@[0-9a-f]+"), "").contains(text)
         }
     }
 

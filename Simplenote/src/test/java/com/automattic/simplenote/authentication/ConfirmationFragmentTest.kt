@@ -23,6 +23,7 @@ import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
@@ -222,6 +223,29 @@ class ConfirmationFragmentTest {
             ShadowToast.getTextOfLatestToast(),
         )
         assertNull(fragment.parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
+    fun resendRemembersTheRequestAndShowsThatItIsSigningUp() = withStalledNetwork {
+        LoginLinkRequests.clear(context)
+        val scenario = launchInScenario()
+        try {
+            scenario.onActivity {
+                setNetworkAvailable(it, true)
+                resendButtonOf(it).performClick()
+                it.supportFragmentManager.executePendingTransactions()
+
+                assertFalse(resendButtonOf(it).isEnabled)
+                assertTrue(LoginLinkRequests.isRecentRequest(context, EMAIL))
+                val progress = it.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                assertEquals(
+                    context.getString(R.string.simperium_dialog_progress_signing_up),
+                    progress?.requireArguments()?.getString("KEY_MESSAGE"),
+                )
+            }
+        } finally {
+            scenario.close()
+        }
     }
 
     @Test

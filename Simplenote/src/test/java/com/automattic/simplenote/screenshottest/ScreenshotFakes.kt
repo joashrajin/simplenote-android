@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.flowOf
 import org.json.JSONObject
 import org.mockito.kotlin.mock
 import java.util.Calendar
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Deterministic in-memory repositories backing the screenshot surfaces. They replace the
@@ -137,11 +138,22 @@ class ScreenshotPreferencesRepository : PreferencesRepository {
 }
 
 class ScreenshotMagicLinkRepository : MagicLinkRepository {
-    override suspend fun completeLogin(username: String, authCode: String): MagicLinkResponseResult =
-        MagicLinkResponseResult.MagicLinkError(code = 0)
+    override suspend fun completeLogin(username: String, authCode: String): MagicLinkResponseResult {
+        completedLogins += username to authCode
+        return MagicLinkResponseResult.MagicLinkError(code = 0)
+    }
 
-    override suspend fun requestLogin(username: String): MagicLinkResponseResult =
-        MagicLinkResponseResult.MagicLinkError(code = 0)
+    override suspend fun requestLogin(username: String): MagicLinkResponseResult {
+        requestedLogins += username
+        return MagicLinkResponseResult.MagicLinkError(code = 0)
+    }
+
+    companion object {
+        /** Every [completeLogin] call as (username, code), and every [requestLogin] call. */
+        val completedLogins = CopyOnWriteArrayList<Pair<String, String>>()
+
+        val requestedLogins = CopyOnWriteArrayList<String>()
+    }
 }
 
 class ScreenshotAccountRepository : AccountRepository {

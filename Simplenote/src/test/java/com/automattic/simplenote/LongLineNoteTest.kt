@@ -143,6 +143,31 @@ class LongLineNoteTest {
     }
 
     @Test
+    fun aNoteWithTwoLinesThatAreTooMuchTogetherOpensToBeRead() {
+        val content = "Title\n$NEARLY_A_RUN\n$NEARLY_A_RUN\nlast line"
+        app.open(content)
+        app.settle()
+
+        assertOnlyTheStartIsShown(content)
+        assertUnchanged(content)
+    }
+
+    @Test
+    fun aSecondLongLineFromElsewhereKeepsWhatWasTyped() {
+        app.open("Title\n$NEARLY_A_RUN")
+        assertNull(app.editor().heldText)
+        app.type(" mine", before = "\n")
+
+        app.changeElsewhere({ "$it\n$NEARLY_A_RUN" })
+        app.waitUntilReceived()
+        app.settle()
+
+        val expected = "Title mine\n$NEARLY_A_RUN\n$NEARLY_A_RUN"
+        assertOnlyTheStartIsShown(expected)
+        assertEverywhere(expected)
+    }
+
+    @Test
     fun aNoteShortenedElsewhereCanBeTypedInAgain() {
         app.open(NOTE)
 
@@ -512,6 +537,9 @@ class LongLineNoteTest {
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private val LONG_RUN = "x".repeat(LongLines.MAX_RUN_LENGTH + 1)
+
+        // Short enough to be edited alone, and not with a second one.
+        private val NEARLY_A_RUN = "x".repeat(LongLines.MAX_RUN_LENGTH - 1_000)
 
         // Line ends, spaces and checklists as an editor would not write them, so that a save of its own would show.
         private val NOTE = "Title\r\n- [ ] first  \n  - [X] second\n$LONG_RUN\nlast line \n"

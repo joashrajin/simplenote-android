@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.view.Window
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
@@ -51,10 +52,14 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
             activity.startActivity(intent)
             isAlreadyLocked = true
             markUnlockPending()
+            cover(activity)
         } else {
             super.onActivityResumed(activity)
         }
     }
+
+    override fun otherWindows(activity: Activity): List<Window> =
+        listOfNotNull((activity as? BaseNoteWidgetConfigureActivity)?.dialogWindow)
 
     override fun canSignOutToResetPasscode(): Boolean = true
 

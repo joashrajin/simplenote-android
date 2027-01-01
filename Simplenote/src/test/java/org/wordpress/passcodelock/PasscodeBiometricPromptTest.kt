@@ -20,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -247,6 +248,52 @@ class PasscodeBiometricPromptApi30Test {
         val controller = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun recreationAfterUsePinKeepsThePromptClosedAndStillChoosesThePin() {
+        val controller = openUnlockScreenController()
+        closePrompt(BiometricPrompt.ERROR_NEGATIVE_BUTTON)
+        typePin(PIN.take(2))
+
+        val recreated = controller.recreate().get()
+
+        assertEquals(1, fakeGateway.promptCount)
+        typePin(PIN.drop(2))
+        assertTrue(recreated.isFinishing)
+        controller.pause().stop().destroy()
+        fakeGateway.reset()
+        val next = openUnlockScreenController()
+        assertEquals(0, fakeGateway.promptCount)
+        next.pause().stop().destroy()
+    }
+
+    @Test
+    fun aPromptStillOpenDuringRecreationUnlocksTheNewActivity() {
+        choosePin()
+        val controller = openUnlockScreenController()
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON).performClick()
+        val firstCallback = fakeGateway.lastCallback
+
+        val recreated = controller.recreate().get()
+
+        assertEquals(2, fakeGateway.promptCount)
+        assertNotSame(firstCallback, fakeGateway.lastCallback)
+        fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
+        assertTrue(recreated.isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(recreated).resultCode)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun comingBackToTheScreenOpensThePromptAgain() {
+        val controller = openUnlockScreenController()
+        closePrompt(BiometricPrompt.ERROR_USER_CANCELED)
+
+        controller.pause().stop().restart().start().resume()
+
+        assertEquals(2, fakeGateway.promptCount)
         controller.pause().stop().destroy()
     }
 

@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.biometric.BiometricPrompt
@@ -11,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.compose.PasscodeScreen
@@ -19,20 +21,18 @@ import com.automattic.simplenote.compose.PasscodeUiState
 import com.automattic.simplenote.compose.SimplenoteTheme
 
 abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
-    private var enteredPin by mutableStateOf("")
+    private val keypadState: PasscodeKeypadViewModel by viewModels()
     protected var promptMessage by mutableStateOf("")
-    protected var errorMessage by mutableStateOf<String?>(null)
     private var shakeTrigger by mutableIntStateOf(0)
     private var showBiometricButton by mutableStateOf(false)
     protected var showLogOutToReset by mutableStateOf(false)
     protected var stepProgress by mutableStateOf<PasscodeStepProgress?>(null)
 
-    private var hasAutoPromptedBiometric: Boolean = false
     private var biometricClickAction: (() -> Unit)? = null
 
     /** Whether the user closed the last fingerprint prompt. */
-    protected var isPromptClosedByUser = false
-        private set
+    protected val isPromptClosedByUser: Boolean
+        get() = keypadState.isPromptClosedByUser
 
     protected open val showCancelAction: Boolean = false
 
@@ -50,9 +50,9 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
                 PasscodeScreen(
                     state = PasscodeUiState(
                         promptMessage = promptMessage,
-                        enteredLength = enteredPin.length,
+                        enteredLength = keypadState.enteredPin.length,
                         pinLength = PIN_LENGTH,
-                        errorMessage = errorMessage,
+                        errorMessage = keypadState.errorMessageRes?.let { stringResource(it) },
                         shakeTrigger = shakeTrigger,
                         showCancel = showCancelAction,
                         stepProgress = stepProgress,
@@ -77,7 +77,10 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        hasAutoPromptedBiometric = false
+        if (!isChangingConfigurations) {
+            keypadState.hasAutoPromptedBiometric = false
+            keypadState.isPromptOpen = false
+        }
     }
 
     protected open fun onCancelClicked() {}
@@ -107,8 +110,9 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
             launchBiometricPrompt(promptTitleRes, onBiometricSucceeded)
         }
 
-        if (promptByItself && !hasAutoPromptedBiometric) {
-            hasAutoPromptedBiometric = true
+        // Asking again for a prompt that is still open hands its result to this activity instead of a destroyed one.
+        if (keypadState.isPromptOpen || (promptByItself && !keypadState.hasAutoPromptedBiometric)) {
+            keypadState.hasAutoPromptedBiometric = true
             launchBiometricPrompt(promptTitleRes, onBiometricSucceeded)
         }
     }
@@ -117,7 +121,8 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
         @StringRes promptTitleRes: Int,
         onBiometricSucceeded: () -> Unit,
     ) {
-        isPromptClosedByUser = false
+        keypadState.isPromptClosedByUser = false
+        keypadState.isPromptOpen = true
         val promptInfo = PasscodeBiometricConfig.buildPromptInfo(
             title = getString(promptTitleRes),
             negativeButtonText = getString(R.string.passcode_use_pin),
@@ -125,13 +130,15 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(result)
+                keypadState.isPromptOpen = false
                 onBiometricSucceeded()
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
                 // Keep the PIN keypad available on cancel, negative button ("Use PIN"), or lockout.
-                isPromptClosedByUser = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                keypadState.isPromptOpen = false
+                keypadState.isPromptClosedByUser = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                     errorCode == BiometricPrompt.ERROR_USER_CANCELED
             }
 
@@ -144,32 +151,32 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
     }
 
     private fun onDigitEntered(digit: String) {
-        if (enteredPin.length >= PIN_LENGTH) return
+        if (keypadState.enteredPin.length >= PIN_LENGTH) return
         clearErrorMessage()
-        enteredPin += digit
+        keypadState.enteredPin += digit
         announcePinProgress()
-        if (enteredPin.length >= PIN_LENGTH) {
-            onPinLockInserted(enteredPin)
+        if (keypadState.enteredPin.length >= PIN_LENGTH) {
+            onPinLockInserted(keypadState.enteredPin)
         }
     }
 
     private fun onEraseClicked() {
         clearErrorMessage()
-        if (enteredPin.isNotEmpty()) {
-            enteredPin = enteredPin.dropLast(1)
+        if (keypadState.enteredPin.isNotEmpty()) {
+            keypadState.enteredPin = keypadState.enteredPin.dropLast(1)
             announcePinProgress()
         }
     }
 
     protected fun clearPinCodeField(announce: Boolean = false) {
-        enteredPin = ""
+        keypadState.enteredPin = ""
         if (announce) {
             announcePinProgress()
         }
     }
 
     protected fun clearErrorMessage() {
-        errorMessage = null
+        keypadState.errorMessageRes = null
     }
 
     protected fun setPromptMessage(@StringRes messageRes: Int) {
@@ -178,7 +185,7 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun announcePinProgress() {
-        val description = getString(R.string.passcode_pin_progress, enteredPin.length, PIN_LENGTH)
+        val description = getString(R.string.passcode_pin_progress, keypadState.enteredPin.length, PIN_LENGTH)
         val contentView = findViewById<View>(android.R.id.content) ?: window.decorView
         contentView.announceForAccessibility(description)
     }
@@ -197,12 +204,11 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
     }
 
     protected open fun showPasswordError(@StringRes errorMessageRes: Int? = null) {
-        val messageRes = errorMessageRes ?: if (getAppLock()?.didPasscodeCheckFail() == true) {
+        keypadState.errorMessageRes = errorMessageRes ?: if (getAppLock()?.didPasscodeCheckFail() == true) {
             R.string.passcode_check_failed
         } else {
             R.string.passcode_wrong_passcode
         }
-        errorMessage = getString(messageRes)
     }
 
     protected abstract fun onPinLockInserted(passLock: String)

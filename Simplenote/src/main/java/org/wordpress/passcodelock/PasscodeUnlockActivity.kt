@@ -68,12 +68,7 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     }
 
     override fun showPasswordError(@StringRes errorMessageRes: Int?) {
-        val message = errorMessageRes ?: keyRecovery.messageRes
-        if (message != null) {
-            errorMessage = getString(message)
-        } else {
-            super.showPasswordError(null)
-        }
+        super.showPasswordError(errorMessageRes ?: keyRecovery.messageRes)
     }
 
     /**

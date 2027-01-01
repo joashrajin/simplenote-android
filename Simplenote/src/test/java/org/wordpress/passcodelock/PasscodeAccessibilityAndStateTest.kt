@@ -356,6 +356,50 @@ class PasscodeAccessibilityAndStateTest {
     }
 
     @Test
+    fun typedDigitsSurviveRecreation() {
+        appLock.setPassword("5793")
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        enterDigits("5", "7", "9")
+
+        val recreated = controller.recreate().get()
+
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("3 of 4 digits entered")
+        enterDigits("3")
+        assertTrue(recreated.isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(recreated).resultCode)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun typedDigitsNeverGoIntoSavedStateAndAreGoneAfterProcessDeath() {
+        appLock.setPassword("5793")
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        enterDigits("5", "7", "9")
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState).pause().stop().destroy()
+
+        assertFalse(savedState.contains("579"))
+        val restored = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup(savedState)
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
+        restored.pause().stop().destroy()
+    }
+
+    @Test
+    fun theErrorSurvivesRecreation() {
+        appLock.setPassword("1234")
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        enterDigits("5", "6", "7", "8")
+
+        controller.recreate()
+
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertTextEquals(application.getString(R.string.passcode_wrong_passcode))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun aWrongPasscodeShowsPersistentInlineErrorWithoutToastAndClearsOnErase() {
         enableAccessibility()
         appLock.setPassword("1234")
@@ -450,6 +494,14 @@ class PasscodeAccessibilityAndStateTest {
         }
         dialog.dismiss()
         controller.pause().stop().destroy()
+    }
+
+    private fun Bundle.contains(text: String): Boolean = keySet().any { key ->
+        @Suppress("DEPRECATION")
+        when (val value = get(key)) {
+            is Bundle -> value.contains(text)
+            else -> value.toString().contains(text)
+        }
     }
 
     private fun managePasswordIntent(type: Int) = Intent(application, PasscodeManagePasswordActivity::class.java)

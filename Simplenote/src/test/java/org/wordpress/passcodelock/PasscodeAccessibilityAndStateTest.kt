@@ -29,7 +29,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
@@ -396,6 +399,29 @@ class PasscodeAccessibilityAndStateTest {
 
         composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
             .assertTextEquals(application.getString(R.string.passcode_wrong_passcode))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun topBarStaysClearOfASideNavigationBar() {
+        val controller = Robolectric.buildActivity(
+            PasscodeManagePasswordActivity::class.java,
+            managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK),
+        ).setup()
+        val decorView = controller.get().window.decorView
+        val barWidth = 96
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(barWidth, 0, barWidth, 0))
+            .build()
+
+        ViewCompat.dispatchApplyWindowInsets(decorView, insets)
+        composeRule.waitForIdle()
+
+        val cancel = composeRule.onNodeWithTag(PasscodeScreenTags.CANCEL_BUTTON).fetchSemanticsNode().boundsInRoot
+        val step = composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).fetchSemanticsNode().boundsInRoot
+        assertTrue("Cancel starts at ${cancel.left}", cancel.left >= barWidth)
+        assertTrue("Step label ends at ${step.right}", step.right <= decorView.width - barWidth)
         controller.pause().stop().destroy()
     }
 

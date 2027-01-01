@@ -789,20 +789,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
     }
 
-    // Returns true if the current editor selection is on the same line
-    @Suppress("unused")
-    private fun selectionIsOnSameLine(): Boolean {
-        val selectionStart = selectionStart
-        val selectionEnd = selectionEnd
-        val layout = layout
-
-        if (selectionStart >= 0 && selectionEnd >= 0) {
-            return layout.getLineForOffset(selectionStart) == layout.getLineForOffset(selectionEnd)
-        }
-
-        return false
-    }
-
     /**
      * TextView reports the whole text to the autofill service after every change. A conversion makes one change per
      * checklist, and that many reports can overflow the Binder buffer: one then throws out of replace(), which stops

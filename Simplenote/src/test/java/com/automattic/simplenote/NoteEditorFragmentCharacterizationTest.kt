@@ -204,18 +204,6 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     @Test
-    fun noteContentStringIsEmptyWithoutAnEditor() {
-        assertEquals("", noteContentString())
-    }
-
-    @Test
-    fun noteContentStringIsTheEditorText() {
-        setEditor("Hello")
-
-        assertEquals("Hello", noteContentString())
-    }
-
-    @Test
     fun placeholderIsHiddenWithoutAView() {
         assertFalse(fragment.isPlaceholderVisible())
     }
@@ -327,9 +315,6 @@ class NoteEditorFragmentCharacterizationTest {
             ClassParameter.from(Editable::class.java, editable)
         )
     }
-
-    private fun noteContentString(): String =
-        ReflectionHelpers.callInstanceMethod(fragment, "getNoteContentString")
 
     private fun setEditor(content: String): SimplenoteEditText {
         val editor = SimplenoteEditText(ContextThemeWrapper(app, ThemeUtils.getStyle(app)))

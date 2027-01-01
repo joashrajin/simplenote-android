@@ -69,6 +69,12 @@ abstract class AbstractPasscodeKeyboardActivity : ThemedAppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The base class clears the flag when there is no passcode yet, which is when a first one is typed.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     override fun onStop() {
         super.onStop()
         hasAutoPromptedBiometric = false

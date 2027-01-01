@@ -199,9 +199,12 @@
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- singleTask, so that the link which started the app's task is still delivered when it is used again.
+             Without it Android only brings that task to the front. -->
         <activity
             android:name="com.automattic.simplenote.DeepLinkActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
 
             <intent-filter>
 

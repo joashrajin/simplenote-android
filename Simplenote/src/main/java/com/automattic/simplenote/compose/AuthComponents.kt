@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -48,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -79,6 +83,11 @@ internal object AuthTags {
     const val SENT_RESEND = "resend_email_button"
     const val SENT_CHANGE = "change_email_button"
     const val SENT_SUPPORT = "support_text"
+    const val CODE_MESSAGE = "magic_link_enter_code_message"
+    const val CODE = "confirmation_code_textfield"
+    const val CODE_LOG_IN = "confirmation_code_button"
+    const val CODE_RESEND = "resend_code_button"
+    const val CODE_PASSWORD = "login_with_password_button"
 }
 
 private const val LINK_START = "\u0001"
@@ -125,10 +134,36 @@ internal fun AuthForm(centred: Boolean = false, content: @Composable ColumnScope
 
 @Composable
 internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier) {
-    val view = LocalView.current
-    val configuration = LocalConfiguration.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    RestoredFocus { restoredFocus ->
+        OutlinedTextField(
+            state = state,
+            modifier = modifier
+                .fillMaxWidth()
+                .then(restoredFocus)
+                .enterGoesDown(focusManager, keyboard)
+                .semantics { contentType = ContentType.EmailAddress },
+            label = { Text(stringResource(R.string.simperium_hint_email)) },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Done,
+            ),
+        )
+    }
+}
+
+/**
+ * For the field of a screen: typing goes on in it after the screen turns. The field takes the modifier that [content]
+ * is given.
+ */
+@Composable
+internal fun RestoredFocus(content: @Composable (Modifier) -> Unit) {
+    val view = LocalView.current
+    val configuration = LocalConfiguration.current
     // The saver keeps a copy, not the state: the screen loses focus while it is torn down, after it was saved.
     // Without a hardware keyboard on the new screen, focus is taken again only if the keyboard was up, so a closed
     // one stays closed.
@@ -147,36 +182,49 @@ internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier
     // Read now: the field reports that it has no focus as soon as it is attached.
     val wasFocused = remember { focused }
     val focusRequester = remember { FocusRequester() }
-    OutlinedTextField(
-        state = state,
-        modifier = modifier
-            .fillMaxWidth()
-            .focusRequester(focusRequester)
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { event ->
-                // Enter on a hardware keyboard goes on to the button, as it did from a text view. In touch mode
-                // nothing there can take the focus, so it closes the keyboard like Done.
-                val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                if (isEnter && event.type == KeyEventType.KeyUp && !focusManager.moveFocus(FocusDirection.Down)) {
-                    keyboard?.hide()
-                }
-                isEnter
-            }
-            .semantics { contentType = ContentType.EmailAddress },
-        label = { Text(stringResource(R.string.simperium_hint_email)) },
-        lineLimits = TextFieldLineLimits.SingleLine,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            autoCorrectEnabled = false,
-            keyboardType = KeyboardType.Email,
-            imeAction = ImeAction.Done,
-        ),
-    )
-    // Typing goes on after the screen turns.
     LaunchedEffect(Unit) {
         if (wasFocused) {
             focusRequester.requestFocus()
         }
+    }
+    content(
+        Modifier
+            .focusRequester(focusRequester)
+            .onFocusChanged { focused = it.isFocused },
+    )
+}
+
+/**
+ * Enter on a hardware keyboard goes on to the button, as it did from a text view. In touch mode nothing there can
+ * take the focus, and while [canGoDown] is false there is nothing to go to; then it closes the keyboard like Done.
+ */
+internal fun Modifier.enterGoesDown(
+    focusManager: FocusManager,
+    keyboard: SoftwareKeyboardController?,
+    canGoDown: () -> Boolean = { true },
+): Modifier = onPreviewKeyEvent { event ->
+    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+    if (isEnter && event.type == KeyEventType.KeyUp) {
+        if (!canGoDown() || !focusManager.moveFocus(FocusDirection.Down)) {
+            keyboard?.hide()
+        }
+    }
+    isEnter
+}
+
+@Composable
+internal fun OrDivider() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(Modifier.weight(1f))
+        Text(
+            text = stringResource(R.string.magic_link_login_with_wordpress_or_break),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        HorizontalDivider(Modifier.weight(1f))
     }
 }
 

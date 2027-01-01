@@ -2,21 +2,29 @@ package com.automattic.simplenote.authentication.magiclink
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Rect
-import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Looper
 import android.text.InputType
-import android.text.Spanned
-import android.text.style.StyleSpan
-import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
-import android.widget.EditText
-import android.widget.TextView
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.MutableLiveData
@@ -28,6 +36,7 @@ import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.RobolectricTestSync
 import com.automattic.simplenote.authentication.NewCredentialsActivity
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
@@ -38,7 +47,6 @@ import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
 import com.automattic.simplenote.viewmodels.MagicLinkUiState
 import com.automattic.simplenote.viewmodels.RequestMagicLinkViewModel
-import com.google.android.material.textfield.TextInputLayout
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -71,8 +79,11 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class MagicLinkConfirmationFragmentTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -120,15 +131,13 @@ class MagicLinkConfirmationFragmentTest {
     }
 
     @Test
-    fun theKeyboardSuggestsNothingAndHasAReturnKey() {
+    fun theKeyboardSuggestsNothingAndEndsWithDone() {
         val info = codeEditorInfo()
 
         assertEquals(InputType.TYPE_CLASS_TEXT, info.inputType and InputType.TYPE_MASK_CLASS)
         assertEquals(0, info.inputType and InputType.TYPE_MASK_VARIATION)
         assertTrue(info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
-        // The field is multi-line, though nothing it accepts starts a new line.
-        assertTrue(info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
-        assertTrue(info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0)
+        assertEquals(EditorInfo.IME_ACTION_DONE, info.imeOptions and EditorInfo.IME_MASK_ACTION)
     }
 
     @Test
@@ -268,6 +277,26 @@ class MagicLinkConfirmationFragmentTest {
         assertNull(codeError())
     }
 
+    // The answer can land while the screen is being rebuilt, and is delivered once.
+    @Test
+    fun aWrongCodeAnsweredWhileTheScreenIsBeingRebuiltIsStillShown() {
+        scenario.close()
+        // Not through a scenario, whose recreate() first resumes the old screen, which then takes the answer.
+        val controller = Robolectric.buildActivity(HiltTestActivity::class.java).setup()
+        controller.get().supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, MagicLinkConfirmationFragment.newInstance(EMAIL), FRAGMENT_TAG)
+            .commitNow()
+        enterCode("123456")
+
+        controller.pause().stop()
+        uiState(completeViewModel(controller.get())).value = invalidCode()
+        // The new activity comes back as stopped as the old one was.
+        controller.recreate().start().resume().visible()
+        ScreenshotHarness.settle()
+
+        assertEquals(context.getString(R.string.magic_link_complete_login_invalid_code_error_message), codeError())
+    }
+
     @Test
     fun theCodeAndTheCursorSurviveRecreation() {
         enterCode("aB12")
@@ -288,18 +317,15 @@ class MagicLinkConfirmationFragmentTest {
         first.get().supportFragmentManager.beginTransaction()
             .add(android.R.id.content, MagicLinkConfirmationFragment.newInstance(EMAIL), FRAGMENT_TAG)
             .commitNow()
-        first.get().findViewById<EditText>(R.id.confirmation_code_textfield).setText("aB12C3")
+        enterCode("aB12C3")
         val saved = Bundle()
         first.saveInstanceState(saved).pause().stop().destroy()
 
         val restored = Robolectric.buildActivity(HiltTestActivity::class.java).setup(saved)
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(
-            "aB12C3",
-            restored.get().findViewById<EditText>(R.id.confirmation_code_textfield).text.toString(),
-        )
-        assertTrue(restored.get().findViewById<Button>(R.id.confirmation_code_button).isEnabled)
+        assertEquals("aB12C3", code())
+        assertTrue(isLogInEnabled())
     }
 
     @Test
@@ -339,16 +365,18 @@ class MagicLinkConfirmationFragmentTest {
 
     @Test
     fun enterPasswordOpensThePasswordScreenForThisEmail() {
+        var isFinishing = false
+        node(AuthTags.CODE_PASSWORD).performClick()
+        composeRule.waitForIdle()
         scenario.onActivity { activity ->
-            activity.findViewById<View>(R.id.login_with_password_button).performClick()
-
             val started: Intent = shadowOf(activity).nextStartedActivity
             assertEquals(NewCredentialsActivity::class.java.name, started.component?.className)
             assertTrue(started.getBooleanExtra("EXTRA_IS_LOGIN", false))
             assertEquals(EMAIL, started.getStringExtra(Intent.EXTRA_EMAIL))
             assertTrue(started.getBooleanExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, false))
-            assertTrue(activity.isFinishing)
+            isFinishing = activity.isFinishing
         }
+        assertTrue(isFinishing)
     }
 
     @Test
@@ -381,8 +409,8 @@ class MagicLinkConfirmationFragmentTest {
 
     @Test
     @Config(qualifiers = "+keysexposed-qwerty")
-    fun enterOnAHardwareKeyboardDoesNothing() {
-        // A window opened after a key was pressed is out of touch mode.
+    fun enterOnAHardwareKeyboardGoesOnToTheButton() {
+        // The screen reads the mode when it is drawn.
         scenario.close()
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         launch()
@@ -392,23 +420,37 @@ class MagicLinkConfirmationFragmentTest {
         pressEnterOnTheCode()
         RobolectricTestSync.settle()
 
-        assertEquals("aB12C3", code())
-        assertFalse(isLogInFocused())
+        assertTrue(isLogInFocused())
         assertTrue(ScreenshotMagicLinkRepository.completedLogins.isEmpty())
+    }
+
+    // Below the disabled button is "Resend code", which a second Enter would press.
+    @Test
+    @Config(qualifiers = "+keysexposed-qwerty")
+    fun enterOnAnUnfinishedCodeStaysInTheField() {
+        scenario.close()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        launch()
+        setNetworkAvailable(true)
+        enterCode("aB12C")
+
+        pressEnterOnTheCode()
+        // Goes to whatever has the focus now.
+        node(AuthTags.CODE).performKeyInput { pressKey(Key.Enter) }
+        RobolectricTestSync.settle()
+
+        assertTrue(config(AuthTags.CODE)[SemanticsProperties.Focused])
+        assertTrue(ScreenshotMagicLinkRepository.requestedLogins.isEmpty())
     }
 
     @Test
     @Config(qualifiers = "+w640dp-h320dp-land")
     fun theLastButtonCanBeReachedOnAShortScreen() {
-        scenario.onActivity { activity ->
-            val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
-            val button = view.findViewById<View>(R.id.login_with_password_button)
-            button.requestRectangleOnScreen(Rect(0, 0, button.width, button.height), true)
+        val button = node(AuthTags.CODE_PASSWORD).performScrollTo().fetchSemanticsNode()
 
-            val visible = Rect()
-            assertTrue(button.getGlobalVisibleRect(visible))
-            assertEquals(button.height, visible.height())
-        }
+        // All of it, at its full height.
+        assertEquals(button.size.height.toFloat(), button.boundsInRoot.height, 1f)
+        assertTrue(button.boundsInRoot.height >= with(button.layoutInfo.density) { 48.dp.toPx() })
     }
 
     private fun invalidCode() = MagicLinkUiState.Error(
@@ -418,58 +460,72 @@ class MagicLinkConfirmationFragmentTest {
 
     // The screen. Only these know how it is built.
 
-    private fun <T> onView(id: Int, block: (View) -> T): T {
-        var result: T? = null
-        scenario.onActivity { result = block(it.findViewById(id)) }
-        @Suppress("UNCHECKED_CAST")
-        return result as T
+    private fun node(tag: String) = composeRule.onNodeWithTag(tag).also { composeRule.waitForIdle() }
+
+    private fun config(tag: String) = node(tag).fetchSemanticsNode().config
+
+    private fun shownText(tag: String): AnnotatedString = config(tag)[SemanticsProperties.Text].single()
+
+    private fun message(): String = shownText(AuthTags.CODE_MESSAGE).text
+
+    private fun boldPartsOfTheMessage(): List<String> {
+        val text = shownText(AuthTags.CODE_MESSAGE)
+        return text.spanStyles.filter { it.item.fontWeight == FontWeight.Bold }
+            .map { text.text.substring(it.start, it.end) }
     }
 
-    private fun message(): String = onView(R.id.magic_link_enter_code_message) { (it as TextView).text.toString() }
+    private fun code(): String = config(AuthTags.CODE)[SemanticsProperties.EditableText].text
 
-    private fun boldPartsOfTheMessage(): List<String> = onView(R.id.magic_link_enter_code_message) { view ->
-        val text = (view as TextView).text as Spanned
-        text.getSpans(0, text.length, StyleSpan::class.java)
-            .filter { it.style == Typeface.BOLD }
-            .map { text.substring(text.getSpanStart(it), text.getSpanEnd(it)) }
+    private fun enterCode(code: String) {
+        node(AuthTags.CODE).performTextReplacement(code)
+        // The screen hears of the change a moment later and clears the error of the last code. Running the looper
+        // alone doesn't always get that done before a test sets the next one.
+        composeRule.waitForIdle()
+        ScreenshotHarness.settle()
     }
 
-    private fun code(): String = onView(R.id.confirmation_code_textfield) { (it as EditText).text.toString() }
+    private fun cursor(): Int = config(AuthTags.CODE)[SemanticsProperties.TextSelectionRange].start
 
-    private fun enterCode(code: String) = onView(R.id.confirmation_code_textfield) { (it as EditText).setText(code) }
-        .also { ScreenshotHarness.settle() }
-
-    private fun cursor(): Int = onView(R.id.confirmation_code_textfield) { (it as EditText).selectionStart }
-
-    private fun placeCursor(position: Int) =
-        onView(R.id.confirmation_code_textfield) { (it as EditText).setSelection(position) }
-
-    private fun codeEditorInfo(): EditorInfo = onView(R.id.confirmation_code_textfield) {
-        it.requestFocus()
-        EditorInfo().also(it::onCreateInputConnection)
+    private fun placeCursor(position: Int) {
+        node(AuthTags.CODE).performTextInputSelection(TextRange(position))
+        ScreenshotHarness.settle()
     }
 
-    private fun pressEnterOnTheCode() = onView(R.id.confirmation_code_textfield) {
-        it.requestFocus()
-        it.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-        it.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+    private fun codeEditorInfo(): EditorInfo {
+        node(AuthTags.CODE).performClick()
+        ScreenshotHarness.settle()
+        val info = EditorInfo()
+        scenario.onActivity { composeView(it).onCreateInputConnection(info) }
+        return info
     }
 
-    private fun codeError(): String? = onView(R.id.confirmation_code_input_layout) {
-        (it as TextInputLayout).error?.toString()
+    private fun composeView(activity: FragmentActivity): View =
+        (activity.findViewById<ViewGroup>(R.id.auth_content)).getChildAt(0)
+
+    private fun pressEnterOnTheCode() {
+        node(AuthTags.CODE).performClick().performKeyInput { pressKey(Key.Enter) }
+        ScreenshotHarness.settle()
     }
 
-    private fun isLogInEnabled(): Boolean = onView(R.id.confirmation_code_button) { it.isEnabled }
+    private fun codeError(): String? = config(AuthTags.CODE).getOrNull(SemanticsProperties.Error)
 
-    private fun isLogInFocused(): Boolean = onView(R.id.confirmation_code_button) { it.isFocused }
+    private fun isLogInEnabled(): Boolean = !config(AuthTags.CODE_LOG_IN).contains(SemanticsProperties.Disabled)
 
-    private fun clickLogIn() = onView(R.id.confirmation_code_button) { it.performClick() }
+    private fun isLogInFocused(): Boolean = config(AuthTags.CODE_LOG_IN)[SemanticsProperties.Focused]
 
-    private fun isResendEnabled(): Boolean = onView(R.id.resend_code_button) { it.isEnabled }
+    private fun clickLogIn() {
+        node(AuthTags.CODE_LOG_IN).performClick()
+        composeRule.waitForIdle()
+    }
 
-    private fun resendLabel(): String = onView(R.id.resend_code_button) { (it as Button).text.toString() }
+    private fun isResendEnabled(): Boolean = !config(AuthTags.CODE_RESEND).contains(SemanticsProperties.Disabled)
 
-    private fun clickResend() = onView(R.id.resend_code_button) { it.performClick() }
+    private fun resendLabel(): String = shownText(AuthTags.CODE_RESEND).text
+
+    private fun clickResend() {
+        node(AuthTags.CODE_RESEND).performClick()
+        composeRule.waitForIdle()
+    }
 
     // The state behind the screen.
 

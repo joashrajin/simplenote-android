@@ -11,6 +11,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.NoteSearchProjection
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
@@ -105,5 +106,21 @@ object WidgetStreams {
         rawSearch = rawSearch,
         sort = SortOrder.fromPreference(sortPreference),
         pinnedFirst = true,
+    )
+
+    @JvmStatic
+    @JvmOverloads
+    fun widgetPickerRequest(context: Context, rawSearch: String? = null): NoteSearchRequest =
+        widgetPickerRequest(PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER), rawSearch)
+
+    @JvmStatic
+    @JvmOverloads
+    @VisibleForTesting
+    fun widgetPickerRequest(sortPreference: Int, rawSearch: String? = null): NoteSearchRequest = NoteSearchRequest(
+        filter = NoteFilter.AllNotes,
+        rawSearch = rawSearch,
+        sort = SortOrder.fromPreference(sortPreference),
+        pinnedFirst = true,
+        projection = NoteSearchProjection.TITLE_AND_PREVIEW,
     )
 }

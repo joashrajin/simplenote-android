@@ -268,8 +268,10 @@ class SimperiumNotesRepository @Inject constructor(
 
         val link = SIMPLENOTE_LINK_PREFIX + key
         return cancellingQuery { signal ->
+            // No scheme and an open end: letters typed against a bare link join the words at either end of it.
+            val phrase = fullTextPhrase(link.substringAfter("://") + "*")
             val query = Note.all(notesBucket)
-                .where(Query.FullTextMatch(Note.CONTENT_PROPERTY, fullTextPhrase(link)))
+                .where(Query.FullTextMatch(Note.CONTENT_PROPERTY, phrase))
             // Read like the list's rows, which leaves out a note too long to read.
             execute(query, signal).use { cursor ->
                 val references = mutableListOf<NoteReference>()

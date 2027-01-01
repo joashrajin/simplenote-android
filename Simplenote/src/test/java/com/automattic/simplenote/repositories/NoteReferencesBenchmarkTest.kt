@@ -121,6 +121,22 @@ class NoteReferencesBenchmarkTest {
     }
 
     @Test
+    fun referencesToFindsBareLinksThatTouchOtherLetters() = runBlocking {
+        val key = "0f3a-77bc"
+        val link = SIMPLENOTE_LINK_PREFIX + key
+        add("japanese-before", "Before\n\u898b\u3066$link")
+        add("japanese-after", "After\n$link\u3092\u898b\u3066")
+        add("latin-around", "Around\nsee${link}now")
+
+        val references = repository.referencesTo(key)
+
+        assertEquals(
+            mapOf("japanese-before" to 1, "japanese-after" to 1, "latin-around" to 1),
+            references.associate { it.key to it.count }
+        )
+    }
+
+    @Test
     fun referencesToWithNoteFtIsFasterThanLegacyLikeScan() = runBlocking {
         // Warmup SQLite page cache and JVM JIT.
         repeat(WARMUP_ITERATIONS) {

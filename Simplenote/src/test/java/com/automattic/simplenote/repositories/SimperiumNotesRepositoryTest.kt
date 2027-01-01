@@ -415,7 +415,7 @@ class SimperiumNotesRepositoryTest {
         assertEquals(listOf(NoteReference("ref1", "Meeting notes", date, 2)), references)
         verify(cursor).close()
         assertEquals(
-            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"simplenote://note/abc123\""),
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/abc123*\""),
             conditionsOf(executedQuery())
         )
     }
@@ -456,7 +456,7 @@ class SimperiumNotesRepositoryTest {
         val signalCaptor = argumentCaptor<CancellationSignal>()
         verify(statements).allRows(queryCaptor.capture(), signalCaptor.capture())
         assertEquals(
-            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"simplenote://note/abc123\""),
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/abc123*\""),
             conditionsOf(queryCaptor.firstValue)
         )
         assertFalse(signalCaptor.firstValue.isCanceled)
@@ -540,7 +540,7 @@ class SimperiumNotesRepositoryTest {
         assertEquals(listOf(NoteReference("match1", "Exact", date, 2)), references)
         verify(cursor).close()
         assertEquals(
-            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"simplenote://note/note.1-a%20@b\""),
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/note.1-a%20@b*\""),
             conditionsOf(executedQuery())
         )
     }
@@ -552,7 +552,7 @@ class SimperiumNotesRepositoryTest {
         repository.referencesTo("a\"b")
 
         assertEquals(
-            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"simplenote://note/a\"\"b\""),
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/a\"\"b*\""),
             conditionsOf(executedQuery())
         )
     }

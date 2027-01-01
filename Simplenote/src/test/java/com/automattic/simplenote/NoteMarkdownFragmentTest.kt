@@ -501,7 +501,7 @@ class NoteMarkdownFragmentTest {
 
             for (size in validSizes) {
                 val html = NoteMarkdownFragment.getMarkdownFormattedContent(css, "# Heading\n\nBody", size)
-                val overrideStyle = "<style>.note-detail-markdown { font-size: ${size}px; }</style>"
+                val overrideStyle = NoteMarkdownFragment.fontSizeStyle(size)
                 val cssIndex = html.indexOf(css)
                 val overrideIndex = html.indexOf(overrideStyle)
                 val headCloseIndex = html.indexOf("</head>")
@@ -514,20 +514,46 @@ class NoteMarkdownFragmentTest {
     }
 
     @Test
+    fun defaultFontSizeKeepsTheThemeSizesAtBothWidths() {
+        val html = NoteMarkdownFragment.getMarkdownFormattedContent("", "body")
+
+        assertTrue(
+            html.contains(
+                "<style>.note-detail-markdown { font-size: 18px; } " +
+                    "@media only screen and (max-width: 480px) { " +
+                    ".note-detail-markdown { font-size: 16px; } }</style>"
+            )
+        )
+    }
+
+    @Test
+    fun chosenFontSizeKeepsTheThemeRatioOnWideWindows() {
+        val html = NoteMarkdownFragment.getMarkdownFormattedContent("", "body", 22)
+
+        assertTrue(
+            html.contains(
+                "<style>.note-detail-markdown { font-size: 24.75px; } " +
+                    "@media only screen and (max-width: 480px) { " +
+                    ".note-detail-markdown { font-size: 22px; } }</style>"
+            )
+        )
+    }
+
+    @Test
     fun markdownContentClampsOutOfRangeFontSizes() {
         val css = "<style>.note-detail-markdown { font-size: 18px; }</style>"
 
         assertTrue(
             NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", 4)
-                .contains("<style>.note-detail-markdown { font-size: 12px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(12))
         )
         assertTrue(
             NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", -20)
-                .contains("<style>.note-detail-markdown { font-size: 12px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(12))
         )
         assertTrue(
             NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", 99)
-                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(22))
         )
     }
 
@@ -637,7 +663,7 @@ class NoteMarkdownFragmentTest {
 
             val webView = fragment.requireView().findViewById<WebView>(R.id.markdown)
             val initialHtml = shadowOf(webView).lastLoadDataWithBaseURL?.data ?: ""
-            assertTrue(initialHtml.contains("<style>.note-detail-markdown { font-size: 14px; }</style>"))
+            assertTrue(initialHtml.contains(NoteMarkdownFragment.fontSizeStyle(14)))
 
             // Simulate opening Settings, changing font size to Extra Large (22), and returning.
             activityController.pause()
@@ -647,7 +673,7 @@ class NoteMarkdownFragmentTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val updatedHtml = shadowOf(webView).lastLoadDataWithBaseURL?.data ?: ""
-            assertTrue(updatedHtml.contains("<style>.note-detail-markdown { font-size: 22px; }</style>"))
+            assertTrue(updatedHtml.contains(NoteMarkdownFragment.fontSizeStyle(22)))
         } finally {
             activityController.pause().stop().destroy()
         }

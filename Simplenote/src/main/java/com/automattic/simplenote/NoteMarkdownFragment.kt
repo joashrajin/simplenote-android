@@ -65,6 +65,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         internal fun clampFontSize(fontSize: Int): Int =
             fontSize.coerceIn(MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
 
+        // The themes set the text 18px on wide windows and 16px on narrow ones; 16 is the default setting.
+        internal fun fontSizeStyle(fontSize: Int): String {
+            val wideFontSize = (fontSize * 18f / DEFAULT_FONT_SIZE_SP).toString().removeSuffix(".0")
+            return "<style>.note-detail-markdown { font-size: ${wideFontSize}px; } " +
+                "@media only screen and (max-width: 480px) { " +
+                ".note-detail-markdown { font-size: ${fontSize}px; } }</style>"
+        }
+
         @JvmStatic
         @JvmOverloads
         fun getMarkdownFormattedContent(
@@ -73,7 +81,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
             fontSize: Int = DEFAULT_FONT_SIZE_SP
         ): String {
             val resolvedFontSize = clampFontSize(fontSize)
-            val fontSizeOverride = "<style>.note-detail-markdown { font-size: ${resolvedFontSize}px; }</style>"
+            val fontSizeOverride = fontSizeStyle(resolvedFontSize)
             val header = "<html><head>" +
                     CONTENT_SECURITY_POLICY +
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +

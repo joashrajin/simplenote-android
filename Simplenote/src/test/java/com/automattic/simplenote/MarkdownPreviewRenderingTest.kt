@@ -291,7 +291,7 @@ class MarkdownPreviewRenderingTest {
         assertEquals(1, countingWebView.loadCount.get())
         assertTrue(
             (countingWebView.lastLoadedHtml ?: "")
-                .contains("<style>.note-detail-markdown { font-size: 14px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(14))
         )
 
         // Resuming without changing PREF_FONT_SIZE updates textZoom and skips redundant re-render.
@@ -314,7 +314,7 @@ class MarkdownPreviewRenderingTest {
         assertEquals(2, countingWebView.loadCount.get())
         assertTrue(
             (countingWebView.lastLoadedHtml ?: "")
-                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(22))
         )
 
         // Configuration change updates textZoom immediately.
@@ -346,7 +346,7 @@ class MarkdownPreviewRenderingTest {
         assertEquals(1, countingWebView.loadCount.get())
         assertTrue(
             (countingWebView.lastLoadedHtml ?: "")
-                .contains("<style>.note-detail-markdown { font-size: 16px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(16))
         )
 
         // Returning from Settings with unchanged font size does not redundantly reload.
@@ -368,7 +368,7 @@ class MarkdownPreviewRenderingTest {
         assertEquals(2, countingWebView.loadCount.get())
         assertTrue(
             (countingWebView.lastLoadedHtml ?: "")
-                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+                .contains(NoteMarkdownFragment.fontSizeStyle(22))
         )
     }
 

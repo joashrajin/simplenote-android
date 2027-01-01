@@ -131,7 +131,10 @@ class SensitiveWindowFlagTest {
         val dialogWindow = activity.dialogWindow
         assertNotNull("Picker dialog window must exist", dialogWindow)
         assertTrue("NoteWidgetDarkConfigureActivity must set FLAG_SECURE when locked", activity.window.isSecure())
-        assertTrue("BaseNoteWidgetConfigureActivity.mDialog must set FLAG_SECURE when locked", dialogWindow!!.isSecure())
+        assertTrue(
+            "BaseNoteWidgetConfigureActivity.mDialog must set FLAG_SECURE when locked",
+            dialogWindow!!.isSecure(),
+        )
 
         controller.pause()
         setPasscode(false)

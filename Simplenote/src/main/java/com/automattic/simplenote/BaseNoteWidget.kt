@@ -136,10 +136,12 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
             )
 
             views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-            views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text, context.resources.getColor(titleColorRes, context.theme))
-            views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text_title, context.resources.getColor(titleColorRes, context.theme))
+            bindTitle(
+                context = context,
+                views = views,
+                title = context.resources.getString(R.string.log_in_use_widget),
+                titleColorRes = titleColorRes
+            )
             views.setViewVisibility(R.id.widget_text_content, View.GONE)
         } else {
             // Get note id from SharedPreferences
@@ -150,46 +152,13 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
                 val updatedNote = WidgetStreams.getNoteBlocking(repository, key)
 
                 if (updatedNote != null && !updatedNote.isDeleted) {
-                    // Prepare bundle for NoteEditorActivity
-                    val arguments = Bundle().apply {
-                        putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
-                        putString(NoteEditorFragment.ARG_ITEM_ID, updatedNote.simperiumKey)
-                        putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, updatedNote.isMarkdownEnabled)
-                        putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, updatedNote.isPreviewEnabled)
-                    }
-
-                    // Create intent to navigate to selected note on widget click
-                    val intent = Intent(context, NoteEditorActivity::class.java).apply {
-                        putExtras(arguments)
-                        putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
-                        flags = WidgetUtils.OPEN_NOTE_FLAGS
-                    }
-                    val pendingIntent = PendingIntent.getActivity(
-                        context,
-                        appWidgetId,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    bindNote(
+                        context = context,
+                        views = views,
+                        appWidgetId = appWidgetId,
+                        note = updatedNote,
+                        titleColorRes = titleColorRes
                     )
-
-                    // Body is everything after the title line; title text is never searched for
-                    val title = updatedNote.title
-                    var content = updatedNote.contentAfterTitleLine
-                    if (content.startsWith(Note.NEW_LINE)) {
-                        content = content.substring(1)
-                    }
-
-                    // Set widget content
-                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-                    views.setTextViewText(R.id.widget_text, title)
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(titleColorRes, context.theme))
-                    views.setTextViewText(R.id.widget_text_title, title)
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(titleColorRes, context.theme))
-                    var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
-                    contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
-                        contentSpan,
-                        ChecklistUtils.CHECKLIST_REGEX
-                    ) as SpannableStringBuilder
-                    views.setTextViewText(R.id.widget_text_content, contentSpan)
                 } else if (updatedNote != null && updatedNote.isDeleted) {
                     bindUnavailableState(
                         context = context,
@@ -241,17 +210,79 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = context.resources.getString(titleRes)
-        val titleColor = context.resources.getColor(titleColorRes, context.theme)
         views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-        views.setTextViewText(R.id.widget_text, title)
-        views.setTextColor(R.id.widget_text, titleColor)
-        views.setTextViewText(R.id.widget_text_title, title)
-        views.setTextColor(R.id.widget_text_title, titleColor)
+        bindTitle(
+            context = context,
+            views = views,
+            title = context.resources.getString(titleRes),
+            titleColorRes = titleColorRes
+        )
         if (subtitleRes != null) {
             views.setTextViewText(R.id.widget_text_content, context.resources.getString(subtitleRes))
         } else {
             views.setViewVisibility(R.id.widget_text_content, View.GONE)
+        }
+    }
+
+    companion object {
+        internal fun bindNote(
+            context: Context,
+            views: RemoteViews,
+            appWidgetId: Int,
+            note: Note,
+            @ColorRes titleColorRes: Int
+        ) {
+            val arguments = Bundle().apply {
+                putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
+                putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
+                putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
+                putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
+            }
+
+            val intent = Intent(context, NoteEditorActivity::class.java).apply {
+                putExtras(arguments)
+                putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
+                flags = WidgetUtils.OPEN_NOTE_FLAGS
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                appWidgetId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            // Body is everything after the title line; title text is never searched for
+            var content = note.contentAfterTitleLine
+            if (content.startsWith(Note.NEW_LINE)) {
+                content = content.substring(1)
+            }
+
+            views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+            bindTitle(
+                context = context,
+                views = views,
+                title = note.title,
+                titleColorRes = titleColorRes
+            )
+            var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
+            contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
+                contentSpan,
+                ChecklistUtils.CHECKLIST_REGEX
+            ) as SpannableStringBuilder
+            views.setTextViewText(R.id.widget_text_content, contentSpan)
+        }
+
+        internal fun bindTitle(
+            context: Context,
+            views: RemoteViews,
+            title: CharSequence?,
+            @ColorRes titleColorRes: Int
+        ) {
+            val titleColor = context.resources.getColor(titleColorRes, context.theme)
+            views.setTextViewText(R.id.widget_text, title)
+            views.setTextColor(R.id.widget_text, titleColor)
+            views.setTextViewText(R.id.widget_text_title, title)
+            views.setTextColor(R.id.widget_text_title, titleColor)
         }
     }
 }

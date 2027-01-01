@@ -14,6 +14,9 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -44,6 +47,9 @@ data class NoteListRow(
     val displayConfig: NoteListDisplayConfig,
     val isActivated: Boolean,
     val isPendingSync: Boolean = false,
+    val isInMultiSelectMode: Boolean = false,
+    val isSelected: Boolean = false,
+    val isTwoPaneActive: Boolean = false,
 )
 
 class NoteListAdapter @JvmOverloads constructor(
@@ -73,7 +79,7 @@ class NoteListAdapter @JvmOverloads constructor(
 
     override fun onBindViewHolder(holder: NoteViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_ACTIVATED }) {
-            holder.bindActivated(getItem(position).isActivated)
+            holder.bindActivated(getItem(position))
             return
         }
         super.onBindViewHolder(holder, position, payloads)
@@ -91,8 +97,35 @@ class NoteListAdapter @JvmOverloads constructor(
 
         private var boundTitleFontSize: Int = -1
         private var boundPreviewFontSize: Int = -1
+        private var isInMultiSelectMode: Boolean = false
+        private var isMultiSelected: Boolean = false
+        private var isTwoPaneActive: Boolean = false
 
         init {
+            ViewCompat.setAccessibilityDelegate(
+                itemView,
+                object : AccessibilityDelegateCompat() {
+                    override fun onInitializeAccessibilityNodeInfo(
+                        host: View,
+                        info: AccessibilityNodeInfoCompat,
+                    ) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        if (isInMultiSelectMode) {
+                            info.isCheckable = true
+                            info.isChecked = isMultiSelected
+                            info.stateDescription = null
+                        } else {
+                            info.isCheckable = false
+                            info.isChecked = false
+                            info.stateDescription = if (isTwoPaneActive) {
+                                host.context.getString(R.string.note_row_state_open)
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                },
+            )
             itemView.setOnClickListener {
                 val position = adapterPosition
                 if (position != RecyclerView.NO_POSITION) {
@@ -122,8 +155,23 @@ class NoteListAdapter @JvmOverloads constructor(
             }
         }
 
-        fun bindActivated(isActivated: Boolean) {
-            itemView.isActivated = isActivated
+        fun bindActivated(row: NoteListRow) {
+            isInMultiSelectMode = row.isInMultiSelectMode
+            isMultiSelected = row.isSelected
+            isTwoPaneActive = row.isTwoPaneActive
+            itemView.isActivated = if (row.isInMultiSelectMode) {
+                row.isSelected
+            } else {
+                row.isTwoPaneActive || row.isActivated
+            }
+            ViewCompat.setStateDescription(
+                itemView,
+                if (!row.isInMultiSelectMode && row.isTwoPaneActive) {
+                    itemView.context.getString(R.string.note_row_state_open)
+                } else {
+                    null
+                },
+            )
         }
 
         fun bind(row: NoteListRow) {
@@ -141,7 +189,7 @@ class NoteListAdapter @JvmOverloads constructor(
                 boundPreviewFontSize = config.previewFontSize
             }
 
-            itemView.isActivated = row.isActivated
+            bindActivated(row)
             contentView.visibility = if (config.isCondensed) View.GONE else View.VISIBLE
 
             val isSearching = config.isSearching
@@ -199,6 +247,46 @@ class NoteListAdapter @JvmOverloads constructor(
                         )
                     }
                 }
+            }
+
+            itemView.contentDescription = buildRowContentDescription(context)
+        }
+
+        private fun buildRowContentDescription(context: Context): String {
+            val parts = ArrayList<String>(7)
+            val titleText = ChecklistUtils.toSpokenText(context, titleView.text).trim()
+            if (titleText.isNotEmpty()) {
+                parts.add(titleText)
+            }
+            if (contentView.visibility == View.VISIBLE) {
+                val previewText = ChecklistUtils.toSpokenText(context, contentView.text).trim()
+                if (previewText.isNotEmpty()) {
+                    parts.add(previewText)
+                }
+            }
+            if (pinnedView.visibility == View.VISIBLE) {
+                parts.add(context.getString(R.string.pinned))
+            }
+            if (publishedView.visibility == View.VISIBLE) {
+                parts.add(context.getString(R.string.published))
+            }
+            if (sharedView.visibility == View.VISIBLE) {
+                parts.add(context.getString(R.string.note_shared))
+            }
+            if (pendingSyncView.visibility == View.VISIBLE) {
+                parts.add(context.getString(R.string.note_pending_sync))
+            }
+            if (dateView.visibility == View.VISIBLE) {
+                val dateText = dateView.text?.toString()?.trim().orEmpty()
+                if (dateText.isNotEmpty()) {
+                    parts.add(dateText)
+                }
+            }
+            if (parts.isEmpty()) {
+                return ""
+            }
+            return parts.reduce { acc, part ->
+                context.getString(R.string.note_row_accessibility_join, acc, part)
             }
         }
 
@@ -261,7 +349,12 @@ class NoteListAdapter @JvmOverloads constructor(
                 if (oldItem.item == newItem.item &&
                     oldItem.displayConfig == newItem.displayConfig &&
                     oldItem.isPendingSync == newItem.isPendingSync &&
-                    oldItem.isActivated != newItem.isActivated
+                    (
+                        oldItem.isActivated != newItem.isActivated ||
+                            oldItem.isInMultiSelectMode != newItem.isInMultiSelectMode ||
+                            oldItem.isSelected != newItem.isSelected ||
+                            oldItem.isTwoPaneActive != newItem.isTwoPaneActive
+                        )
                 ) {
                     PAYLOAD_ACTIVATED
                 } else {

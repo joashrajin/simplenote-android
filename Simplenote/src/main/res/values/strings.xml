@@ -43,6 +43,7 @@
     <string name="search_hint_in_scope">Search in %1$s</string>
     <string name="search_scope_chip">In: %1$s</string>
     <string name="search_scope_chip_remove_content_description">Remove %1$s filter</string>
+    <string name="recent_search_chip_remove_content_description">Remove %1$s recent search</string>
     <string name="search_collaborators">Search Collaborators</string>
     <string name="search_collaborators_hint">Search collaborators</string>
     <string name="search_tags">Search Tags</string>
@@ -339,6 +340,7 @@
 
     <string name="description_close">Close</string>
     <string name="description_delete_item">Delete item</string>
+    <string name="description_edit_tags">Edit tags</string>
     <string name="description_mail">Mail</string>
     <string name="description_warning">Warning</string>
 
@@ -577,4 +579,9 @@
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
+
+    <string name="note_row_state_open">Open</string>
+    <string name="note_row_accessibility_join">%1$s, %2$s</string>
+    <string name="checklist_item_checked">Checked</string>
+    <string name="checklist_item_unchecked">Unchecked</string>
 </resources>

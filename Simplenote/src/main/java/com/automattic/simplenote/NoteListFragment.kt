@@ -40,6 +40,7 @@ import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.automattic.simplenote.utils.AccessibilityUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
@@ -714,7 +715,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val emptyLayout = view.findViewById<LinearLayout>(android.R.id.empty)
         emptyView = emptyLayout
         emptyLayout.visibility = View.GONE
-        emptyViewButton = emptyLayout.findViewById(R.id.button)
+        emptyViewButton = emptyLayout.findViewById<RobotoRegularTextView>(R.id.button).also { button ->
+            AccessibilityUtils.setButtonRole(button)
+        }
         emptyViewImage = emptyLayout.findViewById(R.id.image)
         emptyViewText = emptyLayout.findViewById(R.id.text)
         setEmptyListImage(R.drawable.ic_notes_24dp)
@@ -886,7 +889,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         chip.closeIconEndPadding - chip.chipEndPadding
                     // Set after the padding, which would put back the smallest width of a touch target.
                     chip.minWidth = resources.getDimensionPixelSize(R.dimen.recent_search_chip_min_width)
-                    chip.closeIconContentDescription = getString(R.string.description_delete_item)
+                    chip.closeIconContentDescription = getString(
+                        R.string.recent_search_chip_remove_content_description,
+                        rawName,
+                    )
                     chip.setOnCloseIconClickListener {
                         if (!isAdded) {
                             return@setOnCloseIconClickListener
@@ -1103,12 +1109,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         list?.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
-    private fun isRowActivated(simperiumKey: String): Boolean {
-        if (actionMode != null) {
-            return selectedKeys.contains(simperiumKey)
-        }
-        return activateOnItemClickEnabled && simperiumKey == activatedNoteId
-    }
+    private fun isRowSelected(simperiumKey: String): Boolean =
+        actionMode != null && selectedKeys.contains(simperiumKey)
+
+    private fun isRowTwoPaneActive(simperiumKey: String): Boolean =
+        actionMode == null && activateOnItemClickEnabled && simperiumKey == activatedNoteId
 
     private fun submitAdapterRows() {
         if (!::mNotesAdapter.isInitialized) {
@@ -1125,12 +1130,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
+        val isMultiSelect = actionMode != null
         val rows = currentItems.map { item ->
+            val isSelected = isRowSelected(item.simperiumKey)
+            val isTwoPaneActive = isRowTwoPaneActive(item.simperiumKey)
             NoteListRow(
                 item = item,
                 displayConfig = config,
-                isActivated = isRowActivated(item.simperiumKey),
+                isActivated = isSelected || isTwoPaneActive,
                 isPendingSync = markedNoteKeys.contains(item.simperiumKey),
+                isInMultiSelectMode = isMultiSelect,
+                isSelected = isSelected,
+                isTwoPaneActive = isTwoPaneActive,
             )
         }
 

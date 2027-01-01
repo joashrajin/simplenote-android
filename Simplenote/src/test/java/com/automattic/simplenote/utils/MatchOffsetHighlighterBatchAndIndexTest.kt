@@ -6,9 +6,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
-import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -309,6 +309,277 @@ class MatchOffsetHighlighterBatchAndIndexTest {
         assertEquals(1, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
     }
 
+    @Test
+    fun removeMatchesRemovesSpansBackwardsInBatchesOfSpanBatchSize() {
+        val matchCount = MatchOffsetHighlighter.SPAN_BATCH_SIZE * 2 + 10
+        val line = "match "
+        val plainText = line.repeat(matchCount)
+        val matches = (0 until matchCount).joinToString(" ") { i ->
+            "1 0 ${i * line.length} 5"
+        }
+
+        val removedOrder = mutableListOf<Any>()
+        val spannable = object : SpannableStringBuilder(plainText) {
+            override fun removeSpan(what: Any?) {
+                if (what is MarkerSpan) {
+                    removedOrder.add(what)
+                }
+                super.removeSpan(what)
+            }
+        }
+        val unrelated = Any()
+        spannable.setSpan(unrelated, 0, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val countingHandler = CountingHandler(Looper.getMainLooper())
+        val editTextSpy = spy(editText)
+        doReturn(countingHandler).`when`(editTextSpy).handler
+        doReturn(spannable).`when`(editTextSpy).editableText
+
+        val createdOrder = mutableListOf<MarkerSpan>()
+        val trackingFactory = MatchOffsetHighlighter.SpanFactory {
+            MarkerSpan().also { createdOrder.add(it) }.let { arrayOf(it) }
+        }
+
+        val highlighter = MatchOffsetHighlighter(trackingFactory, editTextSpy)
+        highlighter.highlightMatches(matches, 1, plainText)
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(matchCount, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
+
+        countingHandler.postedCount.set(0)
+        highlighter.removeMatches()
+
+        // First batch runs synchronously from the end of the text backwards.
+        val remainingAfterFirstBatch = spannable.getSpans(0, spannable.length, MarkerSpan::class.java)
+        assertEquals(matchCount - MatchOffsetHighlighter.SPAN_BATCH_SIZE, remainingAfterFirstBatch.size)
+        assertEquals(MatchOffsetHighlighter.SPAN_BATCH_SIZE, removedOrder.size)
+        assertEquals(
+            createdOrder.takeLast(MatchOffsetHighlighter.SPAN_BATCH_SIZE).reversed(),
+            removedOrder
+        )
+        assertEquals(1, countingHandler.postedCount.get())
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
+        assertEquals(createdOrder.reversed(), removedOrder)
+        assertEquals(2, countingHandler.postedCount.get())
+        assertEquals(0, spannable.getSpanStart(unrelated))
+        assertEquals(5, spannable.getSpanEnd(unrelated))
+    }
+
+    @Test
+    fun repeatedRemoveMatchesCallsDoNotPostDuplicateRunnables() {
+        val matchCount = MatchOffsetHighlighter.SPAN_BATCH_SIZE * 3
+        val line = "match "
+        val plainText = line.repeat(matchCount)
+        val spannable = SpannableStringBuilder(plainText)
+        val matches = (0 until matchCount).joinToString(" ") { i ->
+            "1 0 ${i * line.length} 5"
+        }
+
+        val countingHandler = CountingHandler(Looper.getMainLooper())
+        val editTextSpy = spy(editText)
+        doReturn(countingHandler).`when`(editTextSpy).handler
+        doReturn(spannable).`when`(editTextSpy).editableText
+
+        val highlighter = MatchOffsetHighlighter(spanFactory, editTextSpy)
+        highlighter.highlightMatches(matches, 1, plainText)
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        countingHandler.postedCount.set(0)
+        highlighter.removeMatches()
+        highlighter.removeMatches()
+        highlighter.removeMatches()
+
+        assertEquals(1, countingHandler.postedCount.get())
+        assertEquals(
+            matchCount - MatchOffsetHighlighter.SPAN_BATCH_SIZE,
+            spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size
+        )
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
+        assertEquals(2, countingHandler.postedCount.get())
+    }
+
+    @Test
+    fun removeMatchesDrainsRemainingBatchesWhenViewIsDetachedAndPreservesNewHighlightRun() {
+        val matchCount = MatchOffsetHighlighter.SPAN_BATCH_SIZE * 2
+        val line = "match "
+        val plainText = line.repeat(matchCount)
+        val firstSpannable = SpannableStringBuilder(plainText)
+        val secondSpannable = SpannableStringBuilder("match ")
+        val matches = (0 until matchCount).joinToString(" ") { i ->
+            "1 0 ${i * line.length} 5"
+        }
+
+        val detached = spy(editText)
+        doReturn(null).`when`(detached).handler
+        doReturn(firstSpannable).`when`(detached).editableText
+
+        val highlighter = MatchOffsetHighlighter(spanFactory, detached)
+        highlighter.highlightMatches(matches, 1, plainText)
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(matchCount, firstSpannable.getSpans(0, firstSpannable.length, MarkerSpan::class.java).size)
+
+        highlighter.removeMatches()
+        assertEquals(
+            matchCount - MatchOffsetHighlighter.SPAN_BATCH_SIZE,
+            firstSpannable.getSpans(0, firstSpannable.length, MarkerSpan::class.java).size
+        )
+
+        // Start a new highlight run on a different Spannable while the prior removal is still queued.
+        doReturn(secondSpannable).`when`(detached).editableText
+        highlighter.highlightMatches("1 0 0 5", 1, "match ")
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, firstSpannable.getSpans(0, firstSpannable.length, MarkerSpan::class.java).size)
+        assertEquals(1, secondSpannable.getSpans(0, secondSpannable.length, MarkerSpan::class.java).size)
+    }
+
+    @Test
+    fun removeMatchesWithNoSpansDoesNotPostRunnable() {
+        val spannable = SpannableStringBuilder("hello world")
+        val countingHandler = CountingHandler(Looper.getMainLooper())
+        val editTextSpy = spy(editText)
+        doReturn(countingHandler).`when`(editTextSpy).handler
+        doReturn(spannable).`when`(editTextSpy).editableText
+
+        val highlighter = MatchOffsetHighlighter(spanFactory, editTextSpy)
+        highlighter.removeMatches()
+
+        assertEquals(0, countingHandler.postedCount.get())
+    }
+
+    @Test
+    fun removeMatchesCancelsPendingCallbackWhenNewSpansAreQueued() {
+        val matchCount = MatchOffsetHighlighter.SPAN_BATCH_SIZE * 2
+        val line = "match "
+        val plainText = line.repeat(matchCount)
+        val firstSpannable = SpannableStringBuilder(plainText)
+        val secondSpannable = SpannableStringBuilder(plainText)
+        val matches = (0 until matchCount).joinToString(" ") { i ->
+            "1 0 ${i * line.length} 5"
+        }
+
+        val countingHandler = CountingHandler(Looper.getMainLooper())
+        val editTextSpy = spy(editText)
+        doReturn(countingHandler).`when`(editTextSpy).handler
+        doReturn(firstSpannable).`when`(editTextSpy).editableText
+
+        val highlighter = MatchOffsetHighlighter(spanFactory, editTextSpy)
+        highlighter.highlightMatches(matches, 1, plainText)
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // First removal removes 128 spans synchronously and queues 128 remaining spans.
+        highlighter.removeMatches()
+        assertEquals(
+            matchCount - MatchOffsetHighlighter.SPAN_BATCH_SIZE,
+            firstSpannable.getSpans(0, firstSpannable.length, MarkerSpan::class.java).size
+        )
+
+        // Add new spans on a second Spannable before the first removal drains, then remove again.
+        doReturn(secondSpannable).`when`(editTextSpy).editableText
+        setField(highlighter, "mSpannable", secondSpannable)
+        val secondSpans = List(MatchOffsetHighlighter.SPAN_BATCH_SIZE + 5) { i ->
+            val span = MarkerSpan()
+            secondSpannable.setSpan(span, i * line.length, i * line.length + 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            span
+        }
+        matchedSpans().addAll(secondSpans)
+
+        countingHandler.postedCount.set(0)
+        highlighter.removeMatches()
+
+        // Old callback was cancelled and only a single next-batch runnable is posted.
+        assertEquals(1, countingHandler.postedCount.get())
+        assertEquals(5, secondSpannable.getSpans(0, secondSpannable.length, MarkerSpan::class.java).size)
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, firstSpannable.getSpans(0, firstSpannable.length, MarkerSpan::class.java).size)
+        assertEquals(0, secondSpannable.getSpans(0, secondSpannable.length, MarkerSpan::class.java).size)
+        assertEquals(2, countingHandler.postedCount.get())
+    }
+
+    @Test
+    fun removeMatchesReducesFirstCallLatencyComparedToSynchronousForwardRemoval() {
+        val matchCount = 1_000
+        val spansPerMatch = 2
+        val totalSpans = matchCount * spansPerMatch
+        val line = "match "
+        val plainText = line.repeat(matchCount)
+        val matches = (0 until matchCount).joinToString(" ") { i ->
+            "1 0 ${i * line.length} 5"
+        }
+        val twoSpanFactory = MatchOffsetHighlighter.SpanFactory { arrayOf(MarkerSpan(), MarkerSpan()) }
+
+        fun measureForwardSyncRemovalNanos(): Long {
+            val spannable = SpannableStringBuilder(plainText)
+            val spans = ArrayList<MarkerSpan>(totalSpans)
+            for (i in 0 until matchCount) {
+                val start = i * line.length
+                val end = start + 5
+                repeat(spansPerMatch) {
+                    val span = MarkerSpan()
+                    spannable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    spans.add(span)
+                }
+            }
+            val startNanos = System.nanoTime()
+            for (span in spans) {
+                spannable.removeSpan(span)
+            }
+            return System.nanoTime() - startNanos
+        }
+
+        fun measureBatchedFirstCallNanos(): Long {
+            clearMatchedSpans()
+            val spannable = SpannableStringBuilder(plainText)
+            val editTextSpy = spy(editText)
+            doReturn(spannable).`when`(editTextSpy).editableText
+
+            val highlighter = MatchOffsetHighlighter(twoSpanFactory, editTextSpy)
+            highlighter.highlightMatches(matches, 1, plainText)
+            awaitWorkerThread(highlighter)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(totalSpans, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
+
+            val startNanos = System.nanoTime()
+            highlighter.removeMatches()
+            val elapsed = System.nanoTime() - startNanos
+
+            assertEquals(
+                totalSpans - MatchOffsetHighlighter.SPAN_BATCH_SIZE,
+                spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
+            return elapsed
+        }
+
+        // Warm up JIT before comparing medians.
+        measureForwardSyncRemovalNanos()
+        measureBatchedFirstCallNanos()
+
+        val beforeSamples = LongArray(3) { measureForwardSyncRemovalNanos() }.sorted()
+        val afterSamples = LongArray(3) { measureBatchedFirstCallNanos() }.sorted()
+        val beforeMedian = beforeSamples[1]
+        val afterMedian = afterSamples[1]
+
+        assertTrue(
+            "Expected batched first-call removal ($afterMedian ns) to be faster than " +
+                "synchronous forward removal ($beforeMedian ns)",
+            afterMedian < beforeMedian
+        )
+    }
+
     private fun awaitWorkerThread(highlighter: MatchOffsetHighlighter) {
         val field = MatchOffsetHighlighter::class.java.getDeclaredField("mThread")
         field.isAccessible = true
@@ -316,9 +587,19 @@ class MatchOffsetHighlighterBatchAndIndexTest {
     }
 
     private fun clearMatchedSpans() {
+        matchedSpans().clear()
+    }
+
+    private fun matchedSpans(): MutableList<Any> {
         val field = MatchOffsetHighlighter::class.java.getDeclaredField("mMatchedSpans")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        (field.get(null) as MutableList<Any>).clear()
+        return field.get(null) as MutableList<Any>
+    }
+
+    private fun setField(target: Any, name: String, value: Any?) {
+        val field = MatchOffsetHighlighter::class.java.getDeclaredField(name)
+        field.isAccessible = true
+        field.set(target, value)
     }
 }

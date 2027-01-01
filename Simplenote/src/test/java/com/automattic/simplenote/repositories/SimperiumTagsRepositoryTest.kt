@@ -229,6 +229,33 @@ class SimperiumTagsRepositoryTest {
     }
 
     @Test
+    fun suggestTagsCancelsDuringFallbackNotesWalkAndClosesCursor() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen")
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+        var job: kotlinx.coroutines.Job? = null
+        var rowsVisited = 0
+        whenever(notesCursor.moveToNext()).thenAnswer {
+            rowsVisited++
+            if (rowsVisited == 1) {
+                job?.cancel()
+            }
+            true
+        }
+
+        job = launch {
+            repository.suggestTags("kit")
+        }
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(1, rowsVisited)
+        verify(notesCursor).close()
+        verify(notesCursor, never()).getObject()
+    }
+
+    @Test
     fun allTagsClosesItsCursor() = runTest {
         whenever(cursor.count).thenReturn(0)
 

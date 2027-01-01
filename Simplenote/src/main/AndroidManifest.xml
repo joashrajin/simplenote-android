@@ -44,13 +44,6 @@
         </activity>
 
         <activity
-            android:name="com.automattic.simplenote.AddTagActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize"
-            android:theme="@style/Theme.Transparent.Dialog"
-            android:windowSoftInputMode="adjustResize">
-        </activity>
-
-        <activity
             android:name="com.automattic.simplenote.NotesActivity"
             android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
             android:label="@string/app_launcher_name"

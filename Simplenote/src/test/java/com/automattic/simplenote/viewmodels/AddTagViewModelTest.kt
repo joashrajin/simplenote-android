@@ -23,8 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
-import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.mockito.kotlin.any
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -251,8 +251,8 @@ class AddTagViewModelTest {
         override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
-        override suspend fun allTags(): List<TagItem> = emptyList()
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
+        override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = emptyFlow()
         override suspend fun suggestTags(query: String): List<String> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit

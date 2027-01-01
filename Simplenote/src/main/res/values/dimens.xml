@@ -11,8 +11,6 @@
     <dimen name="padding_extra_small">4dp</dimen>
     <dimen name="padding_small">8dp</dimen>
     <dimen name="padding_medium">12dp</dimen>
-    <!-- Material's own landscape value. Its 80dp leaves no room for the name field above a keyboard. -->
-    <dimen name="rename_tag_dialog_vertical_inset">24dp</dimen>
     <dimen name="padding_large">16dp</dimen>
     <dimen name="padding_extra_large">20dp</dimen>
     <dimen name="padding_extra_extra_large">24dp</dimen>

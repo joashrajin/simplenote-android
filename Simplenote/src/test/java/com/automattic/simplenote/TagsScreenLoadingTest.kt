@@ -31,7 +31,7 @@ class TagsScreenLoadingTest {
     fun untilTheTagsAreReadTheScreenDoesNotSayThereAreNone() {
         val tags = CompletableDeferred<List<TagItem>>()
         val repository = object : TagsRepository by ScreenshotTagsRepository() {
-            override suspend fun allTags() = tags.await()
+            override suspend fun allTags(sortAlphabetically: Boolean) = tags.await()
         }
         val viewModel = TagsViewModel(repository, GetTagsUseCase(repository, ScreenshotCollaboratorsRepository()))
         viewModel.start()

@@ -24,12 +24,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.isDescendantOfA
-import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
-import androidx.test.espresso.matcher.ViewMatchers.withId
-import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.filters.MediumTest
 import androidx.test.internal.runner.junit4.AndroidJUnit4ClassRunner
 import com.automattic.simplenote.BaseUITest
@@ -39,17 +33,15 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.assertToastShown
 import dagger.hilt.android.testing.HiltAndroidTest
-import org.hamcrest.CoreMatchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Integration tests for the converted Compose Tags screen, exercising the TagsViewModel over the
- * Simperium repositories backed by [com.automattic.simplenote.utils.TestBucket]. The Compose parts
- * (list, search, FAB, delete-confirm dialog) drive compose-test APIs; the surfaces that stayed in
- * the View world (AddTagActivity, the rename TagDialogFragment) keep their Espresso assertions.
+ * Integration tests for the Compose Tags screen, exercising the TagsViewModel over the
+ * Simperium repositories backed by [com.automattic.simplenote.utils.TestBucket]. All surfaces
+ * (list, search, FAB, add/rename/delete dialogs) drive compose-test APIs.
  */
 @HiltAndroidTest
 @OptIn(ExperimentalTestApi::class)
@@ -174,8 +166,8 @@ class TagsActivityTest : BaseUITest() {
         composeRule.waitUntilExactlyOneExists(hasContentDescription(addTagTitle), TIMEOUT)
         composeRule.onNodeWithContentDescription(addTagTitle).performClick()
 
-        // AddTagActivity stays in the View world; its faux-dialog title is asserted with Espresso.
-        waitForView { onView(withText(addTagTitle)).check(matches(isDisplayed())) }
+        composeRule.waitUntilExactlyOneExists(hasText(addTagTitle), TIMEOUT)
+        composeRule.onNodeWithText(addTagTitle).assertIsDisplayed()
     }
 
     @Test
@@ -199,9 +191,9 @@ class TagsActivityTest : BaseUITest() {
 
         composeRule.onNodeWithText("tag2").performClick()
 
-        // The rename dialog stays a View DialogFragment; assert through Espresso.
         val renameTagTitle = getResourceString(R.string.rename_tag)
-        waitForView { onView(withText(renameTagTitle)).check(matches(isDisplayed())) }
+        composeRule.waitUntilExactlyOneExists(hasText(renameTagTitle), TIMEOUT)
+        composeRule.onNodeWithText(renameTagTitle).assertIsDisplayed()
     }
 
     @Test
@@ -267,9 +259,8 @@ class TagsActivityTest : BaseUITest() {
         composeRule.onNodeWithText("tag50").performClick()
 
         val renameTagTitle = getResourceString(R.string.rename_tag)
-        waitForView { onView(withText(renameTagTitle)).check(matches(isDisplayed())) }
-        onView(allOf(withText("tag50"), isDescendantOfA(withId(R.id.input_tag_name))))
-            .check(matches(isDisplayed()))
+        composeRule.waitUntilExactlyOneExists(hasText(renameTagTitle), TIMEOUT)
+        composeRule.onNode(hasSetTextAction() and hasText("tag50")).assertIsDisplayed()
 
         assertEquals(tagsBucket.count(), 50)
     }

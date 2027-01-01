@@ -48,9 +48,15 @@ class ScreenshotTagsRepository : TagsRepository {
     override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
     override suspend fun getCanonicalTagName(tagName: String): String = tagName
     override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
-    override suspend fun allTags(): List<TagItem> = ScreenshotHarness.SAMPLE_TAG_ITEMS
-    override suspend fun searchTags(query: String): List<TagItem> =
-        ScreenshotHarness.SAMPLE_TAG_ITEMS.filter { it.tag.name.contains(query, ignoreCase = true) }
+    override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> =
+        if (sortAlphabetically) {
+            ScreenshotHarness.SAMPLE_TAG_ITEMS.sortedBy { it.tag.name.lowercase() }
+        } else {
+            ScreenshotHarness.SAMPLE_TAG_ITEMS
+        }
+
+    override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> =
+        allTags(sortAlphabetically).filter { it.tag.name.contains(query, ignoreCase = true) }
 
     override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> {
         val tags = ScreenshotHarness.SAMPLE_TAG_ITEMS.map { item -> item.tag }

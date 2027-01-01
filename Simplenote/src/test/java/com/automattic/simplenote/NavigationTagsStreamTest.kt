@@ -109,8 +109,8 @@ class NavigationTagsStreamTest {
         override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = false
-        override suspend fun allTags(): List<TagItem> = emptyList()
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
+        override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override suspend fun suggestTags(query: String): List<String> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit
         override suspend fun isTagOnNotes(tag: Tag): Boolean = false

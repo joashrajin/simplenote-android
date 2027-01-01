@@ -1,26 +1,35 @@
 package com.automattic.simplenote.authentication
 
 import android.content.Context
-import android.graphics.Typeface
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Looper
-import android.text.Spanned
-import android.text.method.LinkMovementMethod
-import android.text.style.StyleSpan
-import android.text.style.URLSpan
-import android.view.View
-import android.widget.Button
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.os.bundleOf
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.LoginLinkRequests
@@ -31,7 +40,6 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,13 +66,17 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class ConfirmationFragmentTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Before
     fun setUp() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
     }
 
@@ -79,107 +91,90 @@ class ConfirmationFragmentTest {
         val logIn = ConfirmationFragment.newInstance(EMAIL, false)
         val logInArgs = logIn.requireArguments()
         assertEquals(EMAIL, logInArgs.getString("CONFIRMATION_EMAIL_KEY"))
-        assertFalse(logInArgs.getBoolean("IS_SIGNUP_KEY"))
+        assertEquals(false, logInArgs.getBoolean("IS_SIGNUP_KEY"))
     }
 
     @Test
     fun signUpShowsTheEmailConfirmationCopyWithTheEmailInBold() {
-        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
-        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment.newInstance(EMAIL, true))
 
-        assertEquals(
-            String.format(context.getString(R.string.email_confirmation_text), EMAIL),
-            emailView.text.toString(),
-        )
-        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
+        assertMessage(R.string.email_confirmation_text, EMAIL)
     }
 
     @Test
     fun logInShowsTheMagicLinkCopyWithTheEmailInBold() {
-        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, false))
-        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment.newInstance(EMAIL, false))
 
-        assertEquals(
-            String.format(context.getString(R.string.magic_link_request_login_dialog), EMAIL),
-            emailView.text.toString(),
-        )
-        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
+        assertMessage(R.string.magic_link_request_login_dialog, EMAIL)
     }
 
     @Test
     fun missingSignUpFlagFallsBackToTheSignUpCopy() {
-        val fragment = ConfirmationFragment().apply {
-            arguments = bundleOf("CONFIRMATION_EMAIL_KEY" to EMAIL)
-        }
-        val attached = attach(fragment)
-        val emailView = attached.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment().apply { arguments = bundleOf("CONFIRMATION_EMAIL_KEY" to EMAIL) })
 
-        assertEquals(
-            String.format(context.getString(R.string.email_confirmation_text), EMAIL),
-            emailView.text.toString(),
-        )
-        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
+        assertMessage(R.string.email_confirmation_text, EMAIL)
     }
 
     @Test
-    fun supportLineLinksTheSupportEmailAndIsClickable() {
-        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
-        val supportView = fragment.requireView().findViewById<TextView>(R.id.support_text)
+    fun supportLineLinksTheSupportEmailAndOpensAMailToIt() {
+        val activity = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        val text = shownText(AuthTags.SENT_SUPPORT)
 
-        assertTrue(supportView.movementMethod is LinkMovementMethod)
-        val spanned = supportView.text as Spanned
-        assertEquals(
-            String.format(context.getString(R.string.support_text), SUPPORT_EMAIL),
-            spanned.toString(),
-        )
-        val links = spanned.getSpans(0, spanned.length, URLSpan::class.java)
-        assertEquals(1, links.size)
-        assertEquals("mailto:$SUPPORT_EMAIL", links[0].url)
-        assertEquals(
-            SUPPORT_EMAIL,
-            spanned.subSequence(spanned.getSpanStart(links[0]), spanned.getSpanEnd(links[0])).toString(),
-        )
+        assertEquals(String.format(context.getString(R.string.support_text), SUPPORT_EMAIL), text.text)
+        val link = text.getLinkAnnotations(0, text.length).single()
+        assertEquals("mailto:$SUPPORT_EMAIL", (link.item as LinkAnnotation.Url).url)
+        assertEquals(SUPPORT_EMAIL, text.text.substring(link.start, link.end))
+        // A hardware keyboard has to show where it is.
+        val focused = (link.item as LinkAnnotation.Url).styles?.focusedStyle
+        assertTrue(focused != null && focused.background != Color.Unspecified)
+
+        node(AuthTags.SENT_SUPPORT).performFirstLinkClick()
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("mailto:$SUPPORT_EMAIL", started.dataString)
+    }
+
+    @Test
+    fun theSupportLinkDoesNothingWithoutAMailApp() {
+        val activity = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).checkActivities(true)
+
+        node(AuthTags.SENT_SUPPORT).performFirstLinkClick()
+
+        assertNull(shadowOf(activity).nextStartedActivity)
     }
 
     @Test
     fun nullEmailIsRenderedAsEmptyStringInsteadOfLiteralNull() {
-        val fragment = attach(ConfirmationFragment.newInstance(null, true))
-        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment.newInstance(null, true))
 
         val expected = String.format(context.getString(R.string.email_confirmation_text), "")
-        assertEquals(expected, emailView.text.toString())
-        assertFalse(emailView.text.toString().contains("null"))
+        assertEquals(expected, shownText(AuthTags.SENT_MESSAGE).text)
     }
 
     @Test
     fun htmlCharactersInEmailAreEscapedAndRenderedLiterallyInBold() {
         val htmlEmail = "a&<b>@example.com"
-        val fragment = attach(ConfirmationFragment.newInstance(htmlEmail, true))
-        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment.newInstance(htmlEmail, true))
 
-        assertEquals(
-            String.format(context.getString(R.string.email_confirmation_text), htmlEmail),
-            emailView.text.toString(),
-        )
-        assertSingleBoldSpan(emailView.text as Spanned, htmlEmail)
+        assertMessage(R.string.email_confirmation_text, htmlEmail)
     }
 
     @Test
     fun missingArgumentsDoNotCrashOrRenderLiteralNull() {
-        val fragment = attach(ConfirmationFragment())
-        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+        attach(ConfirmationFragment())
 
         val expected = String.format(context.getString(R.string.email_confirmation_text), "")
-        assertEquals(expected, emailView.text.toString())
-        assertFalse(emailView.text.toString().contains("null"))
+        assertEquals(expected, shownText(AuthTags.SENT_MESSAGE).text)
     }
 
     @Test
-    fun mailIconIsMarkedNotImportantForAccessibility() {
-        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
-        val icon = fragment.requireView().findViewById<View>(R.id.confirmation_mail_icon)
+    fun mailIconIsNotReadOut() {
+        attach(ConfirmationFragment.newInstance(EMAIL, true))
 
-        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription), useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     @Test
@@ -197,10 +192,10 @@ class ConfirmationFragmentTest {
             .addToBackStack(null)
             .commit()
         activity.supportFragmentManager.executePendingTransactions()
+        ScreenshotHarness.settle()
 
-        val confirmation = activity.supportFragmentManager
-            .findFragmentByTag(SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG) as ConfirmationFragment
-        confirmation.requireView().findViewById<Button>(R.id.change_email_button).performClick()
+        node(AuthTags.SENT_CHANGE).performClick()
+        composeRule.waitForIdle()
         activity.supportFragmentManager.executePendingTransactions()
 
         assertTrue(
@@ -211,41 +206,34 @@ class ConfirmationFragmentTest {
 
     @Test
     fun resendWithoutNetworkShowsNetworkErrorToastAndKeepsButtonEnabled() {
-        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
-        setNetworkAvailable(fragment.requireContext(), false)
+        val activity = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        setNetworkAvailable(activity, false)
 
-        val resendButton = fragment.requireView().findViewById<Button>(R.id.resend_email_button)
-        resendButton.performClick()
+        clickResend()
 
-        assertTrue(resendButton.isEnabled)
+        node(AuthTags.SENT_RESEND).assertIsEnabled()
         assertEquals(
             context.getString(R.string.simperium_dialog_message_network),
             ShadowToast.getTextOfLatestToast(),
         )
-        assertNull(fragment.parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+        assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
     }
 
     @Test
     fun resendRemembersTheRequestAndShowsThatItIsSigningUp() = withStalledNetwork {
         LoginLinkRequests.clear(context)
-        val scenario = launchInScenario()
-        try {
-            scenario.onActivity {
-                setNetworkAvailable(it, true)
-                resendButtonOf(it).performClick()
-                it.supportFragmentManager.executePendingTransactions()
+        val activity = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        setNetworkAvailable(activity, true)
 
-                assertFalse(resendButtonOf(it).isEnabled)
-                assertTrue(LoginLinkRequests.isRecentRequest(context, EMAIL))
-                val progress = it.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                assertEquals(
-                    context.getString(R.string.simperium_dialog_progress_signing_up),
-                    progress?.requireArguments()?.getString("KEY_MESSAGE"),
-                )
-            }
-        } finally {
-            scenario.close()
-        }
+        clickResend()
+
+        assertTrue(LoginLinkRequests.isRecentRequest(context, EMAIL))
+        val progress = activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+        assertEquals(
+            context.getString(R.string.simperium_dialog_progress_signing_up),
+            progress?.requireArguments()?.getString("KEY_MESSAGE"),
+        )
+        resendIsDisabledBehindTheDialog()
     }
 
     @Test
@@ -254,39 +242,24 @@ class ConfirmationFragmentTest {
         try {
             setSignupState(scenario, SignupUiState.Success(EMAIL))
 
-            scenario.onActivity { activity ->
-                val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
-                val resendButton = view.findViewById<Button>(R.id.resend_email_button)
-                assertFalse(resendButton.isEnabled)
-                assertEquals(
-                    activity.getString(R.string.confirmation_resend_email_success, EMAIL),
-                    ShadowToast.getTextOfLatestToast(),
-                )
-                assertTrue(Regex("""Resend email \(\d+s\)""").matches(resendButton.text.toString()))
-            }
+            node(AuthTags.SENT_RESEND).assertIsNotEnabled()
+            assertEquals(
+                context.getString(R.string.confirmation_resend_email_success, EMAIL),
+                ShadowToast.getTextOfLatestToast(),
+            )
+            assertTrue(Regex("""Resend email \(\d+s\)""").matches(shownText(AuthTags.SENT_RESEND).text))
 
             scenario.recreate()
             ScreenshotHarness.settle()
 
-            scenario.onActivity { activity ->
-                val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
-                val resendButton = view.findViewById<Button>(R.id.resend_email_button)
-                assertFalse(resendButton.isEnabled)
-                assertTrue(Regex("""Resend email \(\d+s\)""").matches(resendButton.text.toString()))
-            }
+            node(AuthTags.SENT_RESEND).assertIsNotEnabled()
+            assertTrue(Regex("""Resend email \(\d+s\)""").matches(shownText(AuthTags.SENT_RESEND).text))
 
             shadowOf(Looper.getMainLooper())
                 .idleFor(ConfirmationFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
 
-            scenario.onActivity { activity ->
-                val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
-                val resendButton = view.findViewById<Button>(R.id.resend_email_button)
-                assertTrue(resendButton.isEnabled)
-                assertEquals(
-                    activity.getString(R.string.confirmation_resend_email),
-                    resendButton.text.toString(),
-                )
-            }
+            node(AuthTags.SENT_RESEND).assertIsEnabled()
+                .assertTextEquals(context.getString(R.string.confirmation_resend_email))
         } finally {
             scenario.close()
         }
@@ -298,15 +271,13 @@ class ConfirmationFragmentTest {
         try {
             setSignupState(scenario, SignupUiState.Error)
 
-            scenario.onActivity { activity ->
-                val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
-                val resendButton = view.findViewById<Button>(R.id.resend_email_button)
-                assertTrue(resendButton.isEnabled)
-                assertEquals(
-                    activity.getString(R.string.dialog_message_signup_error),
-                    ShadowToast.getTextOfLatestToast(),
-                )
-                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+            node(AuthTags.SENT_RESEND).assertIsEnabled()
+            assertEquals(
+                context.getString(R.string.dialog_message_signup_error),
+                ShadowToast.getTextOfLatestToast(),
+            )
+            scenario.onActivity {
+                assertNull(it.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
             }
         } finally {
             scenario.close()
@@ -317,20 +288,18 @@ class ConfirmationFragmentTest {
     fun resendStaysDisabledThroughRecreationUntilTheResult() = withStalledNetwork {
         val scenario = launchInScenario()
         try {
-            scenario.onActivity {
-                setNetworkAvailable(it, true)
-                resendButtonOf(it).performClick()
-                assertFalse(resendButtonOf(it).isEnabled)
-            }
+            scenario.onActivity { setNetworkAvailable(it, true) }
+            clickResend()
+            resendIsDisabledBehindTheDialog()
 
             scenario.recreate()
             ScreenshotHarness.settle()
 
-            scenario.onActivity { assertFalse(resendButtonOf(it).isEnabled) }
+            resendIsDisabledBehindTheDialog()
 
             setSignupState(scenario, SignupUiState.Error)
 
-            scenario.onActivity { assertTrue(resendButtonOf(it).isEnabled) }
+            node(AuthTags.SENT_RESEND).assertIsEnabled()
         } finally {
             scenario.close()
         }
@@ -342,24 +311,41 @@ class ConfirmationFragmentTest {
         first.get().supportFragmentManager.beginTransaction()
             .add(android.R.id.content, ConfirmationFragment.newInstance(EMAIL, true), FRAGMENT_TAG)
             .commitNow()
+        ScreenshotHarness.settle()
         setNetworkAvailable(first.get(), true)
-        resendButtonOf(first.get()).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertFalse(resendButtonOf(first.get()).isEnabled)
+        clickResend()
+        resendIsDisabledBehindTheDialog()
         val state = Bundle()
-        first.saveInstanceState(state)
+        first.saveInstanceState(state).pause().stop().destroy()
 
         // A new activity given only the saved state has no ViewModel left, as after process death.
-        val restored = Robolectric.buildActivity(HiltTestActivity::class.java).setup(state)
-        shadowOf(Looper.getMainLooper()).idle()
+        Robolectric.buildActivity(HiltTestActivity::class.java).setup(state)
+        ScreenshotHarness.settle()
 
-        assertTrue(resendButtonOf(restored.get()).isEnabled)
+        node(AuthTags.SENT_RESEND).assertIsEnabled()
     }
 
-    private fun resendButtonOf(activity: AppCompatActivity): Button =
-        activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!
-            .requireView()
-            .findViewById(R.id.resend_email_button)
+    private fun node(tag: String) = composeRule.onNodeWithTag(tag)
+
+    private fun shownText(tag: String): AnnotatedString =
+        node(tag).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+
+    private fun clickResend() {
+        node(AuthTags.SENT_RESEND).performClick()
+        composeRule.waitForIdle()
+    }
+
+    // The progress dialog is its own window, so the screen behind it is still there to ask.
+    private fun resendIsDisabledBehindTheDialog() {
+        node(AuthTags.SENT_RESEND).assertIsNotEnabled()
+    }
+
+    private fun assertMessage(stringRes: Int, email: String) {
+        val text = shownText(AuthTags.SENT_MESSAGE)
+        assertEquals(String.format(context.getString(stringRes), email), text.text)
+        val bold = text.spanStyles.single { it.item.fontWeight == FontWeight.Bold }
+        assertEquals(email, text.text.substring(bold.start, bold.end))
+    }
 
     // Requests go to a local proxy that never answers, so none leaves the machine or finishes.
     private fun withStalledNetwork(block: () -> Unit) {
@@ -385,6 +371,7 @@ class ConfirmationFragmentTest {
                 .add(android.R.id.content, ConfirmationFragment.newInstance(EMAIL, true), FRAGMENT_TAG)
                 .commitNow()
         }
+        ScreenshotHarness.settle()
         return scenario
     }
 
@@ -398,7 +385,7 @@ class ConfirmationFragmentTest {
                 .get(viewModel) as MutableLiveData<SignupUiState>
             liveData.value = state
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        ScreenshotHarness.settle()
     }
 
     private fun setNetworkAvailable(context: Context, available: Boolean) {
@@ -413,25 +400,15 @@ class ConfirmationFragmentTest {
         }
     }
 
-    private fun attach(fragment: ConfirmationFragment): ConfirmationFragment {
+    private fun attach(fragment: ConfirmationFragment): AppCompatActivity {
         val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
         controller.get().setTheme(R.style.Theme_Simplestyle)
         val activity = controller.setup().get()
         activity.supportFragmentManager.beginTransaction()
             .add(android.R.id.content, fragment)
             .commitNow()
-        return fragment
-    }
-
-    private fun assertSingleBoldSpan(spanned: Spanned, expectedText: String) {
-        val spans = spanned.getSpans(0, spanned.length, StyleSpan::class.java)
-            .filter { it.style == Typeface.BOLD }
-        assertEquals(1, spans.size)
-        val span = spans[0]
-        assertEquals(
-            expectedText,
-            spanned.subSequence(spanned.getSpanStart(span), spanned.getSpanEnd(span)).toString(),
-        )
+        ScreenshotHarness.settle()
+        return activity
     }
 
     private companion object {

@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +75,10 @@ internal object AuthTags {
     const val LINK = "auth_link"
     const val NOTICE = "restored_notes_notice"
     const val WORDPRESS = "auth_wordpress"
+    const val SENT_MESSAGE = "email_confirmation_text"
+    const val SENT_RESEND = "resend_email_button"
+    const val SENT_CHANGE = "change_email_button"
+    const val SENT_SUPPORT = "support_text"
 }
 
 private const val LINK_START = "\u0001"
@@ -86,12 +91,13 @@ private const val FOCUSED_WITH_KEYBOARD = 2
 internal fun isValidEmail(text: CharSequence): Boolean = Patterns.EMAIL_ADDRESS.matcher(text).matches()
 
 /**
- * The column of the sign-up and sign-in forms. It scrolls, and on large screens it keeps to the content column.
+ * The column of the screens on the way to an account. It scrolls, and on large screens it keeps to the content column.
+ * A [centred] one is also in the middle of the height that it doesn't fill.
  *
  * Insets: the hosting activity pads its fragment container for the system bars and the keyboard.
  */
 @Composable
-internal fun AuthForm(content: @Composable ColumnScope.() -> Unit) {
+internal fun AuthForm(centred: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val contentWidth = dimensionResource(R.dimen.content_width)
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -103,6 +109,7 @@ internal fun AuthForm(content: @Composable ColumnScope.() -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
+            verticalArrangement = if (centred) Arrangement.Center else Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -183,6 +190,19 @@ private fun View.isKeyboardShown(): Boolean =
 @Composable
 internal fun AuthButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Button(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        enabled = enabled,
+    ) {
+        Text(text, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun AuthTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    TextButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()

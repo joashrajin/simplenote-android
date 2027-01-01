@@ -111,7 +111,7 @@ class SignInFragment : MagicLinkableFragment() {
         val restoredNotesNotice = inflater.context
             .takeIf { RestoredNotes.isAwaitingSignIn(it) }
             ?.let { RestoredNotes.signInNotice(it) }
-        return composeView(inflater) {
+        return authComposeView(inflater) {
             SignInScreen(
                 email = emailState,
                 restoredNotesNotice = restoredNotesNotice,

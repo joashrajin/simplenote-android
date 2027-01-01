@@ -17,6 +17,15 @@ import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
+/** The view of a screen on the way to an account, in the app's theme. */
+internal fun authComposeView(inflater: LayoutInflater, content: @Composable () -> Unit): View =
+    ComposeView(inflater.context).apply {
+        // The id keeps what the composition saves through rotation and process death.
+        id = R.id.auth_content
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent { SimplenoteTheme(content) }
+    }
+
 /**
  * Base class used to share logic between sign up and login, specifically related to magic links.
  */
@@ -41,14 +50,6 @@ abstract class MagicLinkableFragment : Fragment() {
         outState.putIntArray(STATE_EMAIL_SELECTION, intArrayOf(emailState.selection.start, emailState.selection.end))
         super.onSaveInstanceState(outState)
     }
-
-    protected fun composeView(inflater: LayoutInflater, content: @Composable () -> Unit): View =
-        ComposeView(inflater.context).apply {
-            // The id keeps what the composition saves through rotation and process death.
-            id = R.id.auth_content
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent { SimplenoteTheme(content) }
-        }
 
     protected fun showConfirmationScreen(email: String, isSignUp: Boolean) {
         // Closes the keyboard, and Back then returns without focus, as it did before. Up to Android 8.1, clearing

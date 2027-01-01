@@ -20,7 +20,7 @@ class SignupFragment : MagicLinkableFragment() {
     private val viewModel: SignupViewModel by viewModels()
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
-        composeView(inflater) {
+        authComposeView(inflater) {
             SignupScreen(
                 email = emailState,
                 onSignUp = ::onSignUpClicked,

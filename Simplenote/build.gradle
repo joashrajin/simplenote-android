@@ -63,6 +63,47 @@ android {
 
 
     testOptions {
+        def rawTestSuite = providers.gradleProperty("testSuite").orNull?.trim()
+        def testSuite = rawTestSuite ? rawTestSuite : null
+        if (testSuite != null && !(testSuite in ["unit", "screenshots"])) {
+            throw new GradleException(
+                "Invalid -PtestSuite='${testSuite}'. Expected 'unit' or 'screenshots'."
+            )
+        }
+
+        def rawShardIndex = providers.gradleProperty("testShardIndex").orNull?.trim()
+        def rawShardCount = providers.gradleProperty("testShardCount").orNull?.trim()
+        def hasShardIndex = rawShardIndex != null && !rawShardIndex.isEmpty()
+        def hasShardCount = rawShardCount != null && !rawShardCount.isEmpty()
+        if (hasShardIndex != hasShardCount) {
+            throw new GradleException(
+                "Both -PtestShardIndex and -PtestShardCount must be specified together."
+            )
+        }
+        Integer testShardIndex = null
+        Integer testShardCount = null
+        if (hasShardIndex) {
+            if (!rawShardIndex.isInteger() || !rawShardCount.isInteger()) {
+                throw new GradleException(
+                    "Invalid shard properties: -PtestShardIndex='${rawShardIndex}', " +
+                        "-PtestShardCount='${rawShardCount}'. Both must be integers."
+                )
+            }
+            testShardIndex = rawShardIndex.toInteger()
+            testShardCount = rawShardCount.toInteger()
+            if (testShardCount < 1) {
+                throw new GradleException(
+                    "Invalid -PtestShardCount=${testShardCount}. Must be >= 1."
+                )
+            }
+            if (testShardIndex < 0 || testShardIndex >= testShardCount) {
+                throw new GradleException(
+                    "Invalid -PtestShardIndex=${testShardIndex} for -PtestShardCount=${testShardCount}. " +
+                        "Must be in 0..${testShardCount - 1}."
+                )
+            }
+        }
+
         unitTests.returnDefaultValues = true
         // Required by the Robolectric screenshot tests (screenshottest package) to load real
         // resources; inert for the plain-JVM suite, which keeps relying on returnDefaultValues
@@ -74,6 +115,29 @@ android {
             // Without this, CI's log has only the line a test failed on.
             testLogging {
                 exceptionFormat = "full"
+            }
+
+            // Explicit build-cache inputs so sharded/suite-filtered runs never reuse another shard's cached result.
+            inputs.property("testSuite", testSuite ?: "all")
+            inputs.property("testShardIndex", testShardIndex != null ? testShardIndex : -1)
+            inputs.property("testShardCount", testShardCount != null ? testShardCount : 0)
+
+            if (testSuite == "unit") {
+                exclude('**/*ScreenshotTest.class', '**/*ScreenshotTest$*.class')
+            } else if (testSuite == "screenshots") {
+                include('**/*ScreenshotTest.class', '**/*ScreenshotTest$*.class')
+            }
+
+            if (testShardIndex != null) {
+                def shardIndex = testShardIndex
+                def shardCount = testShardCount
+                exclude { FileTreeElement element ->
+                    if (element.isDirectory() || !element.name.endsWith('.class')) {
+                        return false
+                    }
+                    def topLevelPath = element.relativePath.pathString.replaceFirst(/(\$.*)?\.class$/, '')
+                    return Math.floorMod(topLevelPath.hashCode(), shardCount) != shardIndex
+                }
             }
         }
         // Disable animations in order to enter text in the text inputs in the

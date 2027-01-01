@@ -15,6 +15,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.widgets.CheckableSpan
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -81,7 +82,8 @@ class HistoryScrubbingThrottleTest {
 
         fragment.onHistoryUpdateNote("Revision Title\n- [ ] item one\nBody text", isDragging = false)
 
-        assertEquals("Revision Title\n- [ ] item one\nBody text", editText.text.toString())
+        assertEquals("Revision Title\n- [ ] item one\nBody text", editText.plainTextContent)
+        assertEquals(1, checkboxes().size)
         assertFalse(
             "History preview must not schedule autosave",
             autoSaveHandler.hasCallbacks(autoSaveRunnable),
@@ -202,6 +204,36 @@ class HistoryScrubbingThrottleTest {
 
         waitUntil("restored revision is saved") { storedContent(note.simperiumKey) == "Revision body 0" }
         assertEquals("Revision body 0", editor().text.toString())
+    }
+
+    @Test
+    fun restoringAChecklistRevisionShowsCheckboxesAndStoresTheRevisionText() {
+        val note = createStoredNote(content = "Current body", markdownEnabled = false)
+        launchEditor(note.simperiumKey)
+        val revisionText = "List\n- [ ] item one\n- [x] item two"
+        val sheet = openHistory()
+        val revision = Note(note.simperiumKey).apply {
+            content = revisionText
+            modificationDate = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(revision)))
+        idle()
+
+        HistorySheetRobot(sheet).moveTo(0)
+        idle()
+        assertEquals(listOf(false, true), checkboxes().map { it.isChecked })
+        assertEquals("List\n- [ ] item one\n- [\u2a2f] item two", editor().previewTextContent)
+
+        HistorySheetRobot(sheet).tapRestore()
+
+        waitUntil("restored revision is saved") { storedContent(note.simperiumKey) == revisionText }
+        assertEquals(listOf(false, true), checkboxes().map { it.isChecked })
+        assertEquals(revisionText, editor().plainTextContent)
+    }
+
+    private fun checkboxes(): List<CheckableSpan> {
+        val text = editor().text!!
+        return text.getSpans(0, text.length, CheckableSpan::class.java).sortedBy { text.getSpanStart(it) }
     }
 
     private fun createStoredNote(content: String, markdownEnabled: Boolean): Note {

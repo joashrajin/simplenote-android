@@ -3098,6 +3098,7 @@ class NoteEditorFragment :
         mIsUpdatingHistoryPreview = true
         try {
             showInEditor(content)
+            mContentEditText?.processChecklistsOutsideUndoHistory()
         } finally {
             mIsUpdatingHistoryPreview = false
         }

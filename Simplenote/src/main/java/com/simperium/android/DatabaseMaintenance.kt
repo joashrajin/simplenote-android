@@ -163,7 +163,7 @@ class DatabaseMaintenance internal constructor(
         }
     }
 
-    // Every start reindexes every note, which adds to the text index until SQLite merges it much later. More than one
+    // A reindex of every note adds to the text index until SQLite merges it much later. More than one
     // segment at this level means hundreds of texts were written again since it was last tidied.
     private fun isTextIndexPiledUp(database: SQLiteDatabase): Boolean = !isTextIndexTidied &&
         database.rawQuery("SELECT count(*) FROM $FULL_TEXT_TABLE_SEGMENTS WHERE level >= 2", null).use {

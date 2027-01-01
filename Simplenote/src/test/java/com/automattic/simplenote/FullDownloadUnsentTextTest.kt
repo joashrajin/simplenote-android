@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
 import com.simperium.client.BucketSchema
+import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider.BucketStore
@@ -16,7 +17,6 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -81,33 +81,25 @@ class FullDownloadUnsentTextTest {
     }
 
     @Test
-    fun theEditEndsUpInANoteWhenTheDownloadedCopyIsWrittenLast() =
-        assertInANoteWithWriteHeld("addObject", "updateObject")
-
-    @Test
-    fun theEditEndsUpInANoteWhenTheMergeIsWrittenLast() = assertInANoteWithWriteHeld("updateObject", "addObject")
-
-    @Test
-    fun theEditEndsUpInANoteWhenTheMergeComesFirst() {
+    fun theEditIsMergedOnceWhenSimperiumsMergeReadsBeforeTheDownloadStores() {
         val app = deviceWithEditChangedElsewhere()
         app.mergeBeforeTheDownloadedCopy()
 
         app.downloadAgain()
 
-        app.assertKept(TYPED)
-        // Not one more of what the merge made.
-        assertEquals(1, app.copies().size)
+        assertEquals("changed elsewhere\nline one\ntyped", app.text(KEY))
+        assertEquals(setOf(KEY), app.onDevice().keys)
     }
 
     @Test
-    fun oneCopyIsMadeWhenTheMergeReadsBeforeTheSyncedCopyIsStoredAndWritesAfterIt() {
+    fun theEditIsMergedOnceWhenSimperiumsMergeReadsAfterTheDownloadStores() {
         val app = deviceWithEditChangedElsewhere()
-        app.mergeAcrossTheDownloadedCopy()
+        app.mergeAfterTheDownloadedCopy()
 
         app.downloadAgain()
 
-        app.assertKept(TYPED)
-        assertEquals(1, app.copies().size)
+        assertEquals("changed elsewhere\nline one\ntyped", app.text(KEY))
+        assertEquals(setOf(KEY), app.onDevice().keys)
     }
 
     @Test
@@ -117,7 +109,6 @@ class FullDownloadUnsentTextTest {
         app.notes.setChangeVersion(TOO_OLD)
         app.reconnect()
         assertTrue(merged.await(10, TimeUnit.SECONDS))
-        app.waitUntil("the merge is stored") { "changed elsewhere" in app.text(KEY) }
         app.kill()
         editElsewhere("changed once more\nline one")
 
@@ -126,6 +117,160 @@ class FullDownloadUnsentTextTest {
         restarted.awaitAgreement()
 
         restarted.assertKept(TYPED)
+        assertTrue(restarted.copies().toString(), restarted.copies().size <= 1)
+    }
+
+    @Test
+    fun theTextIsKeptWhenTheLastPagesOfTheIndexBringNothingNew() {
+        server.indexPageSize = 5
+        val keys = arrayOf(KEY) + List(12) { "other-$it" }
+        val app = deviceWith(*keys)
+        app.disconnect()
+        app.editOffline("line one\ntyped")
+        editElsewhere("changed elsewhere\nline one")
+
+        app.downloadAgain()
+
+        app.assertKept("changed elsewhere\nline one\ntyped")
+    }
+
+    // As when the server gets no further with the changes of a note, and then needs all notes downloaded again.
+    @Test
+    fun theTextIsKeptThroughASecondDownloadBeforeItIsSent() {
+        val app = deviceWithEditChangedElsewhere()
+        server.holdsChanges = true
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the first download is done") { app.notes.changeVersion != TOO_OLD && !app.isWriting() }
+        app.waitUntil("its change is sent") { app.sentChanges("note").isNotEmpty() }
+        app.disconnect()
+        server.loseHeldChanges()
+        editElsewhere("changed again\nline one")
+
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the second download is done") { "changed again" in app.text(KEY) && !app.isWriting() }
+
+        app.waitUntil("the text is in a note") { app.onDevice().values.any { "typed" in it } }
+    }
+
+    @Test
+    fun aChangeThatTheServerHadIsNotSentAgainAsANewOne() {
+        val app = deviceWithAChangeWhoseAnswerIsLost()
+
+        app.downloadAndResend()
+
+        assertEquals("line one\ntyped", server.await { serverData(KEY).getString("content") })
+        app.awaitAgreement()
+        assertEquals(setOf(KEY), app.onDevice().keys)
+    }
+
+    @Test
+    fun aChangeThatTheServerHadAndThatWasChangedElsewhereIsNotAddedTwice() {
+        val app = deviceWithAChangeWhoseAnswerIsLost()
+        editElsewhere("line one\ntyped, then changed elsewhere")
+
+        app.downloadAndResend()
+
+        val onServer = server.await { serverData(KEY).getString("content") }
+        assertEquals("line one\ntyped, then changed elsewhere", onServer)
+        app.awaitAgreement()
+    }
+
+    @Test
+    fun theOtherTextStaysWhenTheProcessDiesBeforeTheRowIsWritten() {
+        val app = deviceWithEditChangedElsewhere()
+        val never = CountDownLatch(1)
+        val reached = CountDownLatch(1)
+        beforeRowWrite = {
+            if (writer() != null) {
+                reached.countDown()
+                never.await()
+            }
+        }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        assertTrue(reached.await(10, TimeUnit.SECONDS))
+        app.kill()
+        beforeRowWrite = {}
+
+        val restarted = newApp()
+        restarted.start()
+        restarted.awaitAgreement()
+
+        restarted.assertKept("typed")
+        restarted.assertKept("changed elsewhere")
+    }
+
+    // Simperium stores a downloaded note twice, and a save can come between the second store's read and its write.
+    @Test
+    fun aSaveBetweenTheTwoStoresOfANoteIsKept() {
+        val app = deviceWithEditChangedElsewhere()
+        val downloaded = CountDownLatch(1).also { releases += it }
+        val read = CountDownLatch(1)
+        val saved = CountDownLatch(1).also { releases += it }
+        app.afterTheDownloadedRow { downloaded.countDown() }
+        app.onStoreTask("get", null) { downloaded.await(5, TimeUnit.SECONDS) }
+        app.notes.addOnNetworkChangeListener { _, type, key ->
+            if (type == Bucket.ChangeType.MODIFY && key == KEY && read.count == 1L) {
+                read.countDown()
+                saved.await(5, TimeUnit.SECONDS)
+            }
+        }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the download's row is written") { "changed elsewhere" in app.text(KEY) }
+        app.edit(KEY) { content = "$content\nmore" }
+        app.waitUntil("the save is stored") { "more" in app.text(KEY) }
+        saved.countDown()
+        app.awaitAgreement()
+
+        assertEquals("changed elsewhere\nline one\ntyped\nmore", app.text(KEY))
+        assertEquals(setOf(KEY), app.onDevice().keys)
+    }
+
+    @Test
+    fun theTextIsKeptWhenTheConnectionIsReplacedBeforeTheDownloadIsStored() {
+        val app = deviceWithEditChangedElsewhere()
+        val threads = app.holdPool()
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the note waits to be stored") { app.pool.queue.size >= 2 }
+        app.disconnect()
+        server.holdsMissedChanges = true
+        server.requests.clear()
+        app.reconnect()
+        app.waitUntil("the app asks what it missed") { server.requests.any { TOO_OLD in it } }
+        threads.release(100)
+        app.waitUntil("the note is stored") { !app.isWriting() }
+
+        server.await {
+            server.holdsMissedChanges = false
+            server.sendHeldAnswers()
+        }
+        app.awaitAgreement()
+
+        app.assertKept("typed")
+    }
+
+    @Test
+    fun textThatIsRemovedWhileTheDownloadGoesOnDoesNotComeBack() {
+        val app = deviceWith(KEY, "other")
+        app.disconnect()
+        app.editOffline("line one\ntyped")
+        editElsewhere("changed elsewhere\nline one", KEY, "other")
+        val release = CountDownLatch(1).also { releases += it }
+        app.onDownloadedCopy { if (it == "other") release.await(10, TimeUnit.SECONDS) }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the note is downloaded") { "changed elsewhere" in app.text(KEY) }
+
+        app.edit(KEY) { content = "changed elsewhere\nline one" }
+        app.waitUntil("the line is removed") { "typed" !in app.text(KEY) }
+        release.countDown()
+        app.awaitAgreement()
+
+        assertEquals(setOf(KEY, "other"), app.onDevice().keys)
     }
 
     // For these two texts, Simperium's merge of them doesn't have "second".
@@ -188,11 +333,10 @@ class FullDownloadUnsentTextTest {
     }
 
     @Test
-    fun aFirstDownloadAndOneWithNothingUnsentRecordNothing() {
+    fun aFirstDownloadAndOneWithNothingUnsentMakeNoNote() {
         val keys = List(20) { "note-$it" }
         keys.forEach { addElsewhere(it, "line one", isComplete = it.endsWith("0")) }
         val app = newApp()
-        app.countRecords()
 
         app.logIn(ACCOUNT)
         app.awaitAgreement()
@@ -200,18 +344,24 @@ class FullDownloadUnsentTextTest {
         app.disconnect()
         app.downloadAgain()
 
-        assertEquals(0, app.count("recorded"))
+        assertEquals(keys.toSet(), app.onDevice().keys)
     }
 
     @Test
-    fun aCopyThatThereIsNoRoomForIsMadeAtALaterStart() {
-        val app = deviceWithEditChangedElsewhere()
+    fun withoutRoomForACopyNothingOfTheNoteIsStoredAndBothAreAtALaterStart() {
+        val app = deviceWith(KEY)
+        app.disconnect()
+        app.editOffline("buy bread and butter today")
         app.edit(KEY) { tags = listOf("kept") }
         app.waitUntil("the tag is stored") { app.notes.get(KEY).tags == listOf("kept") && !app.isWriting() }
+        editElsewhere("sell eggs tomorrow")
+        val synced = app.notes.getGhost(KEY).version
         app.downloadWithoutRoomForACopy()
 
-        assertEquals("changed elsewhere\nline one", app.text(KEY))
-        assertEquals(1, app.count("unsent_texts"))
+        assertEquals("buy bread and butter today", app.text(KEY))
+        assertEquals(synced, app.notes.getGhost(KEY).version)
+        assertEquals(setOf(KEY), app.onDevice().keys)
+        assertEquals(1, app.droppedWrites)
         app.kill()
         beforeRowWrite = {}
         val restarted = newApp()
@@ -219,72 +369,29 @@ class FullDownloadUnsentTextTest {
         restarted.waitUntil("the copy is made") { restarted.copies().size == 1 }
         restarted.awaitAgreement()
 
-        restarted.assertKept("line one\ntyped")
+        assertEquals("sell eggs tomorrow", restarted.text(KEY))
+        restarted.assertKept("buy bread and butter today")
         val copy = restarted.onDevice().keys.single { it != KEY }
         assertEquals(listOf("kept"), restarted.notes.get(copy).tags)
-        assertEquals(0, restarted.count("unsent_texts"))
     }
 
+    // The database is kept at the size it has, so that the copy of a long text finds no room.
     @Test
-    fun aRecordThatStaysAfterItsCopyMakesNoSecondCopy() {
-        val app = deviceWithEditChangedElsewhere()
-        app.countRecords()
-        app.mergeBeforeTheDownloadedCopy()
-        // As when the process dies before it is removed.
-        app.execSql("CREATE TRIGGER stays BEFORE DELETE ON unsent_texts BEGIN SELECT RAISE(IGNORE); END")
-
-        app.downloadAgain()
-        app.kill()
-        val restarted = newApp()
-        restarted.start()
-        restarted.awaitAgreement()
-
-        restarted.assertKept("line one\ntyped")
-        assertEquals(1, restarted.copies().size)
-        assertEquals(1, restarted.count("unsent_texts"))
-    }
-
-    @Test
-    fun aRecordGoesWithItsNote() {
-        val app = deviceWithEditChangedElsewhere()
-        app.downloadWithoutRoomForACopy()
-        assertEquals(1, app.count("unsent_texts"))
-
-        app.notes.get(KEY).delete()
-        app.waitUntil("the record is gone") { app.count("unsent_texts") == 0 }
-    }
-
-    @Test
-    fun aLogoutRemovesTheRecords() {
-        val app = deviceWithEditChangedElsewhere()
-        app.downloadWithoutRoomForACopy()
-        assertEquals(1, app.count("unsent_texts"))
-
-        app.logOut()
-        beforeRowWrite = {}
-
-        assertEquals(0, app.count("unsent_texts"))
-    }
-
-    // The database is kept at the size it has, so that the record of a long text finds no room.
-    @Test
-    fun withoutRoomForTheRecordTheUserIsToldAtEveryTryAndTheDownloadGoesOnOnceThereIs() {
-        val typed = "line one\ntyped " + "long ".repeat(100_000)
+    fun withoutRoomDuringTheDownloadTheUserIsToldAtEveryTryAndItGoesOnOnceThereIs() {
+        val typed = "buy bread " + "long ".repeat(100_000)
         val app = deviceWith(KEY)
         app.disconnect()
         app.editOffline(typed)
-        editElsewhere("changed elsewhere\nline one")
+        editElsewhere("sell eggs tomorrow")
         val synced = app.notes.getGhost(KEY).version
-        app.countRecords()
         app.limitPages(app.pragma("page_count"))
         val attempted = CountDownLatch(1)
-        app.holdGhostWrite { attempted.countDown() }
+        app.onDownloadedCopy { attempted.countDown() }
 
         app.notes.setChangeVersion(TOO_OLD)
         app.reconnect()
         app.waitUntil("the download is handled") { attempted.count == 0L && !app.isWriting() }
 
-        assertEquals(0, app.count("recorded"))
         assertEquals(typed, app.text(KEY))
         assertEquals(synced, app.notes.getGhost(KEY).version)
         assertEquals(1, app.droppedWrites)
@@ -303,39 +410,87 @@ class FullDownloadUnsentTextTest {
     fun aSaveThatStillWaitsDuringTheDownloadIsKept() {
         val app = deviceWithEditChangedElsewhere()
         val release = CountDownLatch(1).also { releases += it }
-        val downloaded = CountDownLatch(1)
-        beforeRowWrite = {
-            when {
-                writer() == "addObject" -> downloaded.countDown()
-                writer() == null && it.simperiumKey == KEY && it.content == "line one\ntyped again" ->
-                    release.await(10, TimeUnit.SECONDS)
-            }
+        val held = CountDownLatch(1)
+        app.onStoreTask("save", null) {
+            held.countDown()
+            release.await(10, TimeUnit.SECONDS)
         }
         app.edit(KEY) { content = "line one\ntyped again" }
+        assertTrue(held.await(10, TimeUnit.SECONDS))
 
         app.notes.setChangeVersion(TOO_OLD)
         app.reconnect()
-        assertTrue(downloaded.await(10, TimeUnit.SECONDS))
+        app.waitUntil("the download has written the note") { "changed elsewhere" in app.text(KEY) }
         release.countDown()
         app.awaitAgreement()
 
-        app.assertKept("typed again")
+        assertEquals("changed elsewhere\nline one\ntyped again", app.text(KEY))
+        assertEquals(setOf(KEY), app.onDevice().keys)
+    }
+
+    // The second of them was made from the first, not from what the download made of the first.
+    @Test
+    fun savesThatWaitDuringTheDownloadFollowOneAnother() {
+        val app = deviceWithEditChangedElsewhere()
+        val release = CountDownLatch(1).also { releases += it }
+        val held = CountDownLatch(1)
+        app.onStoreTask("save", null) {
+            held.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+        app.edit(KEY) { content = "line one\ntyped again" }
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        app.notes.get(KEY).apply { content = "line one\ntyped again and more" }.save()
+
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the download has written the note") { "changed elsewhere" in app.text(KEY) }
+        release.countDown()
+        app.awaitAgreement()
+
+        assertEquals("changed elsewhere\nline one\ntyped again and more", app.text(KEY))
+        assertEquals(setOf(KEY), app.onDevice().keys)
     }
 
     @Test
-    fun theTextOfATrashedNoteIsCopiedOutsideTheTrash() {
+    fun aSaveThatStillWaitsAndClashesIsCopied() {
+        val app = deviceWith(KEY)
+        app.disconnect()
+        editElsewhere("sell eggs tomorrow")
+        val release = CountDownLatch(1).also { releases += it }
+        val held = CountDownLatch(1)
+        app.onStoreTask("save", null) {
+            held.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+        app.edit(KEY) { content = "buy bread and butter today" }
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the download has written the note") { app.text(KEY) == "sell eggs tomorrow" }
+        release.countDown()
+        app.awaitAgreement()
+
+        assertEquals("sell eggs tomorrow", app.text(KEY))
+        assertEquals(listOf("buy bread and butter today"), app.copies())
+    }
+
+    @Test
+    fun theClashingTextOfATrashedNoteIsCopiedOutsideTheTrash() {
         val app = deviceWith(KEY)
         app.disconnect()
         app.edit(KEY) { isDeleted = true }
-        app.editOffline("line one\ntyped")
-        editElsewhere("changed elsewhere\nline one")
-        app.mergeBeforeTheDownloadedCopy()
+        app.waitUntil("the note is in the trash") { app.notes.get(KEY).isDeleted && !app.isWriting() }
+        app.editOffline("buy bread and butter today")
+        editElsewhere("sell eggs tomorrow")
 
         app.downloadAgain()
 
-        app.assertKept("line one\ntyped")
         val copy = app.onDevice().keys.single { it != KEY }
+        assertEquals("buy bread and butter today", app.text(copy))
         assertFalse(app.notes.get(copy).isDeleted)
+        assertTrue(app.notes.get(KEY).isDeleted)
     }
 
     @Test
@@ -344,11 +499,9 @@ class FullDownloadUnsentTextTest {
         app.disconnect()
         app.editOffline(" \n ")
         editElsewhere("changed elsewhere\nline one")
-        app.countRecords()
 
         app.downloadAndStore()
 
-        assertEquals(0, app.count("recorded"))
         assertEquals(setOf(KEY), app.onDevice().keys)
     }
 
@@ -418,28 +571,6 @@ class FullDownloadUnsentTextTest {
         app.assertKept(TYPED)
     }
 
-    private fun assertInANoteWithWriteHeld(held: String, first: String) {
-        val app = deviceWithEditChangedElsewhere()
-        val written = CountDownLatch(1).also { releases += it }
-        beforeRowWrite = {
-            when (writer()) {
-                held -> written.await(5, TimeUnit.SECONDS)
-                first -> written.countDown()
-            }
-        }
-
-        app.notes.setChangeVersion(TOO_OLD)
-        app.reconnect()
-        // Not until the merge has written: it writes nothing if it comes before the synced copy is stored.
-        app.waitUntil("the download is done") {
-            app.notes.changeVersion != TOO_OLD && !app.isWriting() &&
-                app.queuedChanges("note").isEmpty() && app.sentChanges("note").isEmpty()
-        }
-
-        app.assertKept(TYPED)
-        assertNotEquals(TOO_OLD, app.notes.changeVersion)
-    }
-
     /** The method of Bucket that a download or merge writes the row through, or null for a save made here. */
     private fun writer(): String? = writer(Throwable().stackTrace)
 
@@ -472,41 +603,32 @@ class FullDownloadUnsentTextTest {
         return merged
     }
 
-    /** The merge reads the note, then the download stores the synced copy, then the merge writes, then the download. */
-    private fun SyncedApp.mergeAcrossTheDownloadedCopy() {
-        val read = CountDownLatch(1).also { releases += it }
+    /** Simperium's merge reads the note once the download has stored it. */
+    private fun SyncedApp.mergeAfterTheDownloadedCopy() {
         val stored = CountDownLatch(1).also { releases += it }
-        val merged = CountDownLatch(1).also { releases += it }
-        holdGhostWrite(after = { stored.countDown() }) { read.await(5, TimeUnit.SECONDS) }
-        val rows = ReflectionHelpers.getField<BucketStore<Note>>(notes, "mStorage")
-        ReflectionHelpers.setField(
-            notes,
-            "mStorage",
-            object : BucketStore<Note> by rows {
-                override fun save(item: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
-                    val writer = writer()
-                    if (writer == "updateObject") {
-                        read.countDown()
-                        stored.await(5, TimeUnit.SECONDS)
-                    }
-                    if (writer == "addObject") merged.await(5, TimeUnit.SECONDS)
-                    rows.save(item, key, json, indexes)
-                    if (writer == "updateObject") merged.countDown()
-                }
-            },
-        )
+        afterTheDownloadedRow { stored.countDown() }
+        onStoreTask("get", null) { stored.await(5, TimeUnit.SECONDS) }
     }
 
-    private fun SyncedApp.holdGhostWrite(after: () -> Unit = {}, hold: () -> Unit) {
+    /** Runs [action] with the key, before the download stores a note's synced copy. */
+    private fun SyncedApp.onDownloadedCopy(action: (String) -> Unit) {
+        var key = ""
+        holdGhostWrite(before = { key = it }) { action(key) }
+    }
+
+    private fun SyncedApp.holdGhostWrite(before: (String) -> Unit = {}, hold: () -> Unit) {
         val ghosts = ReflectionHelpers.getField<GhostStorageProvider>(notes, "mGhostStore")
         val proxy = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(GhostStorageProvider::class.java)) {
                 _, method, args ->
             val stack = Throwable().stackTrace
             val isDownloadedCopy = method.name == "saveGhost" && writer(stack) == null &&
                 stack.any { it.className.startsWith(Bucket::class.java.name + "$") }
-            if (isDownloadedCopy) hold()
+            if (isDownloadedCopy) {
+                before((args?.get(1) as Ghost).simperiumKey)
+                hold()
+            }
             try {
-                method.invoke(ghosts, *(args ?: emptyArray())).also { if (isDownloadedCopy) after() }
+                method.invoke(ghosts, *(args ?: emptyArray()))
             } catch (e: InvocationTargetException) {
                 throw e.targetException
             }
@@ -516,7 +638,6 @@ class FullDownloadUnsentTextTest {
 
     private fun SyncedApp.downloadWithoutRoomForACopy() {
         val refused = CountDownLatch(1)
-        mergeBeforeTheDownloadedCopy()
         beforeRowWrite = {
             if (it.simperiumKey != KEY) {
                 refused.countDown()
@@ -528,16 +649,66 @@ class FullDownloadUnsentTextTest {
         waitUntil("the copy is refused") { refused.count == 0L && !isWriting() }
     }
 
-    /** Counts each record that is added, which is gone again once the download is over. */
-    private fun SyncedApp.countRecords() {
-        UnsentTexts(database).ids()
-        execSql("CREATE TABLE recorded (one INTEGER)")
-        execSql("CREATE TRIGGER counted AFTER INSERT ON unsent_texts BEGIN INSERT INTO recorded VALUES (1); END")
+    private fun SyncedApp.afterTheDownloadedRow(action: () -> Unit) {
+        val rows = ReflectionHelpers.getField<BucketStore<Note>>(notes, "mStorage")
+        ReflectionHelpers.setField(
+            notes,
+            "mStorage",
+            object : BucketStore<Note> by rows {
+                override fun save(item: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+                    val writer = writer()
+                    rows.save(item, key, json, indexes)
+                    if (writer == "addObject") action()
+                }
+            },
+        )
     }
 
-    private fun SyncedApp.count(table: String): Int = database.rawQuery("SELECT COUNT(*) FROM $table", null).use {
-        it.moveToFirst()
-        it.getInt(0)
+    /**
+     * Runs [action] before a call of [method] of a store from a task of the bucket that writes through [task], or from
+     * one that has no such method on its stack, as the merge and a save.
+     */
+    private fun SyncedApp.onStoreTask(method: String, task: String?, action: () -> Unit) {
+        val isGhost = method == "saveGhost"
+        val name = if (isGhost) "mGhostStore" else "mStorage"
+        val type = if (isGhost) GhostStorageProvider::class.java else BucketStore::class.java
+        val stored = ReflectionHelpers.getField<Any>(notes, name)
+        val proxy = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(type)) { _, called, args ->
+            val stack = Throwable().stackTrace
+            val isFromTask = if (task == null) {
+                stack.any { it.className.startsWith(Bucket::class.java.name + "$") } && writer(stack) == null
+            } else {
+                writer(stack) == task
+            }
+            if (called.name == method && isFromTask) action()
+            try {
+                called.invoke(stored, *(args ?: emptyArray()))
+            } catch (e: InvocationTargetException) {
+                throw e.targetException
+            }
+        }
+        ReflectionHelpers.setField(notes, name, proxy)
+    }
+
+    /** Until nothing waits, without asking that the app and the server agree. */
+    private fun SyncedApp.downloadAndResend() {
+        buckets.values.forEach { it.setChangeVersion(TOO_OLD) }
+        reconnect()
+        waitUntil("the download is done") { notes.changeVersion != TOO_OLD && !isWriting() }
+        resendUnanswered()
+        waitUntil("nothing waits") {
+            !isWriting() && queuedChanges("note").isEmpty() && sentChanges("note").isEmpty()
+        }
+    }
+
+    private fun deviceWithAChangeWhoseAnswerIsLost() = deviceWith(KEY).apply {
+        server.holdsAnswers = true
+        edit(KEY) { content = "line one\ntyped" }
+        waitUntil("the server has the change") {
+            server.await { serverData(KEY).getString("content") } == "line one\ntyped"
+        }
+        disconnect()
+        server.holdsAnswers = false
     }
 
     private fun SyncedApp.pragma(name: String): Long = database.rawQuery("PRAGMA $name", null).use {
@@ -633,10 +804,7 @@ class FullDownloadUnsentTextTest {
         sync()
     }
 
-    /**
-     * As [downloadAgain], without waiting for the app and the server to agree. Simperium's merge can leave a note that
-     * has no record ahead of the server, with nothing waiting to be sent.
-     */
+    /** As [downloadAgain], without waiting for the app and the server to agree. */
     private fun SyncedApp.downloadAndStore() {
         notes.setChangeVersion(TOO_OLD)
         reconnect()

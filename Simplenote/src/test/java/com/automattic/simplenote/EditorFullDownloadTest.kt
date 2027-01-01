@@ -35,6 +35,9 @@ class EditorFullDownloadTest {
         val kept = app.otherNotes() + app.text()
         assertTrue("$kept", kept.any { "typed offline" in it })
         assertTrue(app.text(), app.text().startsWith("changed elsewhere\nline one\n"))
+        // A change made during the download waits for its end, and Simperium sends it again seconds later.
+        val started = System.currentTimeMillis()
+        while (app.serverContent() != app.text() && System.currentTimeMillis() - started < 20_000) idle()
         assertEquals(app.text(), app.serverContent())
     }
 

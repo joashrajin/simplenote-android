@@ -645,19 +645,8 @@ class NoteWriteQueue private constructor(
 
     /** A copy of [save] with what was done to its note since [before], on top of [after]. */
     private fun withChange(save: Note, before: Ghost, after: Ghost): Note {
-        // With defaults, as the save has them, and read back, as a stored number can have another type.
-        val from = JSONObject((bucket.schema as Note.Schema).withDefaults(before.diffableValue).toString())
-        val ours = save.diffableValue
-        val properties = JSONObject(after.diffableValue.toString())
-
-        for (name in ours.keys()) {
-            if (ours.get(name).toString() != from.opt(name)?.toString()) {
-                properties.put(name, ours.get(name))
-            }
-        }
-
-        mergeEntries(before, save, properties, after)
-        properties.put(Note.CONTENT_PROPERTY, mergedContent(save, before, save.content, after))
+        val (properties, isClash) = merged(bucket.schema as Note.Schema, save, before, after)
+        if (isClash) keepAsNewNote(save, before.version, save.content)
         return save.copyOnto(after, properties).copyForQueue()
     }
 
@@ -675,28 +664,6 @@ class NoteWriteQueue private constructor(
             writes.remove(key)
             forgetFailure(key)
         }
-    }
-
-    /**
-     * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
-     * Returns whether anything was.
-     */
-    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
-        val remote = theirs?.diffableValue ?: return false
-        var isEdited = false
-
-        for (name in LIST_PROPERTIES) {
-            val ours = note.diffableValue.optJSONArray(name) ?: continue
-            val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
-            val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
-            isEdited = isEdited || ours.toString() != before.toString()
-            // A list that the server's copy lacks is not added empty, which would be sent.
-            if (remote.has(name) || entries.length() > 0) {
-                into.put(name, entries)
-            }
-        }
-
-        return isEdited
     }
 
     // Null if no change was applied to this note, or if it is being deleted here.
@@ -858,6 +825,50 @@ class NoteWriteQueue private constructor(
         // Merged entry by entry.
         private val LIST_PROPERTIES = listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)
 
+        /**
+         * [after] with what was done to the note of [save] since [before]. True if their texts clash, and then it has
+         * the text of [after].
+         */
+        internal fun merged(schema: Note.Schema, save: Note, before: Ghost, after: Ghost): Pair<JSONObject, Boolean> {
+            // With defaults, as the save has them, and read back, as a stored number can have another type.
+            val from = JSONObject(schema.withDefaults(before.diffableValue).toString())
+            val ours = save.diffableValue
+            val properties = JSONObject(after.diffableValue.toString())
+
+            for (name in ours.keys()) {
+                if (ours.get(name).toString() != from.opt(name)?.toString()) {
+                    properties.put(name, ours.get(name))
+                }
+            }
+
+            mergeEntries(before, save, properties, after)
+            val content = carryEdits(before.content, save.content, after.content)
+            properties.put(Note.CONTENT_PROPERTY, content ?: after.content)
+            return properties to (content == null)
+        }
+
+        /**
+         * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
+         * Returns whether anything was.
+         */
+        private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
+            val remote = theirs?.diffableValue ?: return false
+            var isEdited = false
+
+            for (name in LIST_PROPERTIES) {
+                val ours = note.diffableValue.optJSONArray(name) ?: continue
+                val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
+                val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
+                isEdited = isEdited || ours.toString() != before.toString()
+                // A list that the server's copy lacks is not added empty, which would be sent.
+                if (remote.has(name) || entries.length() > 0) {
+                    into.put(name, entries)
+                }
+            }
+
+            return isEdited
+        }
+
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
             val queue = NoteWriteQueue(bucket, changeThreadWrites)
@@ -889,8 +900,7 @@ fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -
 }
 
 /** A new note, not saved yet, with [content] and the tags and Markdown setting of [note]. */
-internal fun Bucket<Note>.newNoteLike(note: Note, content: String, key: String? = null): Note {
-    val newNote = key?.let(::newObject) ?: newObject()
+internal fun Bucket<Note>.newNoteLike(note: Note, content: String, newNote: Note = newObject()): Note {
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
     newNote.modificationDate = newNote.creationDate

@@ -14,6 +14,7 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.CursorAdapter
 import android.widget.EditText
 import android.widget.ImageButton
@@ -70,6 +71,10 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     private var mEmptyMessage: TextView? = null
     private var mEmptyActionButton: MaterialButton? = null
     private var mErrorState: View? = null
+
+    /** The picker or sign-in dialog's window, for the app lock to cover. */
+    val dialogWindow: Window?
+        get() = mDialog?.window
 
     @Inject
     lateinit var notesRepository: NotesRepository

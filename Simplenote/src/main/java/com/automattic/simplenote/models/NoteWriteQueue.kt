@@ -882,15 +882,21 @@ internal val Ghost?.content: String
 
 /** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
 fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
-    val newNote = newObject()
+    val newNote = newNoteLike(note, content)
+    beforeSave(newNote)
+    newNote.save()
+    return newNote
+}
+
+/** A new note, not saved yet, with [content] and the tags and Markdown setting of [note]. */
+internal fun Bucket<Note>.newNoteLike(note: Note, content: String, key: String? = null): Note {
+    val newNote = key?.let(::newObject) ?: newObject()
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
     newNote.modificationDate = newNote.creationDate
     // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
     newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
     newNote.isMarkdownEnabled = note.isMarkdownEnabled
-    beforeSave(newNote)
-    newNote.save()
     return newNote
 }
 

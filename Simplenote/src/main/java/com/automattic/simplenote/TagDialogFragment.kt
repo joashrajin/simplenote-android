@@ -15,8 +15,12 @@ import androidx.fragment.app.viewModels
 import com.automattic.simplenote.databinding.EditTagBinding
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.DialogUtils
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.viewmodels.TagDialogEvent
-import com.automattic.simplenote.viewmodels.TagDialogEvent.*
+import com.automattic.simplenote.viewmodels.TagDialogEvent.CloseEvent
+import com.automattic.simplenote.viewmodels.TagDialogEvent.ConflictEvent
+import com.automattic.simplenote.viewmodels.TagDialogEvent.FinishEvent
+import com.automattic.simplenote.viewmodels.TagDialogEvent.ShowErrorEvent
 import com.automattic.simplenote.viewmodels.TagDialogViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.client.Bucket
@@ -47,6 +51,20 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         return buildDialog()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        followPasscodeLock()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        followPasscodeLock()
+    }
+
+    private fun followPasscodeLock() {
+        dialog?.window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
     }
 
     override fun onDestroyView() {

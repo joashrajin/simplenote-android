@@ -112,6 +112,26 @@ class SimplenoteSignupActivityTest {
     }
 
     @Test
+    fun theCodeScreenKeepsItsTitleThroughRecreation() {
+        val intent = Intent(ApplicationProvider.getApplicationContext(), SimplenoteSignupActivity::class.java)
+            .putExtra(SimplenoteSignupActivity.KEY_IS_LOGIN, true)
+        val controller = Robolectric.buildActivity(SimplenoteSignupActivity::class.java, intent).setup()
+        controller.get().supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, MagicLinkConfirmationFragment.newInstance(USERNAME), SIGNUP_FRAGMENT_TAG)
+            .addToBackStack(null)
+            .commit()
+        controller.get().supportFragmentManager.executePendingTransactions()
+
+        controller.recreate()
+        val recreated = controller.get()
+
+        assertEquals(recreated.getString(R.string.magic_link_enter_code_title), toolbar(recreated).title)
+        recreated.onBackPressedDispatcher.onBackPressed()
+        recreated.supportFragmentManager.executePendingTransactions()
+        assertEquals(recreated.getString(R.string.login_screen_title), toolbar(recreated).title)
+    }
+
+    @Test
     fun backOnConfirmationFragmentPopsBackToSignupAndKeepsToolbarSynced() {
         val activity = resumedActivity()
         activity.supportFragmentManager.executePendingTransactions()

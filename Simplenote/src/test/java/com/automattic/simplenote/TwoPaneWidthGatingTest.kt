@@ -5,8 +5,10 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
+import android.view.ActionMode
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.preference.PreferenceManager
@@ -15,6 +17,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.ThemeUtils
+import com.google.android.material.navigation.NavigationView
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -33,6 +37,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.DefaultAppLock
 import java.time.Duration
@@ -78,10 +83,10 @@ class TwoPaneWidthGatingTest {
 
         val listParams = listFragment!!.requireView().layoutParams as LinearLayout.LayoutParams
         val editorParams = editorFragment!!.requireView().layoutParams as LinearLayout.LayoutParams
-        assertEquals(0, listParams.width)
-        assertEquals(3f, listParams.weight, 0f)
+        assertEquals(DisplayUtils.dpToPx(activity, 260), listParams.width)
+        assertEquals(0f, listParams.weight, 0f)
         assertEquals(0, editorParams.width)
-        assertEquals(7f, editorParams.weight, 0f)
+        assertEquals(1f, editorParams.weight, 0f)
 
         val container = activity.findViewById<LinearLayout>(R.id.note_fragment_container)
         assertTrue(container.weightSum < 0f)
@@ -176,10 +181,213 @@ class TwoPaneWidthGatingTest {
         assertNotNull(editorFragment)
         val wideListParams = listFragment.requireView().layoutParams as LinearLayout.LayoutParams
         val wideEditorParams = editorFragment!!.requireView().layoutParams as LinearLayout.LayoutParams
-        assertEquals(0, wideListParams.width)
-        assertEquals(3f, wideListParams.weight, 0f)
+        assertEquals(DisplayUtils.dpToPx(activity, 260), wideListParams.width)
+        assertEquals(0f, wideListParams.weight, 0f)
         assertEquals(0, wideEditorParams.width)
-        assertEquals(7f, wideEditorParams.weight, 0f)
+        assertEquals(1f, wideEditorParams.weight, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-port")
+    fun responsiveListPaneWidthUpdatesAcross600dp720dp840dpAnd1280dp() {
+        val activity = launchNotesActivity()
+        val listFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_LIST)!!
+        val editorFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR)!!
+
+        fun assertPaneWidths(expectedListWidthDp: Int) {
+            val listParams = listFragment.requireView().layoutParams as LinearLayout.LayoutParams
+            val editorParams = editorFragment.requireView().layoutParams as LinearLayout.LayoutParams
+            assertEquals(DisplayUtils.dpToPx(activity, expectedListWidthDp), listParams.width)
+            assertEquals(0f, listParams.weight, 0f)
+            assertEquals(0, editorParams.width)
+            assertEquals(1f, editorParams.weight, 0f)
+        }
+
+        assertPaneWidths(260)
+
+        RuntimeEnvironment.setQualifiers("w720dp-h960dp-port")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+        assertPaneWidths(260)
+
+        RuntimeEnvironment.setQualifiers("w840dp-h600dp-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+        assertPaneWidths(294)
+
+        RuntimeEnvironment.setQualifiers("w1280dp-h800dp-xlarge-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+        assertPaneWidths(380)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-xlarge-land")
+    fun drawerWidthUpdatesOnFoldUnfoldAndResizeWithoutRestarting() {
+        val activity = launchNotesActivity()
+        val navigationView = activity.findViewById<NavigationView>(R.id.navigation_view)
+        val unfoldedWidth = ThemeUtils.getOptimalDrawerWidth(activity)
+        assertEquals(unfoldedWidth, navigationView.layoutParams.width)
+
+        RuntimeEnvironment.setQualifiers("w320dp-h640dp-normal-port")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+        val foldedWidth = ThemeUtils.getOptimalDrawerWidth(activity)
+        assertTrue("Folded drawer width should shrink for narrow cover screen", foldedWidth < unfoldedWidth)
+        assertEquals(foldedWidth, navigationView.layoutParams.width)
+
+        RuntimeEnvironment.setQualifiers("w1280dp-h800dp-xlarge-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+        assertEquals(ThemeUtils.getOptimalDrawerWidth(activity), navigationView.layoutParams.width)
+        assertEquals(unfoldedWidth, navigationView.layoutParams.width)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-land")
+    fun hideAndShowListToggleRestoresResponsivePaneWidths() {
+        val activity = launchNotesActivity()
+        val listFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_LIST)!!
+        val editorFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR)!!
+        val menu = ReflectionHelpers.getField<android.view.Menu>(activity, "mMenu")
+        val sidebarItem = requireNotNull(menu.findItem(R.id.menu_sidebar))
+
+        assertFalse(listFragment.isHidden)
+        assertEquals(
+            DisplayUtils.dpToPx(activity, 294),
+            (listFragment.requireView().layoutParams as LinearLayout.LayoutParams).width
+        )
+
+        activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, sidebarItem)
+        idle()
+        assertTrue(listFragment.isHidden)
+
+        RuntimeEnvironment.setQualifiers("w1280dp-h800dp-xlarge-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+
+        activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, sidebarItem)
+        idle()
+        assertFalse(listFragment.isHidden)
+        val restoredListParams = listFragment.requireView().layoutParams as LinearLayout.LayoutParams
+        val restoredEditorParams = editorFragment.requireView().layoutParams as LinearLayout.LayoutParams
+        assertEquals(DisplayUtils.dpToPx(activity, 380), restoredListParams.width)
+        assertEquals(0f, restoredListParams.weight, 0f)
+        assertEquals(0, restoredEditorParams.width)
+        assertEquals(1f, restoredEditorParams.weight, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-land")
+    fun nonDestructiveMultiSelectExitPreservesActiveNoteInTwoPaneMode() {
+        val secondNote = application.mBuckets.notes.newObject(SECOND_NOTE_KEY)
+        secondNote.content = SECOND_CONTENT
+        secondNote.save()
+        waitUntil("second note is stored") { application.mBuckets.notes.count() >= 2 }
+
+        val activity = launchNotesActivity()
+        val listFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_LIST)
+            as NoteListFragment
+        val editorFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR)
+            as NoteEditorFragment
+
+        waitUntil("both notes are listed") { listFragment.mNotesAdapter.currentList.size >= 2 }
+        activity.onNoteSelected(NOTE_KEY, null, true, false)
+        waitUntil("first note is open in editor") {
+            activity.currentNoteKey() == NOTE_KEY &&
+                editorFragment.requireView().findViewById<EditText>(R.id.note_content).text.toString() ==
+                INITIAL_CONTENT
+        }
+
+        val secondIndex = listFragment.mNotesAdapter.currentList.indexOfFirst {
+            it.item.simperiumKey == SECOND_NOTE_KEY
+        }
+        val secondRow = listFragment.mNotesAdapter.currentList[secondIndex].item
+
+        // 1. Cancel ActionMode
+        assertTrue(listFragment.onNoteLongClick(secondRow, secondIndex))
+        idle()
+        assertTrue(listFragment.isInActionMode)
+        ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode").finish()
+        idle()
+        assertFalse(listFragment.isInActionMode)
+        assertFalse(editorFragment.isPlaceholderVisible())
+        assertEquals(NOTE_KEY, activity.currentNoteKey())
+        assertEquals(
+            INITIAL_CONTENT,
+            editorFragment.requireView().findViewById<EditText>(R.id.note_content).text.toString()
+        )
+
+        // 2. Copy internal link
+        assertTrue(listFragment.onNoteLongClick(secondRow, secondIndex))
+        idle()
+        val linkMode = ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode")
+        assertTrue(listFragment.onActionItemClicked(linkMode, linkMode.menu.findItem(R.id.menu_link)))
+        idle()
+        assertFalse(listFragment.isInActionMode)
+        assertFalse(editorFragment.isPlaceholderVisible())
+        assertEquals(NOTE_KEY, activity.currentNoteKey())
+
+        // 3. Pin selected note
+        assertTrue(listFragment.onNoteLongClick(secondRow, secondIndex))
+        idle()
+        val pinMode = ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode")
+        assertTrue(listFragment.onActionItemClicked(pinMode, pinMode.menu.findItem(R.id.menu_pin)))
+        waitUntil("action mode ends after pin") { !listFragment.isInActionMode }
+        idle()
+        assertFalse(editorFragment.isPlaceholderVisible())
+        assertEquals(NOTE_KEY, activity.currentNoteKey())
+
+        // 4. Unpin selected note
+        val pinnedIndex = listFragment.mNotesAdapter.currentList.indexOfFirst {
+            it.item.simperiumKey == SECOND_NOTE_KEY
+        }
+        val pinnedRow = listFragment.mNotesAdapter.currentList[pinnedIndex].item
+        assertTrue(listFragment.onNoteLongClick(pinnedRow, pinnedIndex))
+        idle()
+        val unpinMode = ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode")
+        assertTrue(listFragment.onActionItemClicked(unpinMode, unpinMode.menu.findItem(R.id.menu_pin)))
+        waitUntil("action mode ends after unpin") { !listFragment.isInActionMode }
+        idle()
+        assertFalse(editorFragment.isPlaceholderVisible())
+        assertEquals(NOTE_KEY, activity.currentNoteKey())
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-land")
+    fun destructiveMultiSelectTrashAdvancesToNeighborAndThenShowsPlaceholder() {
+        val secondNote = application.mBuckets.notes.newObject(SECOND_NOTE_KEY)
+        secondNote.content = SECOND_CONTENT
+        secondNote.save()
+        waitUntil("second note is stored") { application.mBuckets.notes.count() >= 2 }
+
+        val activity = launchNotesActivity()
+        val listFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_LIST)
+            as NoteListFragment
+        val editorFragment = activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR)
+            as NoteEditorFragment
+
+        waitUntil("both notes are listed") { listFragment.mNotesAdapter.currentList.size >= 2 }
+        activity.onNoteSelected(NOTE_KEY, null, true, false)
+        waitUntil("first note is open in editor") { activity.currentNoteKey() == NOTE_KEY }
+
+        val firstIndex = listFragment.mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == NOTE_KEY }
+        val firstRow = listFragment.mNotesAdapter.currentList[firstIndex].item
+        assertTrue(listFragment.onNoteLongClick(firstRow, firstIndex))
+        idle()
+        val trashFirstMode = ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode")
+        assertTrue(listFragment.onActionItemClicked(trashFirstMode, trashFirstMode.menu.findItem(R.id.menu_trash)))
+        waitUntil("editor advances to second note") { activity.currentNoteKey() == SECOND_NOTE_KEY }
+        assertFalse(editorFragment.isPlaceholderVisible())
+
+        waitUntil("list shows only second note") { listFragment.mNotesAdapter.currentList.size == 1 }
+        val remainingRow = listFragment.mNotesAdapter.currentList.single().item
+        assertTrue(listFragment.onNoteLongClick(remainingRow, 0))
+        idle()
+        val trashLastMode = ReflectionHelpers.getField<ActionMode>(listFragment, "actionMode")
+        assertTrue(listFragment.onActionItemClicked(trashLastMode, trashLastMode.menu.findItem(R.id.menu_trash)))
+        waitUntil("editor shows placeholder when last note is trashed") { editorFragment.isPlaceholderVisible() }
+        assertNull(activity.currentNoteKey())
     }
 
     @Test
@@ -318,7 +526,9 @@ class TwoPaneWidthGatingTest {
 
     companion object {
         private const val NOTE_KEY = "two-pane-width-gating-note"
+        private const val SECOND_NOTE_KEY = "two-pane-width-gating-second-note"
         private const val INITIAL_CONTENT = "# Heading\n\nOriginal text"
+        private const val SECOND_CONTENT = "Second note content"
         private const val EDITED_CONTENT = "# Heading\n\nUpdated before resize"
         private const val BOUNCY_CASTLE_BKS_V1 = "org.bouncycastle.bks.enable_v1"
         private var previousBksV1: String? = null

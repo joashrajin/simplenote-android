@@ -443,7 +443,7 @@ class NoteWriteQueue private constructor(
         }
 
         if (type == ChangeType.MODIFY || type == ChangeType.REMOVE) {
-            key?.let(::keepApartFromChange)
+            key?.let { keepApartFromChange(it, isRemoval = type == ChangeType.REMOVE) }
         }
 
         synchronized(lock) {
@@ -663,8 +663,9 @@ class NoteWriteQueue private constructor(
 
     // Sync is paused while a save has failed, so only a change that was being applied when it failed gets here. The
     // failed text becomes a note of its own, which is kept like any other save.
-    private fun keepApartFromChange(key: String) {
+    private fun keepApartFromChange(key: String, isRemoval: Boolean) {
         val failed = synchronized(lock) { writes[key]?.newest.takeIf { key in failedKeys } } ?: return
+        if (!isRemoval && isTurnedDown(failed)) return
 
         // Created first, so that sync doesn't go on in between.
         if (nullIfTooLong { isStored(key) && bucket.get(key).content == failed.content } != true) {
@@ -675,6 +676,14 @@ class NoteWriteQueue private constructor(
             writes.remove(key)
             forgetFailure(key)
         }
+    }
+
+    // A change that found no room is told of too, with its synced copy put back. A save that isn't older than that copy
+    // is then behind nothing: it is tried again, and the change is merged into it when it is sent again.
+    private fun isTurnedDown(failed: Note): Boolean {
+        val arrived = arriving.get()?.takeIf { it.note.simperiumKey == failed.simperiumKey } ?: return false
+        val before = arrived.before ?: return false
+        return !failed.isOlderThan(before) && isSyncedCopy(failed.simperiumKey, before)
     }
 
     /**

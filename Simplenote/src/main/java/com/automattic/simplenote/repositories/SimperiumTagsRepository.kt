@@ -468,9 +468,10 @@ class SimperiumTagsRepository internal constructor(
             }
             database.rawQuery(
                 // The reindex can write a note's rows again just after the note was deleted for good.
-                "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
-                    "AND value IN ($placeholders) " +
-                    "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY value",
+                // An imported tag can be indexed as a number, which is never equal to the text of a name.
+                "SELECT CAST(value AS TEXT) AS tag, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
+                    "AND CAST(value AS TEXT) IN ($placeholders) " +
+                    "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY tag",
                 args,
                 signal,
             ).use { rows ->

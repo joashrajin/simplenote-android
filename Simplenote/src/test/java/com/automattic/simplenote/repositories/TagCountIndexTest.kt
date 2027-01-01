@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +73,22 @@ class TagCountIndexTest {
         assertEquals(mapOf("Work" to 2, "home" to 2, "unused" to 0), counts)
         assertEquals(counts, counts.mapValues { (name, _) -> walkCount(name) })
         assertEquals("notes read in full", 0, notesRead)
+    }
+
+    @Test
+    fun aTagStoredAsANumberIsCounted() = runBlocking {
+        saveTag("2024", "2024")
+        // An imported file can hold a tag as a number, which the index then keeps as one.
+        val note = notesBucket.newObject("imported")
+        note.content = "imported"
+        note.properties.put(Note.TAGS_PROPERTY, JSONArray().put(2024))
+        note.save()
+        saveNote("typed", listOf("2024"))
+        waitForIndexedNotes(2)
+
+        val items = SimperiumTagsRepository(tagsBucket, notesBucket, Dispatchers.Unconfined).allTags()
+
+        assertEquals(mapOf("2024" to 2), items.associate { it.tag.name to it.noteCount })
     }
 
     @Test
@@ -152,8 +169,8 @@ class TagCountIndexTest {
             val countStatements = statements.filter { it.contains("COUNT(DISTINCT key)") }
             assertEquals(1, countStatements.size)
             assertTrue(
-                "Expected SQL to filter value IN (?, ?), got: ${countStatements.single()}",
-                countStatements.single().contains("value IN (?, ?)"),
+                "Expected SQL to filter the values IN (?, ?), got: ${countStatements.single()}",
+                countStatements.single().contains("CAST(value AS TEXT) IN (?, ?)"),
             )
         } finally {
             recordingDb.close()
@@ -246,7 +263,10 @@ class TagCountIndexTest {
             val signal = invocation.getArgument<CancellationSignal>(2)
             signal.setOnCancelListener { signalCancelled.countDown() }
             queryStarted.countDown()
-            assertTrue("Expected CancellationSignal.cancel() to be triggered", signalCancelled.await(10, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected CancellationSignal.cancel() to be triggered",
+                signalCancelled.await(10, TimeUnit.SECONDS),
+            )
             signal.throwIfCanceled()
             throw AssertionError("Expected OperationCanceledException")
         }.whenever(spyingDb).rawQuery(any<String>(), anyOrNull<Array<String>>(), any<CancellationSignal>())

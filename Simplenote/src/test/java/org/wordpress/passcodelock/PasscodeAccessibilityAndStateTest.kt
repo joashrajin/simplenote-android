@@ -497,6 +497,24 @@ class PasscodeAccessibilityAndStateTest {
     @Config(qualifiers = "night")
     fun logOutDialogButtonsAreReadableInTheDarkTheme() = assertDialogButtonsAreReadable()
 
+    @Test
+    @Config(qualifiers = "night")
+    fun logOutDialogButtonsAreReadableInEveryDarkStyle() {
+        listOf(
+            ThemeUtils.STYLE_BLACK,
+            ThemeUtils.STYLE_CLASSIC,
+            ThemeUtils.STYLE_MATRIX,
+            ThemeUtils.STYLE_MONO,
+            ThemeUtils.STYLE_PUBLICATION,
+            ThemeUtils.STYLE_SEPIA,
+        ).forEach { style ->
+            PreferenceManager.getDefaultSharedPreferences(application).edit()
+                .putInt(PrefUtils.PREF_STYLE_INDEX, style)
+                .commit()
+            assertDialogButtonsAreReadable()
+        }
+    }
+
     private fun assertDialogButtonsAreReadable() {
         val fakeLock = object : DefaultAppLock(application) {
             override fun canSignOutToResetPasscode(): Boolean = true
@@ -516,7 +534,7 @@ class PasscodeAccessibilityAndStateTest {
         }.data
         listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE).forEach { which ->
             val contrast = ColorUtils.calculateContrast(dialog.getButton(which).currentTextColor, surface)
-            assertTrue("Contrast was $contrast", contrast >= 4.0)
+            assertTrue("Contrast was $contrast", contrast >= 4.5)
         }
         dialog.dismiss()
         controller.pause().stop().destroy()

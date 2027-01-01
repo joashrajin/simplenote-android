@@ -129,6 +129,20 @@ class NoteTaggerIndexTest {
     }
 
     @Test
+    fun aFailingIndexReadLeavesTheTagObserversAlone() {
+        fixture.addSyncedNote("note", "Tagged") { tags = listOf("alpha") }
+        noteTagger.onNetworkChange(spyNotesBucket, Bucket.ChangeType.INSERT, "note")
+        clearInvocations(tagsBucket)
+        noteTagger.onBeforeUpdateObject(spyNotesBucket, Note("note").apply { tags = listOf("beta") })
+        database.execSQL("DROP TABLE indexes")
+
+        noteTagger.onNetworkChange(spyNotesBucket, Bucket.ChangeType.MODIFY, "note")
+        noteTagger.onNetworkChange(spyNotesBucket, Bucket.ChangeType.INSERT, "note")
+
+        verifyNoInteractions(tagsBucket)
+    }
+
+    @Test
     fun removeAndResetSemanticsArePreservedOnSqliteBucket() {
         val before = Note("note-reset").apply { tags = listOf("alpha") }
         noteTagger.onBeforeUpdateObject(spyNotesBucket, before)

@@ -1,5 +1,6 @@
 package com.automattic.simplenote.models
 
+import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.automattic.simplenote.utils.TagUtils
@@ -54,13 +55,13 @@ class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
 
         when (changeType) {
             Bucket.ChangeType.INSERT -> {
-                if (bucket != null && hasStoredTags(bucket, key)) {
+                if (bucket != null && orNull { hasStoredTags(bucket, key) } == true) {
                     refreshTagObservers()
                 }
             }
             Bucket.ChangeType.MODIFY -> {
                 if (previousTags != null) {
-                    val currentTags = bucket?.let { getStoredTags(it, key) }
+                    val currentTags = bucket?.let { orNull { getStoredTags(it, key) } }
                     if (currentTags != null && previousTags != currentTags) {
                         refreshTagObservers()
                     }
@@ -82,6 +83,13 @@ class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
     }
 
     override fun onSyncObject(bucket: Bucket<Note>?, key: String?) {
+    }
+
+    // Simperium's own read reports a failing database as a missing note.
+    private fun <R> orNull(read: () -> R): R? = try {
+        read()
+    } catch (_: SQLException) {
+        null
     }
 
     private fun hasStoredTags(notesBucket: Bucket<Note>, key: String): Boolean {

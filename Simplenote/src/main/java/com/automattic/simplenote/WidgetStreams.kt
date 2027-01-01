@@ -4,9 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
-import androidx.core.util.Consumer
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -18,14 +15,13 @@ import com.automattic.simplenote.utils.PrefUtils
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CancellationException
 
 /**
- * The coroutine seam between the Java widget stack — the four AppWidgetProviders,
- * NoteListWidgetFactory, and the two configure activities — and [NotesRepository]. Providers
+ * The coroutine seam between the Java widget stack — the four AppWidgetProviders and
+ * NoteListWidgetFactory — and [NotesRepository]. Providers
  * and the factory take no constructor injection, so they reach the repository through
  * [NotesRepositoryEntryPoint] at each use (now a singleton over the singleton notes bucket,
  * so each use resolves the same instance). Providers also have no lifecycle
@@ -76,22 +72,11 @@ object WidgetStreams {
         repository.search(request)
     }
 
-    /** The configure dialogs' list query, delivered on Main within the activity's lifecycle. */
-    @JvmStatic
-    fun search(
-        owner: LifecycleOwner,
-        repository: NotesRepository,
-        request: NoteSearchRequest,
-        onResult: Consumer<NoteQueryResult>,
-    ): Job = owner.lifecycleScope.launch {
-        onResult.accept(repository.search(request))
-    }
-
     /**
-     * The one query the whole widget stack ran: Note.all with title and preview included, plus
-     * pinned-first ordering and the user's preference sort. SearchQueryBuilder's pinnedFirst
-     * also includes the pinned index in the projection, which the legacy widget query left out;
-     * no widget consumer reads cursor columns it did not already have.
+     * The widgets' query (the configure picker has [widgetPickerRequest]): Note.all with title and
+     * preview included, plus pinned-first ordering and the user's preference sort. SearchQueryBuilder's
+     * pinnedFirst also includes the pinned index in the projection, which the legacy widget query left
+     * out; no widget consumer reads cursor columns it did not already have.
      */
     @JvmStatic
     @JvmOverloads

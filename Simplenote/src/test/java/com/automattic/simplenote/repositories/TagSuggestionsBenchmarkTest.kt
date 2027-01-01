@@ -97,7 +97,11 @@ class TagSuggestionsBenchmarkTest {
                     )
                 }
                 val tags = listOf(
-                    if (i % 20 < 10) "project-%02d".format(i % 10) else "topic-%03d".format(10 + (i % (TAG_COUNT - 10))),
+                    if (i % 20 < 10) {
+                        "project-%02d".format(i % 10)
+                    } else {
+                        "topic-%03d".format(10 + (i % (TAG_COUNT - 10)))
+                    },
                     "topic-%03d".format(10 + ((i * 7 + 3) % (TAG_COUNT - 10))),
                     "topic-%03d".format(10 + ((i * 13 + 11) % (TAG_COUNT - 10))),
                 )
@@ -230,7 +234,13 @@ class TagSuggestionsBenchmarkTest {
                     "AND key IN (SELECT key FROM objects WHERE bucket = ?) " +
                     "AND key NOT IN (SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value = 1) " +
                     "GROUP BY value",
-                arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME, Note.BUCKET_NAME, Note.DELETED_PROPERTY),
+                arrayOf(
+                    Note.BUCKET_NAME,
+                    Note.TAGS_PROPERTY,
+                    Note.BUCKET_NAME,
+                    Note.BUCKET_NAME,
+                    Note.DELETED_PROPERTY,
+                ),
             ).use { rows ->
                 while (rows.moveToNext()) {
                     val tagName = rows.getString(0)

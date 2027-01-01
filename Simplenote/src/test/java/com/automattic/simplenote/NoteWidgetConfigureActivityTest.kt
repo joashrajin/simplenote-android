@@ -352,6 +352,35 @@ class NoteWidgetConfigureActivityTest {
     }
 
     @Test
+    fun tappingARowBoundBeforeNewResultsPicksTheNoteItShows() {
+        configureSignedInUser()
+        val loadedKeys = mutableListOf<String>()
+        val repository = mock<NotesRepository>()
+        wheneverBlocking { repository.search(any()) }.thenAnswer { invocation ->
+            val isSearch = invocation.getArgument<NoteSearchRequest>(0).rawSearch != null
+            val keyPrefix = if (isSearch) "found-" else "note-"
+            NoteQueryResult.Notes(fakeCursor(listOf("To-Do List" to "Milk"), keyPrefix), searchSnapshot = null)
+        }
+        wheneverBlocking { repository.getNote(any()) }.thenAnswer { invocation ->
+            loadedKeys.add(invocation.getArgument(0))
+            null
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        launch(NoteWidgetLightConfigureActivity::class.java)
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        val list = dialog.findViewById<ListView>(R.id.list)!!
+        val rowView = list.adapter.getView(0, null, list)
+
+        dialog.findViewById<EditText>(R.id.search_input)!!.setText("milk")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(NoteListViewModel.SEARCH_DEBOUNCE_MS))
+        rowView.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("note-0"), loadedKeys)
+    }
+
+    @Test
     fun tappingRowIgnoresDuplicateTapsWhileSelectionIsLoading() {
         configureSignedInUser()
         val pendingNote = CompletableDeferred<Note?>()
@@ -506,6 +535,7 @@ class NoteWidgetConfigureActivityTest {
 
     private fun fakeCursor(
         rows: List<Pair<String, String>>,
+        keyPrefix: String = "note-",
         onGetObject: () -> Unit = {},
     ): ObjectCursor<Note> {
         val matrix = MatrixCursor(arrayOf("_id", Note.TITLE_INDEX_NAME, Note.CONTENT_PREVIEW_INDEX_NAME))
@@ -513,7 +543,7 @@ class NoteWidgetConfigureActivityTest {
             matrix.addRow(arrayOf<Any>(index.toLong() + 1L, title, snippet))
         }
         return object : ObjectCursor<Note>, android.database.Cursor by matrix {
-            override fun getSimperiumKey(): String = "note-${matrix.position}"
+            override fun getSimperiumKey(): String = "$keyPrefix${matrix.position}"
 
             override fun getObject(): Note {
                 onGetObject()

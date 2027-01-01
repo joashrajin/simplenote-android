@@ -318,11 +318,10 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun selectNoteAt(position: Int) {
+    private fun selectNote(key: String?) {
         if (mSelectionJob?.isActive == true) {
             return
         }
-        val key = mNotesAdapter?.getNoteKey(position)
         if (key == null) {
             Toast.makeText(this, R.string.open_note_error, Toast.LENGTH_SHORT).show()
             return
@@ -348,7 +347,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     private class NoteRowViewHolder(
         val titleTextView: TextView,
         val contentTextView: TextView,
-        var position: Int = ListView.INVALID_POSITION,
+        var key: String? = null,
     )
 
     private inner class NotesCursorAdapter(
@@ -373,16 +372,6 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             contentPreviewColumnIndex = cursor?.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME) ?: -1
         }
 
-        fun getNoteKey(position: Int): String? {
-            @Suppress("UNCHECKED_CAST")
-            val objectCursor = cursor as? ObjectCursor<Note> ?: return null
-            return if (position >= 0 && objectCursor.moveToPosition(position)) {
-                objectCursor.simperiumKey
-            } else {
-                null
-            }
-        }
-
         override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View {
             val view = LayoutInflater.from(context).inflate(
                 PrefUtils.getLayoutWidgetListItem(context, ThemeUtils.isLightTheme(context)),
@@ -395,14 +384,14 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             )
             view.tag = holder
             view.setOnClickListener {
-                selectNoteAt(holder.position)
+                selectNote(holder.key)
             }
             return view
         }
 
         override fun bindView(view: View, context: Context, cursor: Cursor) {
             val holder = view.tag as NoteRowViewHolder
-            holder.position = cursor.position
+            holder.key = (cursor as ObjectCursor<*>).simperiumKey
             val title = if (titleColumnIndex >= 0) cursor.getString(titleColumnIndex).orEmpty() else ""
             val snippet = if (contentPreviewColumnIndex >= 0) {
                 cursor.getString(contentPreviewColumnIndex).orEmpty()

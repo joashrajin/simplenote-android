@@ -37,7 +37,18 @@ class NoteEditorTypingStateTest {
     }
 
     @Test
-    fun textChangedOnBothSidesKeepsTheSelectionOnItsWords() = assertSelection("zero one two three, four", 9 to 12)
+    fun theSavedStateHoldsNoTextOfTheNote() {
+        val text = "one two three"
+        val position = NoteEditorTypingState.Position(text, 4)
+        val state = Bundle()
+
+        NoteEditorTypingState("key", true, false, position, position).writeTo(state)
+
+        @Suppress("DEPRECATION")
+        val saved = state.keySet().map { state.get(it) }
+        assertEquals(listOf("key"), saved.filterIsInstance<String>())
+        assertEquals(emptyList<Any>(), saved.filterIsInstance<Array<*>>())
+    }
 
     @Test
     fun aStateOfAnOlderVersionHasTheCursorAlone() {

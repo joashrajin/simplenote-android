@@ -1,13 +1,10 @@
 package com.automattic.simplenote
 
 import android.os.Bundle
-import com.automattic.simplenote.utils.contextAt
-import com.automattic.simplenote.utils.findByContext
 
 /**
  * Where the user is in a note's text, for the editor that replaces this one when the screen turns, folds or is split.
- * It holds only a few characters next to the selection, as the whole text can be too long for a saved state
- * (DODROID-884).
+ * It holds no text, which can be too long for a saved state (DODROID-884).
  */
 internal class NoteEditorTypingState(
     val noteKey: String?,
@@ -27,20 +24,14 @@ internal class NoteEditorTypingState(
         state.putInt(STATE_CURSOR_POSITION, start.offset)
         state.putIntArray(STATE_SELECTION_START, start.toIntArray())
         state.putIntArray(STATE_SELECTION_END, end.toIntArray())
-        state.putStringArray(STATE_SELECTION_START_CONTEXT, start.context)
-        state.putStringArray(STATE_SELECTION_END_CONTEXT, end.context)
         state.putBoolean(STATE_CONTENT_HAS_FOCUS, hasFocus)
         state.putBoolean(STATE_KEYBOARD_DISMISSED, isKeyboardDismissed)
     }
 
-    /**
-     * An offset with hashes of the text before and after it, which find it again after a change on one side, and the
-     * text right next to it for a change on both.
-     */
-    class Position private constructor(private val values: IntArray, val context: Array<String>) {
+    /** An offset with hashes of the text before and after it, which find it again after a change on one side. */
+    class Position private constructor(private val values: IntArray) {
         constructor(text: String, offset: Int) : this(
-            intArrayOf(offset, text.length, text.hash(0, offset), text.hash(offset, text.length)),
-            contextAt(text, offset).let { (before, after) -> arrayOf(before, after) },
+            intArrayOf(offset, text.length, text.hash(0, offset), text.hash(offset, text.length))
         )
 
         val offset get() = values[0]
@@ -58,7 +49,7 @@ internal class NoteEditorTypingState(
             return when {
                 offset in 0..text.length && text.hash(0, offset) == hashBefore -> offset
                 moved in 0..text.length && text.hash(moved, text.length) == hashAfter -> moved
-                else -> findByContext(text, offset, context[0], context[1])
+                else -> offset.coerceIn(0, text.length)
             }
         }
 
@@ -66,10 +57,8 @@ internal class NoteEditorTypingState(
             private const val SIZE = 4
 
             // The app before this one saved the offset alone.
-            fun from(values: IntArray?, context: Array<String>?, offset: Int) = Position(
-                values?.takeIf { it.size == SIZE } ?: intArrayOf(offset),
-                context?.takeIf { it.size == 2 } ?: arrayOf("", ""),
-            )
+            fun from(values: IntArray?, offset: Int) =
+                Position(values?.takeIf { it.size == SIZE } ?: intArrayOf(offset))
 
             private fun String.hash(start: Int, end: Int): Int {
                 var hash = 0
@@ -84,8 +73,6 @@ internal class NoteEditorTypingState(
         private const val STATE_CURSOR_POSITION = "state_cursor_position"
         private const val STATE_SELECTION_START = "state_selection_start"
         private const val STATE_SELECTION_END = "state_selection_end"
-        private const val STATE_SELECTION_START_CONTEXT = "state_selection_start_context"
-        private const val STATE_SELECTION_END_CONTEXT = "state_selection_end_context"
         private const val STATE_CONTENT_HAS_FOCUS = "state_content_has_focus"
         private const val STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed"
 
@@ -99,16 +86,8 @@ internal class NoteEditorTypingState(
                 state.getString(STATE_CURSOR_NOTE_ID),
                 state.getBoolean(STATE_CONTENT_HAS_FOCUS),
                 state.getBoolean(STATE_KEYBOARD_DISMISSED),
-                Position.from(
-                    state.getIntArray(STATE_SELECTION_START),
-                    state.getStringArray(STATE_SELECTION_START_CONTEXT),
-                    cursor,
-                ),
-                Position.from(
-                    state.getIntArray(STATE_SELECTION_END),
-                    state.getStringArray(STATE_SELECTION_END_CONTEXT),
-                    cursor,
-                ),
+                Position.from(state.getIntArray(STATE_SELECTION_START), cursor),
+                Position.from(state.getIntArray(STATE_SELECTION_END), cursor),
             )
         }
     }

@@ -114,7 +114,7 @@ import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
-import com.automattic.simplenote.utils.movedPosition
+import com.automattic.simplenote.utils.movedSelection
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
@@ -2514,10 +2514,8 @@ class NoteEditorFragment :
             // which the find bar can hold and then give back.
             if (isNoteUpdate) {
                 val shown = contentEditText.text.toString()
-                contentEditText.setSelection(
-                    newCursorLocation(shown, shownBefore, startBefore).coerceIn(0, contentEditText.length()),
-                    newCursorLocation(shown, shownBefore, endBefore).coerceIn(0, contentEditText.length()),
-                )
+                val (start, end) = movedSelection(shown, shownBefore, startBefore, endBefore)
+                contentEditText.setSelection(start, end)
             }
             recordSyncedContent(contentEditText.plainTextContent, mNote!!.content)
             mKeptEditsKey = null
@@ -2539,9 +2537,6 @@ class NoteEditorFragment :
         setChips(tags)
         mTagInput!!.setText("")
     }
-
-    private fun newCursorLocation(newText: String, oldText: String, cursorLocation: Int): Int =
-        movedPosition(newText, oldText, cursorLocation)
 
     override fun onTagAdded(tag: String?) {
         // When a tag is added, it triggers an event that sends an empty tag. For those cases or if the note is null,

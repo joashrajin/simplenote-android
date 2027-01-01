@@ -23,6 +23,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.movedPosition
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,8 +82,8 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     @Test
-    fun cursorFollowsItsTextWhenBothSidesChanged() {
-        assertEquals(4, newCursorLocation("Xabcde", "abcdef", 3))
+    fun cursorStaysWhenBothSidesChanged() {
+        assertEquals(3, newCursorLocation("Xabcde", "abcdef", 3))
     }
 
     @Test
@@ -312,13 +313,7 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     private fun newCursorLocation(newText: String, oldText: String, cursorLocation: Int): Int =
-        ReflectionHelpers.callInstanceMethod(
-            fragment,
-            "newCursorLocation",
-            ClassParameter.from(String::class.java, newText),
-            ClassParameter.from(String::class.java, oldText),
-            ClassParameter.from(Int::class.javaPrimitiveType, cursorLocation)
-        )
+        movedPosition(newText, oldText, cursorLocation)
 
     private fun setTitleSpan(editable: Editable) {
         ReflectionHelpers.callInstanceMethod<Any?>(

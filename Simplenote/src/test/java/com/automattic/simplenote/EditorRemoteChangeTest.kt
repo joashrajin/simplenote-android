@@ -248,6 +248,20 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aSelectionWhoseTextAnotherDeviceRewroteDoesNotReachIntoOtherLines() {
+        val note = "Todo\nbuy milk\n" + (1..60).joinToString("") { "Line $it of the note is here\n" } + "buy bread"
+        app.open(note)
+        app.editor().requestFocus()
+        app.editor().setSelection(5, 8)
+
+        app.changeElsewhere({ it.replace("buy milk", "get eggs") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(8 to 8, app.editor().selectionStart to app.editor().selectionEnd)
+    }
+
+    @Test
     fun aNoteDeletedForGoodElsewhereKeepsTheTypingAndCloses() {
         app.open(NOTE)
         app.type(" Mine.")

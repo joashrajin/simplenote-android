@@ -3111,6 +3111,7 @@ class NoteEditorFragment :
             updateMarkdownView()
         }
         markLinksDirty()
+        notifyEditorContentChangedForFind()
     }
 
     private fun deferHistoryMarkdownUpdate() {

@@ -9,7 +9,10 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.view.View
 import android.webkit.WebView
+import android.widget.EditText
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -229,6 +232,28 @@ class HistoryScrubbingThrottleTest {
         waitUntil("restored revision is saved") { storedContent(note.simperiumKey) == revisionText }
         assertEquals(listOf(false, true), checkboxes().map { it.isChecked })
         assertEquals(revisionText, editor().plainTextContent)
+    }
+
+    @Test
+    fun anOpenFindBarSearchesTheRevisionBeingShown() {
+        val note = createStoredNote(content = "milk", markdownEnabled = false)
+        launchEditor(note.simperiumKey)
+        editorFragment().openInNoteFind()
+        val findBar = controller.get().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milk")
+        val count = findBar.findViewById<TextView>(R.id.find_match_count)
+        waitUntil("the note is searched") { count.text.toString() == "1 of 1" }
+        val sheet = openHistory()
+        val revision = Note(note.simperiumKey).apply {
+            content = "milk milk milk"
+            modificationDate = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(revision)))
+        idle()
+
+        HistorySheetRobot(sheet).moveTo(0)
+
+        waitUntil("the revision is searched") { count.text.toString() == "1 of 3" }
     }
 
     private fun checkboxes(): List<CheckableSpan> {

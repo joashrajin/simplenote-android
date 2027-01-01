@@ -1888,7 +1888,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             if (command.startsWith(ENTITY_COMMAND)) {
                 handedOver.set(answerForChange(thread, message))
-                isHandingOverDownload.set(handedOver.get() == null && thread == CHANGE_THREAD_PREFIX + Note.BUCKET_NAME)
+                isHandingOverDownload.set(
+                    handedOver.get() == null && thread == CHANGE_THREAD_PREFIX + Note.BUCKET_NAME &&
+                        (channels[thread] as? Channel)?.haveCompleteIndex() == false,
+                )
             }
             try {
                 pass(message)

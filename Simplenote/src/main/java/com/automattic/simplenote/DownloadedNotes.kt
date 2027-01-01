@@ -41,8 +41,9 @@ internal class DownloadedNotes(
     fun clear() = replaced.clear()
 
     /**
-     * Null if the row is as new as [ghost] by now. [note] is the server's, as Simperium built it. [isSent] says that a
-     * change of the note was sent and has no answer, so that the server can have it.
+     * Null if the row is at the version of [ghost] by now. An older one than the synced copy's is of a server that has
+     * gone back, and is stored. [note] is the server's, as Simperium built it. [isSent] says that a change of the note
+     * was sent and has no answer, so that the server can have it.
      */
     fun store(notes: Bucket<Note>, note: Note, ghost: Ghost, isSent: Boolean): Stored? = inOneCommit {
         val key = ghost.simperiumKey
@@ -53,7 +54,7 @@ internal class DownloadedNotes(
         }
         val row = read(notes, key)
 
-        if (row != null && synced != null && synced.version >= ghost.version) {
+        if (row != null && synced?.version == ghost.version) {
             null
         } else {
             val server = Ghost(key, ghost.version, note.diffableValue)

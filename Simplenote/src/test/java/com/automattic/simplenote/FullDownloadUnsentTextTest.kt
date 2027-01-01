@@ -612,11 +612,10 @@ class FullDownloadUnsentTextTest {
 
     /** Runs [action] with the key, before the download stores a note's synced copy. */
     private fun SyncedApp.onDownloadedCopy(action: (String) -> Unit) {
-        var key = ""
-        holdGhostWrite(before = { key = it }) { action(key) }
+        holdGhostWrite(action)
     }
 
-    private fun SyncedApp.holdGhostWrite(before: (String) -> Unit = {}, hold: () -> Unit) {
+    private fun SyncedApp.holdGhostWrite(hold: (String) -> Unit) {
         val ghosts = ReflectionHelpers.getField<GhostStorageProvider>(notes, "mGhostStore")
         val proxy = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(GhostStorageProvider::class.java)) {
                 _, method, args ->
@@ -624,8 +623,7 @@ class FullDownloadUnsentTextTest {
             val isDownloadedCopy = method.name == "saveGhost" && writer(stack) == null &&
                 stack.any { it.className.startsWith(Bucket::class.java.name + "$") }
             if (isDownloadedCopy) {
-                before((args?.get(1) as Ghost).simperiumKey)
-                hold()
+                hold((args?.get(1) as Ghost).simperiumKey)
             }
             try {
                 method.invoke(ghosts, *(args ?: emptyArray()))

@@ -6,11 +6,16 @@ import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.util.Base64
+import android.view.View
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
 import org.wordpress.passcodelock.PasscodePreferenceStore.StoredPassword
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
+import java.util.WeakHashMap
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.DESKeySpec
@@ -38,6 +43,13 @@ open class DefaultAppLock internal constructor(
      * does not start a new grace period, and every non-exempt resume shows the unlock screen.
      */
     private var unlockPending = false
+        set(value) {
+            field = value
+            if (!value) uncoverAll()
+        }
+
+    /** Screens and dialogs kept covered until the unlock. */
+    private val coveredViews: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
 
     private var lastCheckFailed = false
 
@@ -61,10 +73,34 @@ open class DefaultAppLock internal constructor(
     override fun onActivityResumed(activity: Activity) {
         if (!isExempt(activity) && shouldShowUnlockScreen()) {
             markUnlockPending()
+            cover(activity)
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.application.startActivity(intent)
+        } else {
+            contentViews(activity).forEach { if (coveredViews.remove(it)) it.alpha = 1f }
         }
+    }
+
+    // Alpha keeps the focus, cursor and keyboard, which an invisible view would lose.
+    private fun cover(activity: Activity) {
+        contentViews(activity).forEach {
+            it.alpha = 0f
+            coveredViews.add(it)
+        }
+    }
+
+    private fun uncoverAll() {
+        coveredViews.forEach { it.alpha = 1f }
+        coveredViews.clear()
+    }
+
+    /** The content of the screen's own window and of its dialog fragments' windows. */
+    private fun contentViews(activity: Activity): List<View> {
+        val window = activity.window ?: return emptyList()
+        val dialogWindows = (activity as? FragmentActivity)?.supportFragmentManager?.fragments.orEmpty()
+            .mapNotNull { (it as? DialogFragment)?.dialog?.window }
+        return (dialogWindows + window).mapNotNull { it.findViewById(android.R.id.content) }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
@@ -81,6 +117,7 @@ open class DefaultAppLock internal constructor(
 
     override fun disable() {
         currentApp.unregisterActivityLifecycleCallbacks(this)
+        uncoverAll()
     }
 
     override fun isPasswordLocked(): Boolean = preferenceStore.getPassword() != null

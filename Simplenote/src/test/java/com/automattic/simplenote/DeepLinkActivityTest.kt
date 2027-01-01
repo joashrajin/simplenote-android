@@ -1,8 +1,10 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
@@ -403,6 +405,33 @@ class DeepLinkActivityTest {
         assertTrue(activity.isFinishing)
     }
 
+    // With the default launch mode, the link that started the app's task only brings that task to the front.
+    @Test
+    fun aLinkIsDeliveredToTheAppsOwnTaskEvenWhenItStartedThatTask() {
+        val info = context.packageManager.getActivityInfo(ComponentName(context, DeepLinkActivity::class.java), 0)
+
+        assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, info.launchMode)
+        assertEquals(context.packageName, info.taskAffinity)
+        assertEquals(0, info.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS)
+    }
+
+    @Test
+    fun linkArrivingWhileTheLoginDialogWaitsStartsOverWithThatLink() {
+        val controller = Robolectric.buildActivity(DeepLinkActivity::class.java, viewIntent(LOGIN_LINK)).setup()
+        val activity = controller.get()
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+
+        controller.newIntent(viewIntent(AUTH_CODE_LINK))
+
+        assertTrue(activity.isFinishing)
+        val restarted = shadowOf(activity).nextStartedActivity
+        assertEquals(Uri.parse(AUTH_CODE_LINK), restarted.data)
+        assertEquals(DeepLinkActivity::class.java.name, restarted.component?.className)
+        assertTrue(ScreenshotAccountRepository.tokenLogins.isEmpty())
+        controller.pause().stop().destroy()
+        assertFalse(dialog.isShowing)
+    }
+
     private fun dialogMessage(): String =
         (ShadowDialog.getLatestDialog() as AlertDialog).findViewById<TextView>(android.R.id.message)?.text.toString()
 
@@ -418,7 +447,8 @@ class DeepLinkActivityTest {
     private fun launch(link: String): DeepLinkActivity =
         Robolectric.buildActivity(DeepLinkActivity::class.java, viewIntent(link)).setup().get()
 
-    private fun viewIntent(link: String) = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+    private fun viewIntent(link: String) =
+        Intent(context, DeepLinkActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))
 
     private fun assertOpenedAppWithoutSigningIn(activity: DeepLinkActivity) {
         assertTrue(ScreenshotAccountRepository.tokenLogins.isEmpty())

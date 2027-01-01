@@ -36,13 +36,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -507,29 +505,13 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override fun noteChanges(): Flow<NoteChange> = callbackFlow {
-        val networkListener = Bucket.OnNetworkChangeListener<Note> { _, type, key ->
-            trySend(NoteChange.NetworkChanged(type, key))
-        }
-        val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            if (!note.isSaveWithNothingToSync) {
-                trySend(NoteChange.Saved(note.simperiumKey))
-            }
-        }
-        val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
-            trySend(NoteChange.Deleted(note.simperiumKey))
-        }
-        notesBucket.addOnNetworkChangeListener(networkListener)
-        notesBucket.addOnSaveObjectListener(saveListener)
-        notesBucket.addOnDeleteObjectListener(deleteListener)
-        awaitClose {
-            notesBucket.removeOnNetworkChangeListener(networkListener)
-            notesBucket.removeOnSaveObjectListener(saveListener)
-            notesBucket.removeOnDeleteObjectListener(deleteListener)
-        }
+    override fun noteChanges(): Flow<NoteChange> = notesBucket.changeFlow(
+        onSave = { note -> if (!note.isSaveWithNothingToSync) NoteChange.Saved(note.simperiumKey) else null },
+        onDelete = { note -> NoteChange.Deleted(note.simperiumKey) },
+        onNetworkChange = { type, key -> NoteChange.NetworkChanged(type, key) },
         // Keyed events must not be dropped under backpressure: legacy consumers act per
         // callback, so the stream buffers losslessly instead of conflating.
-    }.buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
+    ).buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
 
     // The newest save, stored or not: a flag written to an older copy would bring the older text back.
     private fun getOrSkip(key: String): Note? = notesBucket.getUnstored(key) ?: getStoredOrSkip(key)

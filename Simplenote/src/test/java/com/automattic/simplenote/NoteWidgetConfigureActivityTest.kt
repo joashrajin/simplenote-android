@@ -469,6 +469,39 @@ class NoteWidgetConfigureActivityTest {
         assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).resultCode)
     }
 
+    @Test
+    fun recreatingActivityDuringSelectionLoadsThePickedNoteAgain() {
+        configureSignedInUser()
+        val pendingNote = CompletableDeferred<Note?>()
+        val loadedKeys = mutableListOf<String>()
+        val repository = mock<NotesRepository>()
+        wheneverBlocking { repository.search(any()) }.thenAnswer {
+            NoteQueryResult.Notes(fakeCursor(listOf("To-Do List" to "Milk")), searchSnapshot = null)
+        }
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by repository {
+            override suspend fun search(request: NoteSearchRequest): NoteQueryResult = repository.search(request)
+
+            override suspend fun getNote(key: String): Note? {
+                loadedKeys.add(key)
+                return pendingNote.await()
+            }
+        }
+
+        val controller = launch(NoteWidgetLightConfigureActivity::class.java, appWidgetId = createLightWidget())
+        val list = (ShadowDialog.getLatestDialog() as AlertDialog).findViewById<ListView>(R.id.list)!!
+        list.adapter.getView(0, null, list).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        controller.start().resume().visible().recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        pendingNote.complete(Note("note-0").apply { content = "To-Do List\nMilk" })
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("note-0", "note-0"), loadedKeys)
+        assertTrue(controller.get().isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(controller.get()).resultCode)
+    }
+
     private fun <A : Activity> assertSignedOutShowsSignInDialog(activityClass: Class<A>) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val activity = launch(activityClass).get()

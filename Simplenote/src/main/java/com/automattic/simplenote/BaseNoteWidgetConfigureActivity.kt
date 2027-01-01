@@ -70,6 +70,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     private var mDialog: AlertDialog? = null
     private var mSearchJob: Job? = null
     private var mSelectionJob: Job? = null
+    private var mSelectionKey: String? = null
     private var mCurrentQuery: String = ""
     private var mSearchInput: EditText? = null
     private var mListView: ListView? = null
@@ -128,6 +129,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         }
 
         showPickerDialog()
+        savedInstanceState?.getString(STATE_SELECTION_KEY)?.let(::selectNote)
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && extras != null &&
             BundleCompat.getSerializable(extras, KEY_WIDGET_CLICK, AnalyticsTracker.Stat::class.java) ==
@@ -139,6 +141,11 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
                 "note_widget_note_not_found_tapped"
             )
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SELECTION_KEY, mSelectionKey)
     }
 
     override fun onDestroy() {
@@ -326,6 +333,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.open_note_error, Toast.LENGTH_SHORT).show()
             return
         }
+        mSelectionKey = key
         mSelectionJob = lifecycleScope.launch {
             try {
                 val note = notesRepository.getNote(key)
@@ -340,6 +348,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
                 }
             } finally {
                 mSelectionJob = null
+                mSelectionKey = null
             }
         }
     }
@@ -479,6 +488,8 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val STATE_SELECTION_KEY = "selection_key"
+
         @JvmStatic
         @VisibleForTesting
         fun createNoteClickPendingIntent(context: Context, appWidgetId: Int, intent: Intent): PendingIntent {

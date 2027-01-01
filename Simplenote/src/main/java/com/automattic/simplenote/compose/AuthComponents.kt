@@ -72,6 +72,8 @@ internal object AuthTags {
     const val EMAIL = "input_email"
     const val ACTION = "auth_action"
     const val LINK = "auth_link"
+    const val NOTICE = "restored_notes_notice"
+    const val WORDPRESS = "auth_wordpress"
 }
 
 private const val LINK_START = "\u0001"

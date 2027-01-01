@@ -11,11 +11,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.PerformException
 import androidx.test.espresso.UiController
@@ -45,6 +48,7 @@ import androidx.test.uiautomator.Until
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.compose.SettingsScreenTags
 import com.google.android.material.textfield.TextInputLayout
 import org.hamcrest.Description
@@ -204,12 +208,14 @@ class ScreenshotTest {
 
     private fun login() {
         getViewById(R.id.button_login).perform(click())
-        getViewById(R.id.button_email).perform(click())
 
-        getViewById(R.id.input_email)
-            .perform(click())
-            .perform(replaceTextInCustomInput(BuildConfig.SCREENSHOT_EMAIL))
-            .perform(ViewActions.closeSoftKeyboard())
+        compose.waitUntil(LAUNCH_TIMEOUT) {
+            compose.onAllNodesWithTag(AuthTags.EMAIL).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithTag(AuthTags.EMAIL).performTextReplacement(BuildConfig.SCREENSHOT_EMAIL)
+        Espresso.closeSoftKeyboard()
+        // The password is typed on the screen behind "log in manually".
+        compose.onNodeWithTag(AuthTags.LINK).performScrollTo().performClick()
 
         getViewById(R.id.input_password)
             .perform(click())

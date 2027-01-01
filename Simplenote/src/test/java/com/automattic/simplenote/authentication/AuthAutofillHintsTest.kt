@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Intent
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.EditText
 import androidx.appcompat.view.ContextThemeWrapper
 import com.automattic.simplenote.R
 import com.google.android.material.textfield.TextInputLayout
@@ -22,15 +21,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class AuthAutofillHintsTest {
-
-    @Test
-    fun loginLayoutSetsEmailAddressAutofillHint() {
-        val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Style_Default)
-        val layout = LayoutInflater.from(context).inflate(R.layout.fragment_login, null)
-        val emailField = layout.findViewById<EditText>(R.id.email_edit_text)
-
-        assertArrayEquals(arrayOf(View.AUTOFILL_HINT_EMAIL_ADDRESS), emailField.autofillHints)
-    }
 
     @Test
     fun credentialsLayoutSetsEmailAndPasswordAutofillHints() {
@@ -85,7 +75,6 @@ class AuthAutofillHintsTest {
         val context = ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Style_Default)
         val inflater = LayoutInflater.from(context)
 
-        assertNotNull(inflater.inflate(R.layout.fragment_login, null))
         assertNotNull(inflater.inflate(R.layout.new_activity_credentials, null))
     }
 }

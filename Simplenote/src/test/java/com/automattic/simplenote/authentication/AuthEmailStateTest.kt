@@ -1,5 +1,6 @@
 package com.automattic.simplenote.authentication
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
@@ -121,6 +123,22 @@ class AuthEmailStateTest {
             ScreenshotHarness.settle()
 
             field().assertTextContains(EMAIL).assertIsNotFocused()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "+keysexposed-qwerty")
+    fun theLogInEmailAndFocusSurviveRecreation() {
+        ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+        val login = Intent(ApplicationProvider.getApplicationContext(), SimplenoteSignupActivity::class.java)
+            .putExtra(SimplenoteSignupActivity.KEY_IS_LOGIN, true)
+        ActivityScenario.launch<SimplenoteSignupActivity>(login).use { scenario ->
+            ScreenshotHarness.settle()
+            typeEmail()
+
+            scenario.recreate()
+
+            field().assertTextContains(EMAIL).assertIsFocused()
         }
     }
 

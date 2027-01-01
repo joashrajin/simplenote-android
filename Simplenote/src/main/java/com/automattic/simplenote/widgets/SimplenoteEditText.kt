@@ -144,6 +144,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
     private var mChecklistViewport: View? = null
     private var mChecklistIconPinnedLimit = -1
+    private var mChecklistIconWindowPendingLayout = false
     private val mReleaseChecklistIconHold = Runnable {
         mChecklistIconPinnedLimit = -1
         scheduleChecklistIconWindowUpdate()
@@ -603,7 +604,24 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mKeepScrollPosition = false
         mCursorScrollOwed = false
         mFollowCursorAtIconUpdate = false
+        mChecklistIconWindowPendingLayout = false
         super.onDetachedFromWindow()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (mChecklistIconWindowPendingLayout && layout != null) {
+            mChecklistIconWindowPendingLayout = false
+            val scrollView = findChecklistScrollView()
+            if (
+                scrollView != null &&
+                (mCursorScrollOwed || mFollowingCursor || isCursorInView(scrollView, scrollView.height))
+            ) {
+                mFollowCursorAtIconUpdate = true
+                mKeepScrollPosition = false
+            }
+            scheduleChecklistIconWindowUpdate()
+        }
     }
 
     // Updates the ImageSpan drawable to the new checked state
@@ -948,16 +966,42 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             return
         }
 
+        val scrollView = findChecklistScrollView()
+        val iconLimitProvider: () -> Int = if (scrollView == null) {
+            { editable.length }
+        } else if (layout == null) {
+            // Defer icon attachment until a layout exists so off-screen icons are not created and stripped.
+            mChecklistIconWindowPendingLayout = true
+            { mChecklistIconPinnedLimit }
+        } else {
+            val iconWindow = ensureChecklistIconWindow()
+            val viewportHeight = scrollView.height
+            val visibleBottom = scrollView.scrollY - topWithin(scrollView) + viewportHeight
+            {
+                val currentLayout = layout
+                if (currentLayout == null) {
+                    mChecklistIconPinnedLimit
+                } else {
+                    var limit = iconWindow.limitOffset(currentLayout, visibleBottom, viewportHeight, editable.length)
+                    if (isFocused && mCursorScrollOwed && selectionEnd >= 0) {
+                        limit = maxOf(limit, selectionEnd)
+                    }
+                    if (mChecklistIconPinnedLimit >= 0) maxOf(limit, mChecklistIconPinnedLimit) else limit
+                }
+            }
+        }
+
         var hasMatches = false
         mIsConvertingChecklists = true
         try {
             ChecklistUtils.addEditorChecklistSpans(
-                context,
-                editable,
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
-                paraStart,
-                paraEnd
+                context = context,
+                editable = editable,
+                checkedColor = ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
+                uncheckedColor = ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
+                rangeStart = paraStart,
+                rangeEnd = paraEnd,
+                iconLimitProvider = iconLimitProvider
             ) {
                 hasMatches = true
                 sortSpans(editable)
@@ -1016,6 +1060,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
         // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
         val scrollView = findChecklistScrollView()
+        if (scrollView != null && layout == null && mChecklistIconWindowPendingLayout && mChecklistIconPinnedLimit < 0) {
+            return
+        }
+        mChecklistIconWindowPendingLayout = false
         var limit = editable.length
         if (scrollView != null) {
             limit = checklistIconLimitAt(scrollView, scrollView.scrollY, editable.length)

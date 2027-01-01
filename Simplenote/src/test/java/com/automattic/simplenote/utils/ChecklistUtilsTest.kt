@@ -270,6 +270,81 @@ class ChecklistUtilsTest {
         assertCheckableOnly(result, 2, checked = true)
     }
 
+    @Test
+    fun editorChecklistSpansWithBoundedIconLimitAttachIconsOnlyUpToLimit() {
+        val editable = SpannableStringBuilder("- [ ] one\n- [x] two\n- [ ] three\n- [x] four")
+
+        // Post-replacement text is "\u00a0 one\n\u00a0 two\n\u00a0 three\n\u00a0 four"
+        // Checkboxes land at offsets 0, 6, 12, 20.
+        val count = ChecklistUtils.addEditorChecklistSpans(
+            context = context,
+            editable = editable,
+            checkedColor = R.color.blue_50,
+            uncheckedColor = R.color.red_50,
+            iconLimit = 6
+        )
+
+        assertEquals(4, count)
+        assertEquals("\u00a0 one\n\u00a0 two\n\u00a0 three\n\u00a0 four", editable.toString())
+        val checkables = editable.getSpans(0, editable.length, CheckableSpan::class.java)
+            .map { editable.getSpanStart(it) to it.isChecked }
+            .sortedBy { it.first }
+        val images = editable.getSpans(0, editable.length, CenteredImageSpan::class.java)
+            .map { editable.getSpanStart(it) }
+            .sorted()
+        assertEquals(listOf(0 to false, 6 to true, 12 to false, 20 to true), checkables)
+        assertEquals(listOf(0, 6), images)
+    }
+
+    @Test
+    fun editorChecklistSpansPartialRangeWithBoundedIconLimitRespectsBothRangeAndLimit() {
+        val content = "- [ ] before\n- [x] first\n- [ ] second\n- [x] after"
+        val editable = SpannableStringBuilder(content)
+        val rangeStart = content.indexOf("- [x] first")
+        val rangeEnd = content.indexOf("- [ ] second") + "- [ ] second".length
+
+        // In the range, "- [x] first" becomes "\u00a0 first" at offset 13, and "- [ ] second" becomes "\u00a0 second" at 21.
+        val count = ChecklistUtils.addEditorChecklistSpans(
+            context = context,
+            editable = editable,
+            checkedColor = R.color.blue_50,
+            uncheckedColor = R.color.red_50,
+            rangeStart = rangeStart,
+            rangeEnd = rangeEnd,
+            iconLimit = 15
+        )
+
+        assertEquals(2, count)
+        assertEquals("- [ ] before\n\u00a0 first\n\u00a0 second\n- [x] after", editable.toString())
+        val checkables = editable.getSpans(0, editable.length, CheckableSpan::class.java)
+            .map { editable.getSpanStart(it) to it.isChecked }
+            .sortedBy { it.first }
+        val images = editable.getSpans(0, editable.length, CenteredImageSpan::class.java)
+            .map { editable.getSpanStart(it) }
+            .sorted()
+        assertEquals(listOf(13 to true, 21 to false), checkables)
+        assertEquals(listOf(13), images)
+    }
+
+    @Test
+    fun editorChecklistSpansDefaultIconLimitAttachesAllIconsAndNegativeLimitAttachesNone() {
+        val allIcons = SpannableStringBuilder("- [ ] one\n- [x] two\n- [ ] three")
+        ChecklistUtils.addEditorChecklistSpans(context, allIcons, R.color.blue_50, R.color.red_50)
+        assertEquals(3, allIcons.getSpans(0, allIcons.length, CheckableSpan::class.java).size)
+        assertEquals(3, allIcons.getSpans(0, allIcons.length, CenteredImageSpan::class.java).size)
+
+        val noIcons = SpannableStringBuilder("- [ ] one\n- [x] two\n- [ ] three")
+        ChecklistUtils.addEditorChecklistSpans(
+            context = context,
+            editable = noIcons,
+            checkedColor = R.color.blue_50,
+            uncheckedColor = R.color.red_50,
+            iconLimit = -1
+        )
+        assertEquals(3, noIcons.getSpans(0, noIcons.length, CheckableSpan::class.java).size)
+        assertEquals(0, noIcons.getSpans(0, noIcons.length, CenteredImageSpan::class.java).size)
+    }
+
     private fun addSpans(editable: Editable, regex: String, isList: Boolean = true): Editable =
         ChecklistUtils.addChecklistSpansForRegexAndColor(context, editable, regex, R.color.blue_50, isList)
 

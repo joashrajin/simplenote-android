@@ -169,6 +169,5 @@ class WidgetNoteOpenFlagsTest {
         on { getColumnIndexOrThrow(anyOrNull()) } doReturn 0
         on { simperiumKey } doReturn note.simperiumKey
         on { getObject() } doReturn note
-        on { simperiumKey } doReturn note.simperiumKey
     }
 }

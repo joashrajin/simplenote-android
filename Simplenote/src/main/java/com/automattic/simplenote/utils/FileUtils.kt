@@ -16,11 +16,17 @@ object FileUtils {
 
     @JvmStatic
     @Throws(IOException::class)
-    fun readFile(context: Context, uri: Uri): String = buildString {
+    fun openReader(context: Context, uri: Uri): BufferedReader {
         val inputStream = context.contentResolver.openInputStream(uri)
             ?: throw FileNotFoundException("Unable to open input stream")
 
-        BufferedReader(InputStreamReader(inputStream)).use { reader ->
+        return BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8))
+    }
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun readFile(context: Context, uri: Uri): String = buildString {
+        openReader(context, uri).use { reader ->
             reader.forEachLine { line ->
                 append(line)
                 append("\n")

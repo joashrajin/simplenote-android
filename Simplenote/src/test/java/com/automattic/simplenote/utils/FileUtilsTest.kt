@@ -86,6 +86,26 @@ class FileUtilsTest {
     }
 
     @Test
+    fun openReaderReturnsBufferedReaderAndClosesUnderlyingStream() {
+        val inputStream = TrackingInputStream("hello\nworld".toByteArray())
+        whenever(contentResolver.openInputStream(uri)).thenReturn(inputStream)
+
+        val content = FileUtils.openReader(context, uri).use { it.readText() }
+
+        assertEquals("hello\nworld", content)
+        assertEquals(1, inputStream.closeCount)
+    }
+
+    @Test
+    fun openReaderReportsNullProviderStreamAsFileNotFound() {
+        whenever(contentResolver.openInputStream(uri)).thenReturn(null)
+
+        assertThrows(FileNotFoundException::class.java) {
+            FileUtils.openReader(context, uri)
+        }
+    }
+
+    @Test
     fun getFileExtensionDelegatesResolverTypeToMimeTypeMap() {
         val mimeTypeMap = mock<MimeTypeMap>()
         whenever(contentResolver.getType(uri)).thenReturn("text/markdown")

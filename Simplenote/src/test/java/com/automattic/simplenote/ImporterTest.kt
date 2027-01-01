@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Application
 import android.content.ContentResolver
 import android.content.Context
 import android.database.Cursor
@@ -15,26 +16,33 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
-import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
-import java.text.ParseException
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.StringReader
 
 /**
- * Pins the importer's legacy pipeline against the repositories: construction through
- * [NotesRepository.noteForImport], every note of a JSON export built before the first save, tag
+ * Pins the importer's pipeline against the repositories: construction through
+ * [NotesRepository.noteForImport], atomic two-pass validation before the first save, tag
  * creation through [TagsRepository.saveTag] with rejected tags dropped from the note, exactly one
  * closing save per note, and the ImportException reasons.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
 class ImporterTest {
 
     private val notesRepository = mock<NotesRepository>()
@@ -71,7 +79,7 @@ class ImporterTest {
     }
 
     @Test
-    fun jsonImportBuildsEveryNoteBeforeTheFirstSaveAndTrashesTrashedNotes() {
+    fun jsonImportStreamsNotesOneAtATimeAndTrashesTrashedNotes() {
         val active1 = noteWithTags()
         val active2 = noteWithTags()
         val trashed = noteWithTags()
@@ -83,10 +91,12 @@ class ImporterTest {
         )
 
         inOrder(notesRepository, trashed) {
-            verify(notesRepository, times(3)).noteForImport(any<JSONObject>())
-            verify(trashed).isDeleted = true
+            verify(notesRepository).noteForImport(any<JSONObject>())
             verify(notesRepository).saveImportedNote(active1)
+            verify(notesRepository).noteForImport(any<JSONObject>())
             verify(notesRepository).saveImportedNote(active2)
+            verify(notesRepository).noteForImport(any<JSONObject>())
+            verify(trashed).isDeleted = true
             verify(notesRepository).saveImportedNote(trashed)
         }
         verify(active1, never()).isDeleted = any()
@@ -231,18 +241,116 @@ class ImporterTest {
 
     @Test
     fun aJsonNoteThatFailsToParseAbortsTheImportBeforeAnySave() {
-        val firstNote = noteWithTags()
-        whenever(notesRepository.noteForImport(any<JSONObject>()))
-            .thenReturn(firstNote)
-            .thenThrow(ParseException("bad date", 0))
-
         val exception = assertThrows(Importer.ImportException::class.java) {
-            importer.dispatchFileImport("json", """{"activeNotes":[{"content":"a"},{"content":"b"}]}""")
+            importer.dispatchFileImport(
+                "json",
+                """{"activeNotes":[{"content":"a"},{"content":"b","creationDate":"not-a-date"}]}"""
+            )
         }
 
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
-        verify(notesRepository, never()).saveImportedNote(any())
+        verifyNoInteractions(notesRepository)
         verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithTrashedNotesBeforeActiveNotesSucceeds() {
+        val trashed = noteWithTags()
+        val active = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(trashed, active)
+
+        val count = importer.dispatchFileImport(
+            "json",
+            """{"trashedNotes":[{"content":"trash"}],"activeNotes":[{"content":"keep"}]}"""
+        )
+
+        assertEquals(2, count)
+        verify(trashed).isDeleted = true
+        verify(active, never()).isDeleted = any()
+        verify(notesRepository).saveImportedNote(trashed)
+        verify(notesRepository).saveImportedNote(active)
+    }
+
+    @Test
+    fun jsonImportIgnoresUnknownRootAndNoteKeys() {
+        val active = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(active)
+
+        val count = importer.dispatchFileImport(
+            "json",
+            """{"version":2,"meta":{"nested":[1,true,null]},"activeNotes":[{"content":"a","extra":{"k":"v"}}]}"""
+        )
+
+        assertEquals(1, count)
+        verify(notesRepository).saveImportedNote(active)
+    }
+
+    @Test
+    fun jsonImportWithEmptyArraysReturnsZero() {
+        val count = importer.dispatchFileImport("json", """{"activeNotes":[],"trashedNotes":[]}""")
+
+        assertEquals(0, count)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithNonObjectArrayEntryAbortsBeforeAnySave() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"activeNotes":[{"content":"a"},"not-an-object"]}""")
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithInvalidLastModifiedOrTagsAbortsBeforeAnySave() {
+        val badLastModified = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(
+                "json",
+                """{"activeNotes":[{"content":"a"},{"content":"b","lastModified":"bad-date"}]}"""
+            )
+        }
+        assertEquals(Importer.FailureReason.ParseError, badLastModified.reason)
+
+        val badTags = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(
+                "json",
+                """{"activeNotes":[{"content":"a"},{"content":"b","tags":"not-an-array"}]}"""
+            )
+        }
+        assertEquals(Importer.FailureReason.ParseError, badTags.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
+    fun truncatedJsonThrowsParseErrorAndFallsBackForPlainTextProvider() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"activeNotes":[{"content":"a"}""")
+        }
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+
+        val note = noteWithTags()
+        whenever(notesRepository.noteForImport("""{"activeNotes":[""" + "\n")).thenReturn(note)
+        assertEquals(1, importFile("notes.json", "text/plain", """{"activeNotes":["""))
+        verify(notesRepository).saveImportedNote(note)
+    }
+
+    @Test
+    fun jsonImportMapsSecondPassOpenFailureToFileError() {
+        var opens = 0
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.importJsonStream {
+                if (++opens == 1) {
+                    StringReader("""{"activeNotes":[{"content":"a"}]}""")
+                } else {
+                    throw IOException("cannot reopen stream")
+                }
+            }
+        }
+
+        assertEquals(Importer.FailureReason.FileError, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
     }
 
     @Test
@@ -287,18 +395,19 @@ class ImporterTest {
         val uri = mock<Uri>()
         val active = noteWithTags()
         val trashed = noteWithTags()
+        val json = """{"activeNotes":[{"content":"a"}],"trashedNotes":[{"content":"b"}]}"""
         whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(active, trashed)
 
         Mockito.mockStatic(FileUtils::class.java).use { fileUtils ->
             Mockito.mockStatic(AnalyticsTracker::class.java).use {
                 fileUtils.`when`<String?> { FileUtils.getFileExtension(context, uri) }.thenReturn("JSON")
-                fileUtils.`when`<String> { FileUtils.readFile(context, uri) }.thenReturn(
-                    """{"activeNotes":[{"content":"a"}],"trashedNotes":[{"content":"b"}]}"""
-                )
+                fileUtils.`when`<BufferedReader> { FileUtils.openReader(context, uri) }
+                    .thenAnswer { BufferedReader(StringReader(json)) }
 
                 val count = Importer.fromUri(context, uri, notesRepository, tagsRepository)
 
                 assertEquals(2, count)
+                fileUtils.verify({ FileUtils.readFile(context, uri) }, never())
             }
         }
     }
@@ -349,7 +458,7 @@ class ImporterTest {
         val resolver = mock<ContentResolver> {
             on { query(eq(uri), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()) } doReturn cursor
             on { getType(uri) } doReturn mimeType
-            on { openInputStream(uri) } doReturn content.byteInputStream()
+            on { openInputStream(uri) } doAnswer { content.byteInputStream() }
         }
         val context = mock<Context> { on { contentResolver } doReturn resolver }
         val mimeTypes = mock<MimeTypeMap> {

@@ -218,6 +218,7 @@ class NoteEditorFragment :
 
     // Where the user was typing before this editor took over, until its note is shown.
     private var mTypingState: NoteEditorTypingState? = null
+    private var mRestoreTagInputFocus = false
     private var mIsMarkdownEnabled = false
     private var mIsPreviewEnabled = false
     private var mActionMode: ActionMode? = null
@@ -689,6 +690,7 @@ class NoteEditorFragment :
         if (savedInstanceState != null) {
             mTypingState = NoteEditorTypingState.from(savedInstanceState)
             mKeyboardState = NoteEditorKeyboardState(mTypingState?.isKeyboardDismissed == true)
+            mRestoreTagInputFocus = savedInstanceState.getBoolean(STATE_TAG_INPUT_HAS_FOCUS, false)
         } else {
             takeOverTyping(arguments?.getString(ARG_ITEM_ID), arguments?.getBundle(ARG_TYPING_STATE))
         }
@@ -711,6 +713,23 @@ class NoteEditorFragment :
         tagInput.setTokenizer(SpaceTokenizer())
         tagInput.setAdapter(mTagAutocompleteAdapter!!)
         tagInput.onFocusChangeListener = this
+        if (mRestoreTagInputFocus) {
+            tagInput.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    v.post {
+                        if (mRestoreTagInputFocus && isAdded) {
+                            mRestoreTagInputFocus = false
+                            if (!v.hasFocus() && activity?.currentFocus !is EditText) {
+                                v.requestFocus()
+                            }
+                        }
+                    }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
+        }
         mTagChips = rootView.findViewById(R.id.tag_chips)
         mTagPadding = rootView.findViewById(R.id.tag_padding)
         mHighlighter = MatchOffsetHighlighter(mMatchHighlighter!!, contentEditText)
@@ -807,7 +826,9 @@ class NoteEditorFragment :
                 AppLog.add(Type.ACTION, "Opened from list (NoteEditorFragment)")
             }
 
-            loadNote(key)
+            if (key != null) {
+                loadNote(key)
+            }
         } else if (DisplayUtils.isTwoPane(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)
@@ -1473,6 +1494,7 @@ class NoteEditorFragment :
         outState.putBoolean(STATE_HISTORY_PREVIEW_ACTIVE, mIsHistoryPreviewActive)
         outState.putBoolean(STATE_REMOTE_UPDATE_DURING_HISTORY, mHasRemoteUpdateDuringHistory)
         outState.putString(STATE_SHARE_SHEET_NOTE_KEY, mShareSheetNoteKey)
+        outState.putBoolean(STATE_TAG_INPUT_HAS_FOCUS, mTagInput?.hasFocus() == true || mRestoreTagInputFocus)
     }
 
     // DODROID-884: the EditText no longer saves its cursor and focus itself.
@@ -1543,11 +1565,36 @@ class NoteEditorFragment :
 
         val contentEditText = mContentEditText!!
         // The user may have gone on to another field while the note loaded.
-        val takesFocus = typingState.hasFocus && requireActivity().currentFocus !is EditText &&
-            contentEditText.requestFocus()
+        val wantsFocus = typingState.hasFocus && requireActivity().currentFocus !is EditText
+        val (start, end) = typingState.selectionIn(contentEditText.text.toString())
+        if (wantsFocus && !contentEditText.isAttachedToWindow) {
+            contentEditText.setSelection(start, end)
+            // Under ViewPager2, FragmentStateAdapter attaches the fragment's view after onCreateView,
+            // so defer requestFocus() until the EditText is attached to the window.
+            contentEditText.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.removeOnAttachStateChangeListener(this)
+                    v.post {
+                        if (!isAdded || activity?.currentFocus is EditText) {
+                            return@post
+                        }
+                        val tookFocus = contentEditText.requestFocus()
+                        val length = contentEditText.length()
+                        contentEditText.setSelection(start.coerceIn(0, length), end.coerceIn(0, length))
+                        if (tookFocus && isResumed && mKeyboardState.shouldShowKeyboardOnResume(true)) {
+                            showSoftKeyboard()
+                        }
+                    }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
+            return
+        }
+
+        val takesFocus = wantsFocus && contentEditText.requestFocus()
 
         // After the focus, which can move the cursor.
-        val (start, end) = typingState.selectionIn(contentEditText.text.toString())
         contentEditText.setSelection(start, end)
 
         // An editor that isn't resumed yet does this in onResume().
@@ -2047,11 +2094,13 @@ class NoteEditorFragment :
                 // Get markdown fragment and update content only when preview is visible
                 val noteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
                 mNoteMarkdownFragment = noteMarkdownFragment
-                if (hostActivity.isPreviewTabSelected()) {
-                    mIsMarkdownDirty = false
-                    noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
-                } else {
-                    noteMarkdownFragment.markPreviewDirty()
+                if (noteMarkdownFragment != null) {
+                    if (hostActivity.isPreviewTabSelected()) {
+                        mIsMarkdownDirty = false
+                        noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
+                    } else {
+                        noteMarkdownFragment.markPreviewDirty()
+                    }
                 }
             }
         } else if (hostActivity is NotesActivity) {
@@ -4203,14 +4252,15 @@ class NoteEditorFragment :
                 mNoteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
                 hostActivity.showTabs()
             }
+            val noteMarkdownFragment = mNoteMarkdownFragment
             if (hostActivity.isPreviewTabSelected()) {
                 // Load markdown in the sibling NoteMarkdownFragment's WebView.
-                if (mIsMarkdownDirty || mNoteMarkdownFragment!!.needsRefresh()) {
+                if (noteMarkdownFragment != null && (mIsMarkdownDirty || noteMarkdownFragment.needsRefresh())) {
                     mIsMarkdownDirty = false
-                    mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)
+                    noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
                 }
             } else {
-                mNoteMarkdownFragment!!.markPreviewDirty()
+                noteMarkdownFragment?.markPreviewDirty()
             }
         }
     }
@@ -4372,6 +4422,7 @@ class NoteEditorFragment :
         private const val STATE_HISTORY_PREVIEW_ACTIVE = "state_history_preview_active"
         private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"
+        private const val STATE_TAG_INPUT_HAS_FOCUS = "state_tag_input_has_focus"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
         private const val MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO = 480
         private const val MAX_REVISIONS = 30

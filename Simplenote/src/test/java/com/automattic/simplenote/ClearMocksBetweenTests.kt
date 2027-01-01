@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.view.animation.AnimationUtils
 import androidx.appcompat.app.AppCompatDelegate
 import org.mockito.Mockito
 import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
@@ -16,6 +17,11 @@ import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
  * them. Clearing that set before each test prevents AppCompatDelegate.setDefaultNightMode() from recreating an
  * undestroyed Hilt activity from an earlier test under a later test's non-Hilt Application.
  *
+ * AnimationUtils also keeps a ThreadLocal AnimationState with lastReportedTimeMillis that outlives Robolectric's
+ * SystemClock reset between tests. When an earlier test advances the clock by 25+ seconds and a later test starts a
+ * smooth scroll (e.g. ViewPager2 / RecyclerView), a stale lastReportedTimeMillis causes the animation to spin the
+ * looper forward until uptimeMillis catches up to the previous test's timestamp.
+ *
  * The night mode itself is static too. A test that shows a screen under the light or dark setting leaves it on, and
  * the "night" and "notnight" qualifiers of a later test would then have no effect.
  */
@@ -23,7 +29,18 @@ class ClearMocksBetweenTests : TestEnvironmentLifecyclePlugin {
     override fun onSetupApplicationState() {
         Mockito.framework().clearInlineMocks()
         clearAppCompatActivityDelegates()
+        clearAnimationUtilsState()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+    }
+
+    private fun clearAnimationUtilsState() {
+        runCatching {
+            val state = AnimationUtils::class.java
+                .getDeclaredField("sAnimationState")
+                .apply { isAccessible = true }
+                .get(null) as? ThreadLocal<*>
+            state?.remove()
+        }
     }
 
     private fun clearAppCompatActivityDelegates() {

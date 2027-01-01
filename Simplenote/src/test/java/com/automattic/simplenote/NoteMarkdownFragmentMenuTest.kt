@@ -12,6 +12,7 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -21,7 +22,6 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -167,7 +167,7 @@ class NoteMarkdownFragmentMenuTest {
         assertFalse("Checklist is disabled in Preview", previewMenu.findItem(R.id.menu_checklist)!!.isEnabled)
 
         // Switch to Edit tab and verify Checklist becomes enabled at full opacity.
-        activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = 0
+        activity.findViewById<ViewPager2>(R.id.pager).setCurrentItem(0, false)
         val editMenu = createAndPrepareMenu(activity)
         val checklist = editMenu.findItem(R.id.menu_checklist)!!
         assertTrue("Checklist is enabled in Edit", checklist.isEnabled)
@@ -189,7 +189,7 @@ class NoteMarkdownFragmentMenuTest {
         setEditorNote(activity, note)
 
         for (tab in listOf(0, 1)) {
-            activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = tab
+            activity.findViewById<ViewPager2>(R.id.pager).setCurrentItem(tab, false)
             val menu = createAndPrepareMenu(activity)
             assertEquals(activity.getString(R.string.restore), menu.findItem(R.id.menu_trash)!!.title?.toString())
             assertTrue("Delete is visible for trashed note", menu.findItem(R.id.menu_delete)!!.isVisible)
@@ -219,7 +219,7 @@ class NoteMarkdownFragmentMenuTest {
     fun `disabling markdown from preview switches to edit hides tabs and persists preview false`() = runTest {
         val activity = launchEditorActivity(noteId = "note1", markdownEnabled = true, previewEnabled = true)
         ReflectionHelpers.setField(activity, "mNoteEditorStreams", NoteEditorStreams(repository, this))
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
         val tabs = activity.findViewById<TabLayout>(R.id.tabs)
         assertEquals(1, pager.currentItem)
         assertEquals(View.VISIBLE, tabs.visibility)
@@ -229,7 +229,7 @@ class NoteMarkdownFragmentMenuTest {
 
         assertEquals(0, pager.currentItem)
         assertEquals(View.GONE, tabs.visibility)
-        assertFalse(pager.isPagingEnabled)
+        assertFalse(pager.isUserInputEnabled)
         assertFalse(ReflectionHelpers.getField<Boolean>(activity, "isPreviewEnabled"))
         assertEquals(listOf("note1" to false), repository.previewUpdates)
     }
@@ -294,11 +294,17 @@ class NoteMarkdownFragmentMenuTest {
             putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, markdownEnabled)
             putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, previewEnabled)
         }
-        return Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create().get()
+        val activity = Robolectric.buildActivity(NoteEditorActivity::class.java, intent)
+            .create()
+            .start()
+            .visible()
+            .get()
+        shadowOf(Looper.getMainLooper()).idle()
+        return activity
     }
 
     private fun editorFragment(activity: NoteEditorActivity): NoteEditorFragment =
-        ReflectionHelpers.getField(activity, "mNoteEditorFragment")
+        activity.supportFragmentManager.findFragmentByTag("f0") as NoteEditorFragment
 
     private fun setEditorNote(activity: NoteEditorActivity, note: Note) {
         ReflectionHelpers.setField(activity, "mNote", note)

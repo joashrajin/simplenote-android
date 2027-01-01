@@ -12,6 +12,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
@@ -21,7 +22,6 @@ import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
@@ -521,11 +521,14 @@ class NoteEditorActivityNoteOpenTwiceTest {
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
 
     private fun previewHtml(controller: ActivityController<NoteEditorActivity>): String {
-        val webView = ReflectionHelpers.getField<WebView>(controller.get().getNoteMarkdownFragment(), "mMarkdown")
+        val webView = ReflectionHelpers.getField<WebView>(
+            requireNotNull(controller.get().getNoteMarkdownFragment()),
+            "mMarkdown"
+        )
         return shadowOf(webView).lastLoadDataWithBaseURL?.data.orEmpty()
     }
 
-    private fun pager(controller: ActivityController<NoteEditorActivity>): NoteEditorViewPager =
+    private fun pager(controller: ActivityController<NoteEditorActivity>): ViewPager2 =
         controller.get().findViewById(R.id.pager)
 
     private fun tabs(controller: ActivityController<NoteEditorActivity>): TabLayout =

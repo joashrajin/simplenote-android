@@ -21,7 +21,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
-import androidx.viewpager.widget.ViewPager
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
@@ -897,7 +897,7 @@ class KeepsTypingAfterRotationTest {
     }
 
     private fun selectPreview(editor: ActivityController<NoteEditorActivity>) {
-        editor.get().findViewById<ViewPager>(R.id.pager).currentItem = 1
+        editor.get().findViewById<ViewPager2>(R.id.pager).currentItem = 1
         RobolectricTestSync.settle(Duration.ofSeconds(1))
         assertTrue(editor.get().isEditorBehindPreview())
     }

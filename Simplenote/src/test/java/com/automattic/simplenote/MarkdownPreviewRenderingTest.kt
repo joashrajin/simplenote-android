@@ -14,6 +14,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
@@ -26,7 +27,6 @@ import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.widgets.CheckableSpan
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.internal.GeneratedComponentManager
@@ -112,8 +112,8 @@ class MarkdownPreviewRenderingTest {
         assertEquals(0, countingWebView.loadCount.get())
 
         // Switch to Preview tab -> renders latest content once.
-        val viewPager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
-        viewPager.currentItem = 1
+        val viewPager = activity.findViewById<ViewPager2>(R.id.pager)
+        viewPager.setCurrentItem(1, false)
         idleMain()
 
         assertEquals(1, countingEditText.previewReadCount.get())
@@ -136,21 +136,21 @@ class MarkdownPreviewRenderingTest {
 
         installCountingEditText(editorFragment, "# Unchanged Heading")
         val countingWebView = installCountingWebView(markdownFragment)
-        val viewPager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val viewPager = activity.findViewById<ViewPager2>(R.id.pager)
 
         // Switch Edit -> Preview -> Edit -> Preview -> Edit -> Preview without editing.
-        viewPager.currentItem = 1
+        viewPager.setCurrentItem(1, false)
         idleMain()
         assertEquals(1, dispatchCount.get())
         assertEquals(1, countingWebView.loadCount.get())
 
-        viewPager.currentItem = 0
+        viewPager.setCurrentItem(0, false)
         idleMain()
-        viewPager.currentItem = 1
+        viewPager.setCurrentItem(1, false)
         idleMain()
-        viewPager.currentItem = 0
+        viewPager.setCurrentItem(0, false)
         idleMain()
-        viewPager.currentItem = 1
+        viewPager.setCurrentItem(1, false)
         idleMain()
 
         assertEquals(1, dispatchCount.get())
@@ -415,7 +415,7 @@ class MarkdownPreviewRenderingTest {
 
     // A save that lands after a tab switch marks the preview stale too, which would hide a missing mark.
     private fun forgetOtherStaleMarks(activity: NoteEditorActivity, editor: NoteEditorFragment) {
-        ReflectionHelpers.setField(activity.getNoteMarkdownFragment(), "mIsPreviewDirty", false)
+        ReflectionHelpers.setField(requireNotNull(activity.getNoteMarkdownFragment()), "mIsPreviewDirty", false)
         ReflectionHelpers.setField(editor, "mIsMarkdownDirty", false)
     }
 
@@ -432,7 +432,7 @@ class MarkdownPreviewRenderingTest {
         val controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         controllers.add(controller)
         val activity = controller.get()
-        val editor = ReflectionHelpers.getField<NoteEditorFragment>(activity, "mNoteEditorFragment")
+        val editor = activity.supportFragmentManager.findFragmentByTag("f0") as NoteEditorFragment
         waitUntil("the editor shows the note") {
             ReflectionHelpers.getField<Note?>(editor, "mNote") != null &&
                 !ReflectionHelpers.getField<Boolean>(editor, "mIsLoadingNote")
@@ -441,12 +441,12 @@ class MarkdownPreviewRenderingTest {
     }
 
     private fun selectTab(activity: NoteEditorActivity, position: Int) {
-        activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = position
+        activity.findViewById<ViewPager2>(R.id.pager).setCurrentItem(position, false)
         idleMain()
     }
 
     private fun previewHtml(activity: NoteEditorActivity): String {
-        val preview = activity.getNoteMarkdownFragment().requireView().findViewById<WebView>(R.id.markdown)
+        val preview = requireNotNull(activity.getNoteMarkdownFragment()).requireView().findViewById<WebView>(R.id.markdown)
         return shadowOf(preview).lastLoadDataWithBaseURL?.data ?: ""
     }
 
@@ -485,8 +485,8 @@ class MarkdownPreviewRenderingTest {
         }
         ReflectionHelpers.setField(activity, "mNote", note)
 
-        val editorFragment = ReflectionHelpers.getField<NoteEditorFragment>(activity, "mNoteEditorFragment")
-        val markdownFragment = activity.getNoteMarkdownFragment()
+        val editorFragment = activity.supportFragmentManager.findFragmentByTag("f0") as NoteEditorFragment
+        val markdownFragment = requireNotNull(activity.getNoteMarkdownFragment())
         editorFragment.markdownDispatcher = markdownDispatcher
         markdownFragment.markdownDispatcher = markdownDispatcher
 

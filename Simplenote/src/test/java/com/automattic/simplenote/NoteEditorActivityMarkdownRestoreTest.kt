@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.widgets.NoteEditorViewPager
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -36,7 +36,7 @@ class NoteEditorActivityMarkdownRestoreTest {
         val restored = restoreAfterToggle(launchedWithMarkdown = true, toggledTo = false)
 
         assertEquals(View.GONE, restored.findViewById<TabLayout>(R.id.tabs).visibility)
-        assertFalse(restored.findViewById<NoteEditorViewPager>(R.id.pager).isPagingEnabled)
+        assertFalse(restored.findViewById<ViewPager2>(R.id.pager).isUserInputEnabled)
     }
 
     @Test
@@ -44,7 +44,7 @@ class NoteEditorActivityMarkdownRestoreTest {
         val restored = restoreAfterToggle(launchedWithMarkdown = false, toggledTo = true)
 
         assertEquals(View.VISIBLE, restored.findViewById<TabLayout>(R.id.tabs).visibility)
-        assertTrue(restored.findViewById<NoteEditorViewPager>(R.id.pager).isPagingEnabled)
+        assertTrue(restored.findViewById<ViewPager2>(R.id.pager).isUserInputEnabled)
     }
 
     private fun restoreAfterToggle(launchedWithMarkdown: Boolean, toggledTo: Boolean): NoteEditorActivity {

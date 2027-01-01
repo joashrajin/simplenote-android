@@ -66,6 +66,17 @@ class SignupViewModelTest {
         assertEquals(SignupUiState.Waiting, viewModel.signupUiState.value)
     }
 
+    @Test
+    fun buildCallbackTrimsSurroundingWhitespaceBeforeReportingSuccess() {
+        val viewModel = SignupViewModel()
+        val body: ResponseBody = mock()
+
+        viewModel.buildCallback("  $EMAIL  ").onResponse(mock<Call>(), response(body))
+
+        verify(body).close()
+        assertEquals(SignupUiState.Success(EMAIL), viewModel.signupUiState.value)
+    }
+
     private fun response(body: ResponseBody, code: Int = 200): Response = Response.Builder()
         .request(Request.Builder().url("https://app.simplenote.com/account/request-signup").build())
         .protocol(Protocol.HTTP_1_1)

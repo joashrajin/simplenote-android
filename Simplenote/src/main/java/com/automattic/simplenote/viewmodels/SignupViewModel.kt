@@ -26,9 +26,10 @@ class SignupViewModel : ViewModel() {
     var isResending = false
 
     fun signup(email: String, request: Request) {
+        val normalizedEmail = email.trim()
         AccountNetworkUtils.createClient()
             .newCall(request)
-            .enqueue(buildCallback(email))
+            .enqueue(buildCallback(normalizedEmail))
     }
 
     fun resetState() {
@@ -37,6 +38,7 @@ class SignupViewModel : ViewModel() {
 
     @VisibleForTesting
     internal fun buildCallback(email: String): Callback {
+        val normalizedEmail = email.trim()
         return object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: ${e.message}")
@@ -47,7 +49,7 @@ class SignupViewModel : ViewModel() {
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (it.isSuccessful) {
-                        _signupUiState.postValue(SignupUiState.Success(email))
+                        _signupUiState.postValue(SignupUiState.Success(normalizedEmail))
                     } else {
                         AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: HTTP ${it.code}")
                         _signupUiState.postValue(SignupUiState.Error)

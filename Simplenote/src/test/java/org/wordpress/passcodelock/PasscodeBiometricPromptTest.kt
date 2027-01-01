@@ -4,13 +4,18 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.view.View
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.biometric.BiometricPrompt
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.PasscodeScreenTags
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +23,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
@@ -25,10 +31,15 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [30])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PasscodeBiometricPromptApi30Test {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var appLock: DefaultAppLock
     private lateinit var fakeGateway: FakeBiometricGateway
@@ -74,9 +85,9 @@ class PasscodeBiometricPromptApi30Test {
         val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
         val activity = controller.get()
 
-        val biometricButton = activity.findViewById<View>(R.id.image_fingerprint)
-        assertEquals(View.VISIBLE, biometricButton.visibility)
-        assertTrue(biometricButton.isClickable)
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
         assertEquals(1, fakeGateway.promptCount)
         assertEquals(Authenticators.BIOMETRIC_STRONG, fakeGateway.lastPromptInfo?.allowedAuthenticators)
         assertEquals(
@@ -90,7 +101,7 @@ class PasscodeBiometricPromptApi30Test {
         assertEquals(1, fakeGateway.promptCount)
 
         // Tapping the biometric icon explicitly re-triggers BiometricPrompt.
-        biometricButton.performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON).performClick()
         assertEquals(2, fakeGateway.promptCount)
 
         // Succeeding marks the lock as unlocked and finishes RESULT_OK.
@@ -102,62 +113,75 @@ class PasscodeBiometricPromptApi30Test {
         val hostActivity = Robolectric.buildActivity(Activity::class.java).create().get()
         appLock.onActivityResumed(hostActivity)
         assertNull(shadowOf(application).nextStartedActivity)
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun afterAPinUnlockThePromptWaitsForTheFingerprintButton() {
         choosePin()
 
-        val activity = openUnlockScreen()
+        val controller = openUnlockScreenController()
         assertEquals(0, fakeGateway.promptCount)
 
-        activity.findViewById<View>(R.id.image_fingerprint).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON).performClick()
         assertEquals(1, fakeGateway.promptCount)
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun cancellingThePromptThenUsingThePinAlsoChoosesThePin() {
-        val activity = openUnlockScreen()
+        val controller = openUnlockScreenController()
         closePrompt(BiometricPrompt.ERROR_USER_CANCELED)
-        typePin(activity, PIN)
+        typePin(PIN)
+        controller.pause().stop().destroy()
         fakeGateway.reset()
 
-        openUnlockScreen()
+        val nextController = openUnlockScreenController()
 
         assertEquals(0, fakeGateway.promptCount)
+        nextController.pause().stop().destroy()
     }
 
     @Test
     fun aPinUnlockWithoutAPromptKeepsTheEarlierChoice() {
         choosePin()
 
-        typePin(openUnlockScreen(), PIN)
-        openUnlockScreen()
+        val first = openUnlockScreenController()
+        typePin(PIN)
+        first.pause().stop().destroy()
 
+        val second = openUnlockScreenController()
         assertEquals(0, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
     fun afterAFingerprintUnlockThePromptOpensByItselfAgain() {
         choosePin()
-        openUnlockScreen().findViewById<View>(R.id.image_fingerprint).performClick()
+        val first = openUnlockScreenController()
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON).performClick()
         fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
+        first.pause().stop().destroy()
         fakeGateway.reset()
 
-        openUnlockScreen()
+        val second = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
     fun aPinUsedWhileFingerprintUnlockWasOffDoesNotStopThePrompt() {
         assertTrue(appLock.disableFingerprint())
-        typePin(openUnlockScreen(), PIN)
+        val first = openUnlockScreenController()
+        typePin(PIN)
+        first.pause().stop().destroy()
         assertTrue(appLock.enableFingerprint())
 
-        openUnlockScreen()
+        val second = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
@@ -166,42 +190,51 @@ class PasscodeBiometricPromptApi30Test {
         assertTrue(appLock.disableFingerprint())
         assertTrue(appLock.enableFingerprint())
 
-        openUnlockScreen()
+        val controller = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun aPinUsedWhileNoFingerprintCouldBeReadDoesNotStopThePrompt() {
         AbstractPasscodeKeyboardActivity.biometricGatewayOverride = FakeBiometricGateway(available = false)
-        typePin(openUnlockScreen(), PIN)
+        val first = openUnlockScreenController()
+        typePin(PIN)
+        first.pause().stop().destroy()
         AbstractPasscodeKeyboardActivity.biometricGatewayOverride = fakeGateway
 
-        openUnlockScreen()
+        val second = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
     fun aPinUsedAfterALockoutDoesNotStopThePrompt() {
-        val activity = openUnlockScreen()
+        val first = openUnlockScreenController()
         closePrompt(BiometricPrompt.ERROR_LOCKOUT)
-        typePin(activity, PIN)
+        typePin(PIN)
+        first.pause().stop().destroy()
         fakeGateway.reset()
 
-        openUnlockScreen()
+        val second = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
     fun aWrongPinDoesNotStopThePromptOpeningByItself() {
-        typePin(openUnlockScreen(), "4321")
+        val first = openUnlockScreenController()
+        typePin("4321")
+        first.pause().stop().destroy()
         fakeGateway.reset()
 
-        openUnlockScreen()
+        val second = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        second.pause().stop().destroy()
     }
 
     @Test
@@ -211,36 +244,37 @@ class PasscodeBiometricPromptApi30Test {
         appLock.setPassword(PIN)
         fakeGateway.reset()
 
-        openUnlockScreen()
+        val controller = openUnlockScreenController()
 
         assertEquals(1, fakeGateway.promptCount)
+        controller.pause().stop().destroy()
     }
 
     private fun choosePin() {
-        val activity = openUnlockScreen()
+        val controller = openUnlockScreenController()
         closePrompt(BiometricPrompt.ERROR_NEGATIVE_BUTTON)
-        typePin(activity, PIN)
+        typePin(PIN)
+        controller.pause().stop().destroy()
         fakeGateway.reset()
     }
 
     private fun closePrompt(errorCode: Int) = fakeGateway.lastCallback!!.onAuthenticationError(errorCode, "Closed")
 
-    private fun openUnlockScreen(): PasscodeUnlockActivity =
-        Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+    private fun openUnlockScreenController() =
+        Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
 
-    private fun typePin(activity: Activity, pin: String) {
-        val buttons = listOf(
-            R.id.button0, R.id.button1, R.id.button2, R.id.button3, R.id.button4,
-            R.id.button5, R.id.button6, R.id.button7, R.id.button8, R.id.button9,
-        )
-        pin.forEach { activity.findViewById<View>(buttons[it.digitToInt()]).performClick() }
+    private fun typePin(pin: String) {
+        pin.forEach { digit ->
+            composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit.toString())).performClick()
+        }
     }
 
     @Test
     fun disablePasscodeActivityPromptsBiometricAndDisablesLockOnSuccess() {
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
             .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.DISABLE_PASSLOCK)
-        val activity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup().get()
+        val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
+        val activity = controller.get()
 
         assertEquals(1, fakeGateway.promptCount)
         fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
@@ -248,11 +282,13 @@ class PasscodeBiometricPromptApi30Test {
         assertFalse(appLock.isPasswordLocked())
         assertTrue(activity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun backPressOnUnlockActivityForcesLockAndGoesHome() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val activity = controller.get()
         appLock.unlockWithBiometric()
 
         activity.onBackPressedDispatcher.onBackPressed()
@@ -267,23 +303,23 @@ class PasscodeBiometricPromptApi30Test {
         val hostActivity = Robolectric.buildActivity(Activity::class.java).create().get()
         appLock.onActivityResumed(hostActivity)
         assertNotNull(shadowOf(application).nextStartedActivity)
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun fingerprintDisabledDoesNotPromptAndHidesFingerprintIconAndPinUnlocks() {
         assertTrue(appLock.disableFingerprint())
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val activity = controller.get()
 
         assertEquals(0, fakeGateway.promptCount)
-        assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.image_fingerprint).visibility)
+        composeRule.onNodeWithTag(PasscodeScreenTags.BIOMETRIC_BUTTON).assertDoesNotExist()
 
-        activity.findViewById<View>(R.id.button1).performClick()
-        activity.findViewById<View>(R.id.button2).performClick()
-        activity.findViewById<View>(R.id.button3).performClick()
-        activity.findViewById<View>(R.id.button4).performClick()
+        typePin(PIN)
 
         assertTrue(activity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+        controller.pause().stop().destroy()
     }
 
     private companion object {
@@ -293,7 +329,11 @@ class PasscodeBiometricPromptApi30Test {
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [29])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PasscodeBiometricPromptApi29Test {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var appLock: DefaultAppLock
     private lateinit var fakeGateway: FakeBiometricGateway
@@ -322,7 +362,8 @@ class PasscodeBiometricPromptApi29Test {
 
     @Test
     fun api29PromptUsesBiometricStrongOnlyWithUsePinNegativeButtonAndPinFallbackWorks() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val activity = controller.get()
 
         assertEquals(1, fakeGateway.promptCount)
         assertEquals(Authenticators.BIOMETRIC_STRONG, fakeGateway.lastPromptInfo?.allowedAuthenticators)
@@ -335,13 +376,13 @@ class PasscodeBiometricPromptApi29Test {
         fakeGateway.lastCallback!!.onAuthenticationError(BiometricPrompt.ERROR_NEGATIVE_BUTTON, "Use PIN")
         assertFalse(activity.isFinishing)
 
-        activity.findViewById<View>(R.id.button1).performClick()
-        activity.findViewById<View>(R.id.button2).performClick()
-        activity.findViewById<View>(R.id.button3).performClick()
-        activity.findViewById<View>(R.id.button4).performClick()
+        PIN.forEach { digit ->
+            composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit.toString())).performClick()
+        }
 
         assertTrue(activity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+        controller.pause().stop().destroy()
     }
 
     private companion object {

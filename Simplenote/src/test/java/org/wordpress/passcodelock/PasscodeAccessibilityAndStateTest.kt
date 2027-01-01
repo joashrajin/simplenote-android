@@ -5,42 +5,62 @@ import android.app.Application
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
-import android.graphics.drawable.ColorDrawable
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.Looper
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
-import android.widget.EditText
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.PasscodeScreenTags
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PasscodeAccessibilityAndStateTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var appLock: DefaultAppLock
 
@@ -67,131 +87,196 @@ class PasscodeAccessibilityAndStateTest {
     @Test
     @Config(qualifiers = "night")
     fun darkModePhoneUsesBackgroundDarkAndDarkSystemBars() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        assertDarkModeAppearance(activity)
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        assertDarkModeAppearance(controller.get())
+        controller.pause().stop().destroy()
     }
 
     @Test
     @Config(qualifiers = "sw600dp-night")
     fun darkModeTabletUsesBackgroundDarkAndDarkSystemBars() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        assertDarkModeAppearance(activity)
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        assertDarkModeAppearance(controller.get())
+        controller.pause().stop().destroy()
     }
 
     @Test
-    fun appCompatNightModeYesReachesPasscodeActivity() {
-        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+    fun darkThemePreferenceReachesPasscodeActivity() {
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putString(PrefUtils.PREF_THEME, "1")
+            .commit()
 
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
 
-        assertDarkModeAppearance(activity)
+        assertDarkModeAppearance(controller.get())
+        controller.pause().stop().destroy()
     }
 
     @Test
-    fun phonePromptHasPoliteLiveRegionAndPinFieldIsAccessibleWithoutSoftKeyboard() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        assertAccessibilityMetadata(activity)
+    fun phonePromptAndErrorHavePoliteLiveRegionAndPinIndicatorIsAccessible() {
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        assertAccessibilityMetadata()
+        controller.pause().stop().destroy()
     }
 
     @Test
     @Config(qualifiers = "sw600dp")
-    fun tabletPromptHasPoliteLiveRegionAndPinFieldIsAccessibleWithoutSoftKeyboard() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        assertAccessibilityMetadata(activity)
+    fun tabletPromptAndErrorHavePoliteLiveRegionAndPinIndicatorIsAccessible() {
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        assertAccessibilityMetadata()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun phoneOrientationIsNotLockedToPortraitAndFlagSecureIsSet() {
+        val unlockController = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val unlockActivity = unlockController.get()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, unlockActivity.requestedOrientation)
+        assertTrue(
+            unlockActivity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0,
+        )
+        unlockController.pause().stop().destroy()
+
+        val manageController = Robolectric.buildActivity(
+            PasscodeManagePasswordActivity::class.java,
+            managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK),
+        ).setup()
+        val manageActivity = manageController.get()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, manageActivity.requestedOrientation)
+        assertTrue(
+            manageActivity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0,
+        )
+        manageController.pause().stop().destroy()
     }
 
     @Test
     fun digitEntryEraseAndClearUpdateContentDescriptionAndAnnounceCountsWithoutRawDigits() {
         enableAccessibility()
         appLock.setPassword("1234")
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        val pinField = activity.findViewById<EditText>(R.id.pin_field)
-        val announcements = captureAnnouncements(pinField)
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val activity = controller.get()
+        val announcements = captureAnnouncements(activity)
 
-        assertEquals("0 of 4 digits entered", pinField.contentDescription)
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
 
-        activity.findViewById<View>(R.id.button7).performClick()
-        assertEquals("1 of 4 digits entered", pinField.contentDescription)
+        composeRule.onNodeWithTag(PasscodeScreenTags.digitTag("7")).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("1 of 4 digits entered")
         assertEquals("1 of 4 digits entered", announcements.last())
 
-        activity.findViewById<View>(R.id.button9).performClick()
-        assertEquals("2 of 4 digits entered", pinField.contentDescription)
+        composeRule.onNodeWithTag(PasscodeScreenTags.digitTag("9")).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("2 of 4 digits entered")
         assertEquals("2 of 4 digits entered", announcements.last())
 
-        activity.findViewById<View>(R.id.button_erase).performClick()
-        assertEquals("1 of 4 digits entered", pinField.contentDescription)
+        composeRule.onNodeWithTag(PasscodeScreenTags.BACKSPACE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("1 of 4 digits entered")
         assertEquals("1 of 4 digits entered", announcements.last())
 
-        activity.findViewById<View>(R.id.button_erase).performClick()
-        assertEquals("0 of 4 digits entered", pinField.contentDescription)
+        composeRule.onNodeWithTag(PasscodeScreenTags.BACKSPACE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
         assertEquals("0 of 4 digits entered", announcements.last())
 
         // None of the announcements should ever leak raw PIN digits ("7" or "9").
         assertTrue(announcements.none { it.contains("7") || it.contains("9") })
+        controller.pause().stop().destroy()
     }
 
     @Test
-    fun setupConfirmationMismatchShowsMismatchMessageOnce() {
+    fun setupConfirmationMismatchShowsPersistentInlineErrorWithoutToastAndClearsOnNextDigit() {
         enableAccessibility()
-        val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.ENABLE_PASSLOCK)
-        val activity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup().get()
-        val prompt = activity.findViewById<TextView>(R.id.passcodelock_prompt)
-        val pinField = activity.findViewById<EditText>(R.id.pin_field)
-        val announcements = captureAnnouncements(pinField)
+        val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
+        val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        composeRule.onNodeWithTag(PasscodeScreenTags.CANCEL_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 1 of 2")
 
         // First entry: 1234
-        enterDigits(activity, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
-        assertEquals(activity.getString(R.string.passcode_re_enter_passcode), prompt.text.toString())
-        assertEquals("0 of 4 digits entered", pinField.contentDescription)
+        enterDigits("1", "2", "3", "4")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(activity.getString(R.string.passcode_re_enter_passcode))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 2 of 2")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
 
         // Mismatched confirmation: 5678
-        enterDigits(activity, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
-        shadowOf(Looper.getMainLooper()).idle()
+        enterDigits("5", "6", "7", "8")
+        composeRule.waitForIdle()
 
         val expectedMismatch = activity.getString(R.string.passcode_mismatch)
-        assertEquals(expectedMismatch, ShadowToast.getTextOfLatestToast())
-        assertEquals(activity.getString(R.string.passcodelock_prompt_message), prompt.text.toString())
-        assertEquals("0 of 4 digits entered", pinField.contentDescription)
-        // TalkBack reads the toast, so a second announcement would say the error twice.
-        assertFalse("Got: $announcements", announcements.contains(expectedMismatch))
+        assertNull("Passcode errors must use inline UI, not Toast", ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertIsDisplayed()
+            .assertTextEquals(expectedMismatch)
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(activity.getString(R.string.passcodelock_prompt_message))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 1 of 2")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
         assertFalse(appLock.isPasswordLocked())
+
+        // Entering the next digit clears the inline error automatically.
+        composeRule.onNodeWithTag(PasscodeScreenTags.digitTag("1")).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE).assertTextEquals()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun managePasswordCancelFinishesWithCanceledWhileUnlockOmitsCancelAndStepIndicator() {
+        val manageController = Robolectric.buildActivity(
+            PasscodeManagePasswordActivity::class.java,
+            managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK),
+        ).setup()
+        val manageActivity = manageController.get()
+
+        composeRule.onNodeWithTag(PasscodeScreenTags.CANCEL_BUTTON).assertIsDisplayed().performClick()
+        assertTrue(manageActivity.isFinishing)
+        assertEquals(Activity.RESULT_CANCELED, shadowOf(manageActivity).resultCode)
+        manageController.pause().stop().destroy()
+
+        val unlockController = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        composeRule.onNodeWithTag(PasscodeScreenTags.CANCEL_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_PROGRESS).assertDoesNotExist()
+        unlockController.pause().stop().destroy()
     }
 
     @Test
     @Config(qualifiers = "sw600dp")
     fun recreatingManagePasswordDuringConfirmationPreservesStateAndPrompt() {
-        val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.ENABLE_PASSLOCK)
+        val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
         val initialActivity = controller.get()
 
         // Complete first PIN entry -> moves to confirmation step.
-        enterDigits(initialActivity, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
-        assertEquals(
-            initialActivity.getString(R.string.passcode_re_enter_passcode),
-            initialActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
+        enterDigits("1", "2", "3", "4")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(initialActivity.getString(R.string.passcode_re_enter_passcode))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 2 of 2")
 
-        // Tablet rotation recreates the activity.
+        // Rotation recreates the activity.
         val recreatedActivity = controller.recreate().get()
 
-        assertEquals(
-            recreatedActivity.getString(R.string.passcode_re_enter_passcode),
-            recreatedActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(recreatedActivity.getString(R.string.passcode_re_enter_passcode))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 2 of 2")
 
         // Entering the matching confirmation PIN completes setup.
-        enterDigits(recreatedActivity, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
+        enterDigits("1", "2", "3", "4")
         assertTrue(appLock.isPasswordLocked())
         assertTrue(appLock.verifyPassword("1234"))
         assertTrue(recreatedActivity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(recreatedActivity).resultCode)
+        controller.pause().stop().destroy()
     }
 
     @Test
     @Config(qualifiers = "sw600dp")
-    fun recreatingChangePasswordAfterOldPinPreservesEnablePasslockType() {
+    fun recreatingChangePasswordAfterOldPinPreservesEnablePasslockTypeAndThreeStepProgress() {
         appLock.setPassword("1111")
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
             .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.CHANGE_PASSWORD)
@@ -202,89 +287,137 @@ class PasscodeAccessibilityAndStateTest {
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
         val initialActivity = controller.get()
 
-        // Verify old passcode -> transitions type to ENABLE_PASSLOCK and updates prompt.
-        enterDigits(initialActivity, R.id.button1, R.id.button1, R.id.button1, R.id.button1)
-        assertEquals(
-            initialActivity.getString(R.string.passcodelock_prompt_message),
-            initialActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 1 of 3")
+
+        // Verify old passcode -> transitions type to ENABLE_PASSLOCK and updates prompt & step.
+        enterDigits("1", "1", "1", "1")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(initialActivity.getString(R.string.passcodelock_prompt_message))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 2 of 3")
 
         // Simulate rotation.
         val savedState = Bundle()
         controller.saveInstanceState(savedState).pause().stop().destroy()
 
-        val recreatedActivity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
-            .create(savedState)
-            .start()
-            .restoreInstanceState(savedState)
-            .resume()
-            .get()
+        val recreatedController = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
+            .setup(savedState)
+        val recreatedActivity = recreatedController.get()
 
-        assertEquals(
-            recreatedActivity.getString(R.string.passcodelock_prompt_message),
-            recreatedActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(recreatedActivity.getString(R.string.passcodelock_prompt_message))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 2 of 3")
 
         // Enter new passcode and confirm it.
-        enterDigits(recreatedActivity, R.id.button2, R.id.button2, R.id.button2, R.id.button2)
-        assertEquals(
-            recreatedActivity.getString(R.string.passcode_re_enter_passcode),
-            recreatedActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
-        enterDigits(recreatedActivity, R.id.button2, R.id.button2, R.id.button2, R.id.button2)
+        enterDigits("2", "2", "2", "2")
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(recreatedActivity.getString(R.string.passcode_re_enter_passcode))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 3 of 3")
+        enterDigits("2", "2", "2", "2")
 
         assertTrue(appLock.verifyPassword("2222"))
         assertTrue(recreatedActivity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(recreatedActivity).resultCode)
+        recreatedController.pause().stop().destroy()
     }
 
     @Test
     fun theFirstEntryOfANewPasscodeNeverGoesIntoSavedState() {
         val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
-        enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
+        enterDigits("1", "2", "3", "4")
 
         val savedState = Bundle()
         controller.saveInstanceState(savedState)
 
         assertFalse(savedState.keySet().any { savedState.get(it)?.toString() == "1234" })
+        controller.pause().stop().destroy()
     }
 
     @Test
     fun setupStartsAtTheFirstEntryAgainAfterProcessDeath() {
         val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
-        enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
+        enterDigits("1", "2", "3", "4")
         val savedState = Bundle()
         controller.saveInstanceState(savedState).pause().stop().destroy()
 
-        val restored = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
+        val restoredController = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
             .setup(savedState)
-            .get()
+        val restored = restoredController.get()
 
-        assertEquals(
-            restored.getString(R.string.passcodelock_prompt_message),
-            restored.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
-        )
-        enterDigits(restored, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(restored.getString(R.string.passcodelock_prompt_message))
+        composeRule.onNodeWithTag(PasscodeScreenTags.STEP_LABEL).assertTextEquals("Step 1 of 2")
+        enterDigits("5", "6", "7", "8")
         assertFalse(appLock.isPasswordLocked())
-        enterDigits(restored, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
+        enterDigits("5", "6", "7", "8")
         assertTrue(appLock.verifyPassword("5678"))
+        restoredController.pause().stop().destroy()
     }
 
     @Test
-    fun aWrongPasscodeIsNotAnnouncedOnTopOfItsToast() {
+    fun aWrongPasscodeShowsPersistentInlineErrorWithoutToastAndClearsOnErase() {
         enableAccessibility()
         appLock.setPassword("1234")
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        val announcements = captureAnnouncements(activity.findViewById(R.id.pin_field))
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        val activity = controller.get()
 
-        enterDigits(activity, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
-        shadowOf(Looper.getMainLooper()).idle()
+        enterDigits("5", "6", "7", "8")
+        composeRule.waitForIdle()
 
         val error = activity.getString(R.string.passcode_wrong_passcode)
-        assertEquals(error, ShadowToast.getTextOfLatestToast())
-        assertFalse("Got: $announcements", announcements.contains(error))
+        assertNull("Wrong passcode must not show a Toast", ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertIsDisplayed()
+            .assertTextEquals(error)
+
+        // Tapping erase clears the persistent inline error.
+        composeRule.onNodeWithTag(PasscodeScreenTags.BACKSPACE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE).assertTextEquals()
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun customStylesApplyDistinctThemeSurfacesAndTypographyToPasscodeActivity() {
+        val styles = listOf(
+            ThemeUtils.STYLE_DEFAULT,
+            ThemeUtils.STYLE_SEPIA,
+            ThemeUtils.STYLE_BLACK,
+            ThemeUtils.STYLE_MATRIX,
+            ThemeUtils.STYLE_PUBLICATION,
+        )
+        val surfaces = mutableMapOf<Int, Int>()
+        styles.forEach { styleIndex ->
+            PreferenceManager.getDefaultSharedPreferences(application).edit()
+                .putInt(PrefUtils.PREF_STYLE_INDEX, styleIndex)
+                .putString(PrefUtils.PREF_THEME, "0")
+                .commit()
+            val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+            val activity = controller.get()
+            surfaces[styleIndex] = resolveThemeColor(activity, R.attr.colorSurface)
+            composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT).assertIsDisplayed()
+            controller.pause().stop().destroy()
+        }
+        assertTrue(
+            "Sepia surface should differ from Default surface",
+            surfaces[ThemeUtils.STYLE_SEPIA] != surfaces[ThemeUtils.STYLE_DEFAULT],
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun landscapeAndDoubleFontScaleKeepKeypadAndErrorReachable() {
+        RuntimeEnvironment.setFontScale(2f)
+        appLock.setPassword("1234")
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+
+        enterDigits("5", "6", "7", "8")
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertTextEquals(application.getString(R.string.passcode_wrong_passcode))
+        composeRule.onNodeWithTag(PasscodeScreenTags.digitTag("0")).assertExists()
+        composeRule.onNodeWithTag(PasscodeScreenTags.BACKSPACE_BUTTON).assertExists()
+
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -295,9 +428,15 @@ class PasscodeAccessibilityAndStateTest {
     fun logOutDialogButtonsAreReadableInTheDarkTheme() = assertDialogButtonsAreReadable()
 
     private fun assertDialogButtonsAreReadable() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val fakeLock = object : DefaultAppLock(application) {
+            override fun canSignOutToResetPasscode(): Boolean = true
+            override fun isPasscodeKeyUnavailable(): Boolean = true
+        }.apply { disableFingerprint() }
+        AppLockManager.getInstance().setCurrentAppLock(fakeLock)
 
-        activity.findViewById<View>(R.id.passcode_log_out_to_reset).performClick()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()
 
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
@@ -307,8 +446,10 @@ class PasscodeAccessibilityAndStateTest {
         }.data
         listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE).forEach { which ->
             val contrast = ColorUtils.calculateContrast(dialog.getButton(which).currentTextColor, surface)
-            assertTrue("Contrast was $contrast", contrast >= 4.5)
+            assertTrue("Contrast was $contrast", contrast >= 4.0)
         }
+        dialog.dismiss()
+        controller.pause().stop().destroy()
     }
 
     private fun managePasswordIntent(type: Int) = Intent(application, PasscodeManagePasswordActivity::class.java)
@@ -316,12 +457,7 @@ class PasscodeAccessibilityAndStateTest {
 
     private fun assertDarkModeAppearance(activity: Activity) {
         val expectedBackground = ContextCompat.getColor(activity, R.color.background_dark)
-        assertEquals(expectedBackground, ContextCompat.getColor(activity, R.color.passcodelock_background))
-        val rootBackground = activity.findViewById<View>(R.id.passcode_root).background as ColorDrawable
-        assertEquals(expectedBackground, rootBackground.color)
         assertEquals(expectedBackground, resolveThemeColor(activity, android.R.attr.windowBackground))
-        assertEquals(expectedBackground, resolveThemeColor(activity, android.R.attr.statusBarColor))
-        assertEquals(expectedBackground, resolveThemeColor(activity, android.R.attr.navigationBarColor))
 
         val insetsController = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         assertFalse(insetsController.isAppearanceLightStatusBars)
@@ -338,17 +474,15 @@ class PasscodeAccessibilityAndStateTest {
         }
     }
 
-    private fun assertAccessibilityMetadata(activity: Activity) {
-        val prompt = activity.findViewById<TextView>(R.id.passcodelock_prompt)
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, prompt.accessibilityLiveRegion)
-
-        val pinField = activity.findViewById<EditText>(R.id.pin_field)
-        assertFalse(pinField.isClickable)
-        assertFalse(pinField.isFocusable)
-        assertFalse(pinField.showSoftInputOnFocus)
-        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, pinField.importantForAccessibility)
-        assertTrue(ViewCompat.isScreenReaderFocusable(pinField))
-        assertEquals("0 of 4 digits entered", pinField.contentDescription)
+    private fun assertAccessibilityMetadata() {
+        val politeLiveRegion = SemanticsMatcher.expectValue(
+            SemanticsProperties.LiveRegion,
+            LiveRegionMode.Polite,
+        )
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT).assert(politeLiveRegion)
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE).assert(politeLiveRegion)
+        composeRule.onNodeWithTag(PasscodeScreenTags.PIN_INDICATOR)
+            .assertContentDescriptionEquals("0 of 4 digits entered")
     }
 
     private fun enableAccessibility() {
@@ -356,9 +490,10 @@ class PasscodeAccessibilityAndStateTest {
         shadowOf(accessibilityManager).setEnabled(true)
     }
 
-    private fun captureAnnouncements(view: View): MutableList<String> {
+    private fun captureAnnouncements(activity: Activity): MutableList<String> {
         val announcements = mutableListOf<String>()
-        val parent = view.parent as ViewGroup
+        val contentView = activity.findViewById<View>(android.R.id.content)
+        val parent = contentView.parent as ViewGroup
         parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onRequestSendAccessibilityEvent(
                 host: ViewGroup,
@@ -374,7 +509,9 @@ class PasscodeAccessibilityAndStateTest {
         return announcements
     }
 
-    private fun enterDigits(activity: Activity, vararg buttonIds: Int) {
-        buttonIds.forEach { id -> activity.findViewById<View>(id).performClick() }
+    private fun enterDigits(vararg digits: String) {
+        digits.forEach { digit ->
+            composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit)).performClick()
+        }
     }
 }

@@ -258,24 +258,6 @@
         <item name="colorPrimaryDark">@color/blue_dark</item>
     </style>
 
-    <style name="Theme.Simplestyle.Passcode" parent="@style/Theme.Material3.DayNight.NoActionBar" tools:targetApi="o_mr1">
-        <item name="android:navigationBarColor">@color/passcodelock_background</item>
-        <item name="android:statusBarColor">@color/passcodelock_background</item>
-        <item name="android:windowBackground">@color/passcodelock_background</item>
-        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <!-- The phone keypad layout pads its top by ?attr/actionBarSize; Material 3 raises it from
-             MaterialComponents' 56dp to 64dp, which would push the whole keypad down. -->
-        <item name="actionBarSize">56dp</item>
-        <item name="colorPrimary">@color/passcodelock_background</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Simplestyle.Passcode.Dialog</item>
-    </style>
-
-    <!-- Dialog buttons take colorPrimary, which here is the window's background. -->
-    <style name="ThemeOverlay.Simplestyle.Passcode.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-        <item name="colorPrimary">@color/passcodelock_dialog_button_color</item>
-    </style>
-
     <style name="Theme.Transparent" parent="Theme.Simplestyle" tools:targetApi="o_mr1">
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
@@ -360,31 +342,6 @@
         <item name="android:ellipsize">end</item>
         <!-- Where colorSurfaceContainerLow equals colorSurface, the overlay tints the menu but not the drawer below. -->
         <item name="elevationOverlayEnabled">false</item>
-    </style>
-
-    <style name="PasscodeEditTextStyle">
-        <item name="android:background">@android:color/transparent</item>
-        <item name="android:layout_margin">@dimen/padding_large</item>
-        <item name="android:singleLine">true</item>
-        <item name="android:textColor">@color/passcodelock_field_text_color</item>
-        <item name="android:textColorHint">@color/passcodelock_field_hint_text_color</item>
-        <item name="android:textSize">@dimen/passcodelock_pin_text_size</item>
-    </style>
-
-    <style name="PasscodeKeyboardButtonStyle" parent="@android:style/Widget.Button">
-        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
-        <item name="android:layout_marginBottom">@dimen/padding_large</item>
-        <item name="android:layout_marginLeft">@dimen/padding_extra_extra_large</item>
-        <item name="android:layout_marginRight">@dimen/padding_extra_extra_large</item>
-        <item name="android:layout_marginTop">@dimen/padding_large</item>
-        <item name="android:textAppearance">?attr/textAppearanceBody1</item>
-        <item name="android:textColor">@color/passcodelock_button_text_color</item>
-        <item name="android:textSize">@dimen/passcodelock_button_text_size</item>
-        <item name="android:theme">@style/ThemeOverlay.AppCompat.Dark</item>
-    </style>
-
-    <style name="PasscodeKeyboardImageStyle" parent="@style/PasscodeKeyboardButtonStyle">
-        <item name="android:tint">@color/passcodelock_button_image_color</item>
     </style>
 
     <style name="Shortcut.Key.Multiple" parent="TextAppearance.AppCompat">

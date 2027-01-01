@@ -2,8 +2,6 @@ package org.wordpress.passcodelock
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.StringRes
 import com.automattic.simplenote.R
@@ -11,6 +9,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     private var keyRecovery = KeyRecovery.NONE
+
+    override val showCancelAction: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,10 +23,6 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
                 }
             },
         )
-
-        findViewById<View>(R.id.passcode_log_out_to_reset).setOnClickListener {
-            confirmLogOutToResetPasscode()
-        }
     }
 
     override fun onResume() {
@@ -45,6 +41,10 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         }
     }
 
+    override fun onLogOutToResetClicked() {
+        confirmLogOutToResetPasscode()
+    }
+
     private fun lockAndGoHome() {
         getAppLock()?.forcePasswordLock()
         val intent = Intent(Intent.ACTION_MAIN).apply {
@@ -54,8 +54,7 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         finish()
     }
 
-    override fun onPinLockInserted() {
-        val passLock = pinCodeField.text.toString()
+    override fun onPinLockInserted(passLock: String) {
         if (getAppLock()?.verifyPassword(passLock) == true) {
             // Without a closed prompt the PIN may have been the only way in, which says nothing about a choice.
             if (isPromptClosedByUser) {
@@ -71,7 +70,7 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     override fun showPasswordError(@StringRes errorMessageRes: Int?) {
         val message = errorMessageRes ?: keyRecovery.messageRes
         if (message != null) {
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            errorMessage = getString(message)
         } else {
             super.showPasswordError(null)
         }
@@ -94,9 +93,8 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         if (recovery == keyRecovery) return
 
         keyRecovery = recovery
-        findViewById<View>(R.id.passcode_log_out_to_reset).visibility =
-            if (recovery == KeyRecovery.LOG_OUT) View.VISIBLE else View.GONE
-        topMessage.setText(recovery.messageRes ?: R.string.passcodelock_prompt_message)
+        showLogOutToReset = recovery == KeyRecovery.LOG_OUT
+        setPromptMessage(recovery.messageRes ?: R.string.passcodelock_prompt_message)
     }
 
     private fun confirmLogOutToResetPasscode() {

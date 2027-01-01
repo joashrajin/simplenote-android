@@ -14,6 +14,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
@@ -144,7 +145,7 @@ class MagicLinkConfirmationFragmentTest {
             assertTrue(Regex("""Resend code \(\d+s\)""").matches(resendButton.text.toString()))
         }
 
-        shadowOf(Looper.getMainLooper()).idleFor(MagicLinkConfirmationFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+        shadowOf(Looper.getMainLooper()).idleFor(ResendCooldownController.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
 
         scenario.onActivity { activity ->
             val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()

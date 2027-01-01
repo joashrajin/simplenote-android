@@ -49,7 +49,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         isDragPreviewScheduled = false
         val content = pendingDragPreviewContent ?: return@Runnable
         pendingDragPreviewContent = null
-        if (!isAdded || dialog?.isShowing == false) {
+        if (!isAdded) {
             hasUnsettledDragPreview = false
             return@Runnable
         }
@@ -237,9 +237,6 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         pendingDragPreviewContent = null
         val hadUnsettled = hasUnsettledDragPreview
         hasUnsettledDragPreview = false
-        if (dialog?.isShowing == false || view?.isAttachedToWindow == false) {
-            return
-        }
         if (pending != null) {
             sendNoteContentUpdate(pending, isDragging = false)
         } else if (hadUnsettled) {
@@ -255,18 +252,6 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     override fun dismissAllowingStateLoss() {
         clearPendingPreviewUpdate()
         super.dismissAllowingStateLoss()
-    }
-
-    private fun flushPendingPreviewForRestore() {
-        previewHandler.removeCallbacks(flushDragPreviewRunnable)
-        isDragPreviewScheduled = false
-        lastDragPreviewDispatchMs = Long.MIN_VALUE
-        val pending = pendingDragPreviewContent
-        pendingDragPreviewContent = null
-        hasUnsettledDragPreview = false
-        if (pending != null) {
-            sendNoteContentUpdate(pending, isDragging = false)
-        }
     }
 
     private fun clearPendingPreviewUpdate() {
@@ -289,7 +274,9 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
             return
         }
 
-        flushPendingPreviewForRestore()
+        // The editor saves the text it holds, so it is sent the shown version whatever reached it before.
+        clearPendingPreviewUpdate()
+        viewModel?.currentPreviewContent()?.let(::sendNoteContentUpdate)
         HapticFeedbackUtils.performConfirm(view)
         viewModel?.markButtonTapped()
         sendAction(ACTION_RESTORE)

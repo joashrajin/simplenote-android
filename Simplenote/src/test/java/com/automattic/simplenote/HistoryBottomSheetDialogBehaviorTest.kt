@@ -342,7 +342,10 @@ class HistoryBottomSheetDialogBehaviorTest {
 
         // Fast drag without lifting finger leaves the final revision queued in the throttle window.
         robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
-        assertFalse("final version should still be pending before release/throttle", events.contains("content:Version 0"))
+        assertFalse(
+            "final version should still be pending before release/throttle",
+            events.contains("content:Version 0"),
+        )
 
         robot.tapRestoreImmediately()
         shadowOf(Looper.getMainLooper()).idle()
@@ -351,6 +354,34 @@ class HistoryBottomSheetDialogBehaviorTest {
         val restoreIndex = events.indexOfLast { it == "action:${HistoryBottomSheetDialog.ACTION_RESTORE}" }
         assertTrue("expected pending content flush before ACTION_RESTORE, got $events", flushIndex >= 0)
         assertTrue("expected flush before restore, got $events", flushIndex < restoreIndex)
+    }
+
+    @Test
+    fun aPreviewWaitingWhenTheHostStopsReachesTheEditorWhenItStartsAgain() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 24))
+        updatedContents.clear()
+        robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
+        assertFalse(updatedContents.contains("Version 0"))
+
+        controller.pause().stop()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        controller.restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("Version 0", updatedContents.last())
+    }
+
+    @Test
+    fun restoreSendsTheShownVersionAgainBeforeTheRestoreAction() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.moveTo(1)
+        updatedContents.clear()
+        actions.clear()
+
+        robot.tapRestore()
+
+        assertEquals(listOf("Version 1"), updatedContents)
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_RESTORE), actions)
     }
 
     @Test

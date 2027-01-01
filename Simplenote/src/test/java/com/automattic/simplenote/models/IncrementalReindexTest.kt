@@ -2,6 +2,7 @@ package com.automattic.simplenote.models
 
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOutOfMemoryException
 import androidx.test.core.app.ApplicationProvider
 import com.simperium.android.IncrementalPersistentStore
 import com.simperium.android.PersistentStore
@@ -19,6 +20,8 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
@@ -40,6 +43,7 @@ class IncrementalReindexTest {
     }
     private var fingerprint = "installed once"
     private var now = 1_000_000_000L
+    private var unreadable: String? = null
     private lateinit var schema: Note.Schema
     private lateinit var store: StorageProvider.BucketStore<Note>
     private lateinit var bucket: Bucket<Note>
@@ -201,6 +205,40 @@ class IncrementalReindexTest {
     }
 
     @Test
+    fun aNoteThatCouldNotBeReadIsTriedAgainAtTheNextStart() {
+        fingerprint = "updated"
+        start(awaitRun = false)
+        save("b", "Saved during the run")
+        awaitReindexer()
+        tamper()
+        unreadable = "b"
+        start()
+
+        unreadable = null
+        start()
+
+        assertEquals(listOf(TAMPERED, "Saved during the run", TAMPERED), titles())
+    }
+
+    @Test
+    fun aNoteThatCannotBeReadDoesNotMakeEveryStartIndexEveryNote() {
+        tamper()
+        fingerprint = "updated"
+        unreadable = "b"
+        start()
+        assertEquals(listOf("Title of a", TAMPERED, "Title of c"), titles())
+        tamper()
+
+        // Still unreadable, and then readable.
+        start()
+        assertEquals(KEYS.map { TAMPERED }, titles())
+        unreadable = null
+        start()
+
+        assertEquals(listOf(TAMPERED, "Title of b", TAMPERED), titles())
+    }
+
+    @Test
     fun aDeletedNoteLeavesNoMark() {
         database.execSQL("UPDATE objects SET data = data WHERE key = 'a'")
         store.delete(note("a", "Title of a"))
@@ -237,7 +275,13 @@ class IncrementalReindexTest {
     /** A new process: new store and bucket over the same file. */
     private fun start(awaitRun: Boolean = true) {
         stopReindexer()
-        schema = Note.Schema()
+        schema = spy(Note.Schema())
+        // As Bucket.get meets it, which calls the note missing, so that the reindexer passes over it.
+        doAnswer {
+            val isReindexer = Thread.currentThread().name == "note-reindexer"
+            if (isReindexer && it.arguments[0] == unreadable) throw SQLiteOutOfMemoryException()
+            it.callRealMethod()
+        }.whenever(schema).buildWithDefaults(any(), any())
         store = IncrementalPersistentStore(database, { fingerprint }, { now }).createStore(Note.BUCKET_NAME, schema)
         bucket = Bucket(Executor { it.run() }, Note.BUCKET_NAME, schema, User(), store, ghosts)
         store.prepare(bucket)

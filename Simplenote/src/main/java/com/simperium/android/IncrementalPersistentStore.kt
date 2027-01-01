@@ -4,6 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
@@ -47,6 +49,7 @@ class IncrementalPersistentStore(
         private var run = 0L
 
         private var hadFullText = false
+        private var startedAt = 0L
 
         override fun prepare(bucket: Bucket<T>) {
             hadFullText = attempt { hasFullText() } == true
@@ -54,6 +57,7 @@ class IncrementalPersistentStore(
         }
 
         override fun reindex(bucket: Bucket<T>) {
+            startedAt = SystemClock.elapsedRealtime()
             val started = attempt { begin() }
             // Without a record of this run, the next start can't tell what it did.
             if (started == null) attempt { database.delete(STATE_TABLE, "bucket = ?", arrayOf(mBucketName)) }
@@ -62,8 +66,7 @@ class IncrementalPersistentStore(
             isReindexing = true
             bucket.addOnNetworkChangeListener { _, type, _ ->
                 // The same type is also reported for each page of a download, on another thread.
-                val isFromReindexer = Thread.currentThread().name == "$mBucketName-reindexer"
-                if (type == Bucket.ChangeType.INDEX && isFromReindexer && run == thisRun) {
+                if (type == Bucket.ChangeType.INDEX && isReindexerThread() && run == thisRun) {
                     attempt { finish(started) }
                 }
             }
@@ -76,10 +79,20 @@ class IncrementalPersistentStore(
                 if (started?.isFull == false) {
                     attempt { keepOnlyStaleRows() }
                 }
+                attempt { report("${queued()} notes queued") }
                 database.setTransactionSuccessful()
             } finally {
                 database.endTransaction()
             }
+        }
+
+        // The reindexer reads through here. Simperium calls a note it couldn't read missing, and the reindexer takes
+        // it off the queue all the same, so the note is marked to be tried again at the next start.
+        override fun get(key: String): T = try {
+            super.get(key)
+        } catch (exception: RuntimeException) {
+            if (isReindexerThread()) markStale(key)
+            throw exception
         }
 
         override fun save(note: T, key: String, json: String, indexes: List<BucketSchema.Index>) =
@@ -128,6 +141,29 @@ class IncrementalPersistentStore(
             if (!isRecorded) attempt { database.delete(STATE_TABLE, "bucket = ?", arrayOf(mBucketName)) }
         }
 
+        private fun isReindexerThread() = Thread.currentThread().name == "$mBucketName-reindexer"
+
+        private fun markStale(key: String) {
+            val isMarked = attempt {
+                database.execSQL(
+                    "INSERT OR IGNORE INTO $STALE_TABLE (bucket, key) VALUES (?, ?)",
+                    arrayOf(mBucketName, key),
+                )
+            } != null
+            if (!isMarked) attempt { database.delete(STATE_TABLE, "bucket = ?", arrayOf(mBucketName)) }
+        }
+
+        private fun queued(): Long = database.rawQuery(
+            "SELECT count(*) FROM $REINDEX_QUEUE_TABLE WHERE bucket = ?",
+            arrayOf(mBucketName),
+        ).use { if (it.moveToFirst()) it.getLong(0) else 0 }
+
+        // To the log of the system too, where a device run reads how long it took.
+        private fun report(message: String) {
+            AppLog.add(AppLog.Type.SYNC, "Reindex: $message")
+            Log.i(LOG_TAG, message)
+        }
+
         private fun begin(): Run {
             val wasWatched = hasTriggers()
             createTables()
@@ -161,10 +197,7 @@ class IncrementalPersistentStore(
                 "INSERT OR REPLACE INTO $STATE_TABLE (bucket, fingerprint, full_at, run) VALUES (?, ?, ?, ?)",
                 arrayOf<Any?>(mBucketName, if (reason == null) current else null, fullAt, nextRun),
             )
-            AppLog.add(
-                AppLog.Type.SYNC,
-                if (reason == null) "Reindexing changed notes only" else "Reindexing all notes: $reason",
-            )
+            report(if (reason == null) "changed notes only" else "all notes, as $reason")
 
             return Run(nextRun, reason != null, current)
         }
@@ -178,6 +211,7 @@ class IncrementalPersistentStore(
             if (!isDone || started == null) return
 
             isReindexing = false
+            report("done after ${SystemClock.elapsedRealtime() - startedAt} ms")
             database.delete(RECHECK_TABLE, "bucket = ? AND run < ${started.run}", arrayOf(mBucketName))
             if (started.isFull) {
                 database.execSQL(
@@ -250,6 +284,7 @@ class IncrementalPersistentStore(
         internal const val STALE_TABLE = "stale_rows"
         internal const val RECHECK_TABLE = "recheck_rows"
 
+        private const val LOG_TAG = "Reindex"
         private val MAX_AGE_MILLIS = TimeUnit.DAYS.toMillis(7)
 
         private const val MARK = "INSERT OR IGNORE INTO $STALE_TABLE (bucket, key) VALUES (new.bucket, new.key)"

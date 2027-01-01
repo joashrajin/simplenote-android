@@ -113,6 +113,7 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.syncTextZoom
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
@@ -306,8 +307,8 @@ class NoteEditorFragment :
     // Where the pane's preview goes once an update has rendered it again.
     private var mPreviewScrollOverUpdate: Int? = null
     private var mMarkdownRenderJob: Job? = null
-    private var mLastRenderedMarkdownInput: Pair<String, String>? = null
-    private var mInFlightMarkdownInput: Pair<String, String>? = null
+    private var mLastRenderedMarkdownInput: MarkdownRenderInput? = null
+    private var mInFlightMarkdownInput: MarkdownRenderInput? = null
     private var mIsMarkdownDirty = true
     private var mIsPaused = false
 
@@ -737,6 +738,7 @@ class NoteEditorFragment :
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
                 mMarkdown!!.turnOffLocalAccess()
+                mMarkdown!!.syncTextZoom(resources.configuration.fontScale)
                 // The editor under the preview is as tall as its text, which would still scroll the preview away.
                 mFindViewport = PreviewFindViewport(
                     mMarkdown!!,
@@ -849,6 +851,7 @@ class NoteEditorFragment :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        mMarkdown?.syncTextZoom(newConfig.fontScale)
 
         // If the user changes configuration and is still traversing keywords, we need to keep the scroll to the last
         // keyword checked
@@ -1103,6 +1106,11 @@ class NoteEditorFragment :
             if (mKeyboardState.shouldShowKeyboardOnResume(contentEditText.hasFocus())) {
                 showSoftKeyboard()
             }
+        }
+
+        mMarkdown?.syncTextZoom(resources.configuration.fontScale)
+        if (mIsMarkdownEnabled && isTabletMarkdownVisible()) {
+            loadMarkdownData()
         }
     }
 
@@ -2074,7 +2082,8 @@ class NoteEditorFragment :
         val css = mCss ?: return
         val contentEditText = mContentEditText ?: return
         val sourceText = contentEditText.previewTextContent
-        val input = css to sourceText
+        val fontSize = NoteMarkdownFragment.clampFontSize(PrefUtils.getFontSize(requireContext()))
+        val input = MarkdownRenderInput(css, sourceText, fontSize)
 
         if (input == mLastRenderedMarkdownInput && mMarkdownRenderJob?.isActive != true) {
             return
@@ -2087,7 +2096,7 @@ class NoteEditorFragment :
         mInFlightMarkdownInput = input
         mMarkdownRenderJob = viewLifecycleOwner.lifecycleScope.launch {
             val formattedContent = withContext(markdownDispatcher) {
-                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText)
+                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText, fontSize)
             }
             if (!isActive || mInFlightMarkdownInput != input) {
                 return@launch

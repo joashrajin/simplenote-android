@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
@@ -13,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -25,6 +27,7 @@ import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.widgets.CheckableSpan
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -79,6 +82,10 @@ class MarkdownPreviewRenderingTest {
 
     @After
     fun tearDown() {
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            .edit()
+            .remove(PrefUtils.PREF_FONT_SIZE)
+            .commit()
         controllers.forEach { controller ->
             runCatching { controller.pause().stop().destroy() }
         }
@@ -246,6 +253,123 @@ class MarkdownPreviewRenderingTest {
 
         assertEquals(2, dispatchCount.get())
         assertEquals(loadsAfterClear + 1, countingWebView.loadCount.get())
+    }
+
+    @Test
+    fun tabletPreviewSyncsTextZoomAndUpdatesOnResumeAfterFontSizeChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "14").commit()
+
+        val dispatchCount = AtomicInteger(0)
+        val testDispatcher = CountingDispatcher(dispatchCount)
+        val controller = Robolectric.buildActivity(NotesActivity::class.java).create().start().resume()
+        controllers.add(controller)
+        val activity = controller.get()
+
+        val container = FrameLayout(activity).apply { id = View.generateViewId() }
+        activity.findViewById<ViewGroup>(android.R.id.content).addView(container)
+
+        val editorFragment = NoteEditorFragment()
+        activity.supportFragmentManager.beginTransaction()
+            .add(container.id, editorFragment)
+            .commitNow()
+        idleMain()
+        editorFragment.markdownDispatcher = testDispatcher
+
+        installCountingEditText(editorFragment, "# Tablet Font Size")
+        val countingWebView = CountingWebView(activity).apply { visibility = View.INVISIBLE }
+        ReflectionHelpers.setField(editorFragment, "mMarkdown", countingWebView)
+        ReflectionHelpers.setField(editorFragment, "mCss", "<style></style>")
+        ReflectionHelpers.setField(editorFragment, "mIsMarkdownEnabled", true)
+        ReflectionHelpers.setField(editorFragment, "mIsLoadingNote", false)
+
+        editorFragment.showMarkdown()
+        idleMain()
+
+        assertEquals(1, dispatchCount.get())
+        assertEquals(1, countingWebView.loadCount.get())
+        assertTrue(
+            (countingWebView.lastLoadedHtml ?: "")
+                .contains("<style>.note-detail-markdown { font-size: 14px; }</style>")
+        )
+
+        // Resuming without changing PREF_FONT_SIZE updates textZoom and skips redundant re-render.
+        controller.pause()
+        activity.resources.configuration.fontScale = 1.25f
+        controller.resume()
+        idleMain()
+
+        assertEquals(125, countingWebView.settings.textZoom)
+        assertEquals(1, dispatchCount.get())
+        assertEquals(1, countingWebView.loadCount.get())
+
+        // Changing PREF_FONT_SIZE in Settings and resuming re-renders the open tablet preview.
+        controller.pause()
+        prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "22").commit()
+        controller.resume()
+        idleMain()
+
+        assertEquals(2, dispatchCount.get())
+        assertEquals(2, countingWebView.loadCount.get())
+        assertTrue(
+            (countingWebView.lastLoadedHtml ?: "")
+                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+        )
+
+        // Configuration change updates textZoom immediately.
+        val newConfig = Configuration(activity.resources.configuration).apply { fontScale = 1.5f }
+        editorFragment.onConfigurationChanged(newConfig)
+        assertEquals(150, countingWebView.settings.textZoom)
+    }
+
+    @Test
+    fun phoneOpenPreviewTabUpdatesOnResumeAfterFontSizeChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "16").commit()
+
+        val dispatchCount = AtomicInteger(0)
+        val testDispatcher = CountingDispatcher(dispatchCount)
+        val (activity, editorFragment, markdownFragment) = launchPhoneEditor(
+            isPreviewEnabled = true,
+            markdownDispatcher = testDispatcher
+        )
+
+        installCountingEditText(editorFragment, "# Phone Resume Font")
+        val countingWebView = installCountingWebView(markdownFragment)
+
+        invokeUpdateMarkdownView(editorFragment)
+        idleMain()
+
+        assertEquals(1, dispatchCount.get())
+        assertEquals(1, countingWebView.loadCount.get())
+        assertTrue(
+            (countingWebView.lastLoadedHtml ?: "")
+                .contains("<style>.note-detail-markdown { font-size: 16px; }</style>")
+        )
+
+        // Returning from Settings with unchanged font size does not redundantly reload.
+        val controller = controllers.last()
+        controller.pause()
+        controller.resume()
+        idleMain()
+
+        assertEquals(1, dispatchCount.get())
+        assertEquals(1, countingWebView.loadCount.get())
+
+        // Changing font size in Settings and resuming re-renders the open Preview tab.
+        controller.pause()
+        prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "22").commit()
+        controller.resume()
+        idleMain()
+
+        assertEquals(2, dispatchCount.get())
+        assertEquals(2, countingWebView.loadCount.get())
+        assertTrue(
+            (countingWebView.lastLoadedHtml ?: "")
+                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+        )
     }
 
     @Test

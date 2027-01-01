@@ -1,11 +1,14 @@
 package com.automattic.simplenote
 
 import android.content.pm.PackageInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -15,6 +18,11 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.ContextUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.markdown.MAX_TEXT_ZOOM
+import com.automattic.simplenote.utils.markdown.MIN_TEXT_ZOOM
+import com.automattic.simplenote.utils.markdown.calculateTextZoom
 import com.simperium.client.Bucket
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -70,6 +78,10 @@ class NoteMarkdownFragmentTest {
 
     @After
     fun tearDown() {
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            .edit()
+            .remove(PrefUtils.PREF_FONT_SIZE)
+            .commit()
         ShadowWebView.setCurrentWebViewPackage(null)
         BrowserUtils.resetIsWebViewInstalledForTesting()
     }
@@ -459,5 +471,185 @@ class NoteMarkdownFragmentTest {
         assertNull(failure)
         assertTrue(html.contains("&gt;&gt; a &lt;b&gt; &amp; c"))
         assertFalse(html.contains("<b>"))
+    }
+
+    @Test
+    fun markdownContentInjectsFontSizeOverrideAfterThemeCssAcrossAllThemes() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val themes = listOf(
+            "light_default.css",
+            "dark_default.css",
+            "light_black.css",
+            "dark_black.css",
+            "light_classic.css",
+            "dark_classic.css",
+            "light_matrix.css",
+            "dark_matrix.css",
+            "light_mono.css",
+            "dark_mono.css",
+            "light_publication.css",
+            "dark_publication.css",
+            "light_sepia.css",
+            "dark_sepia.css"
+        )
+        val validSizes = listOf(12, 14, 16, 18, 22)
+
+        for (theme in themes) {
+            val css = requireNotNull(ContextUtils.readCssFile(context, theme)) { "Missing theme asset $theme" }
+            assertTrue("$theme should preserve em heading rules", css.contains("font-size: 2em;"))
+            assertTrue("$theme should preserve percentage code rules", css.contains("font-size: 85%;"))
+
+            for (size in validSizes) {
+                val html = NoteMarkdownFragment.getMarkdownFormattedContent(css, "# Heading\n\nBody", size)
+                val overrideStyle = "<style>.note-detail-markdown { font-size: ${size}px; }</style>"
+                val cssIndex = html.indexOf(css)
+                val overrideIndex = html.indexOf(overrideStyle)
+                val headCloseIndex = html.indexOf("</head>")
+
+                assertTrue("Expected theme CSS in $theme", cssIndex >= 0)
+                assertTrue("Expected font-size override for ${size}px in $theme", overrideIndex > cssIndex)
+                assertTrue("Expected font-size override before </head> in $theme", overrideIndex < headCloseIndex)
+            }
+        }
+    }
+
+    @Test
+    fun markdownContentClampsOutOfRangeFontSizes() {
+        val css = "<style>.note-detail-markdown { font-size: 18px; }</style>"
+
+        assertTrue(
+            NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", 4)
+                .contains("<style>.note-detail-markdown { font-size: 12px; }</style>")
+        )
+        assertTrue(
+            NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", -20)
+                .contains("<style>.note-detail-markdown { font-size: 12px; }</style>")
+        )
+        assertTrue(
+            NoteMarkdownFragment.getMarkdownFormattedContent(css, "body", 99)
+                .contains("<style>.note-detail-markdown { font-size: 22px; }</style>")
+        )
+    }
+
+    @Test
+    fun calculateTextZoomRoundsAndClampsCorruptValues() {
+        assertEquals(85, calculateTextZoom(0.85f))
+        assertEquals(100, calculateTextZoom(1.0f))
+        assertEquals(115, calculateTextZoom(1.15f))
+        assertEquals(130, calculateTextZoom(1.3f))
+        assertEquals(200, calculateTextZoom(2.0f))
+        assertEquals(MIN_TEXT_ZOOM, calculateTextZoom(0f))
+        assertEquals(MIN_TEXT_ZOOM, calculateTextZoom(-1.5f))
+        assertEquals(MAX_TEXT_ZOOM, calculateTextZoom(10f))
+        assertEquals(100, calculateTextZoom(Float.NaN))
+        assertEquals(100, calculateTextZoom(Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun phonePreviewSyncsTextZoomOnCreateResumeAndConfigChange() {
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).create()
+        try {
+            val activity = activityController.get()
+            activity.resources.configuration.fontScale = 1.15f
+            activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+                object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentAttached(
+                        fm: androidx.fragment.app.FragmentManager,
+                        f: androidx.fragment.app.Fragment,
+                        context: android.content.Context
+                    ) {
+                        if (f is NoteMarkdownFragment) {
+                            f.notesRepository = repository
+                            f.markdownDispatcher = coroutinesTestRule.testDispatcher
+                        }
+                    }
+                },
+                false
+            )
+
+            activityController.start().resume()
+            val fragment = NoteMarkdownFragment()
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, fragment, "markdown_fragment")
+                .commitNow()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val webView = fragment.requireView().findViewById<WebView>(R.id.markdown)
+            assertEquals(115, webView.settings.textZoom)
+
+            activityController.pause()
+            activity.resources.configuration.fontScale = 1.3f
+            activityController.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(130, webView.settings.textZoom)
+
+            val newConfig = Configuration(activity.resources.configuration).apply { fontScale = 1.5f }
+            fragment.onConfigurationChanged(newConfig)
+            assertEquals(150, webView.settings.textZoom)
+        } finally {
+            activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun phonePreviewReRendersOnResumeWhenFontSizePreferenceChanges() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "14").commit()
+
+        val note = Note("note1").apply {
+            content = "# Heading\n\nBody text"
+            isMarkdownEnabled = true
+        }
+        repository.notes["note1"] = note
+
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
+        try {
+            val activity = activityController.get()
+            activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+                object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentAttached(
+                        fm: androidx.fragment.app.FragmentManager,
+                        f: androidx.fragment.app.Fragment,
+                        context: android.content.Context
+                    ) {
+                        if (f is NoteMarkdownFragment) {
+                            f.notesRepository = repository
+                            f.markdownDispatcher = coroutinesTestRule.testDispatcher
+                        }
+                    }
+                },
+                false
+            )
+
+            val fragment = NoteMarkdownFragment().apply {
+                arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note1") }
+            }
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, fragment, "markdown_fragment")
+                .commitNow()
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            fragment.updateMarkdown(note.content)
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val webView = fragment.requireView().findViewById<WebView>(R.id.markdown)
+            val initialHtml = shadowOf(webView).lastLoadDataWithBaseURL?.data ?: ""
+            assertTrue(initialHtml.contains("<style>.note-detail-markdown { font-size: 14px; }</style>"))
+
+            // Simulate opening Settings, changing font size to Extra Large (22), and returning.
+            activityController.pause()
+            prefs.edit().putString(PrefUtils.PREF_FONT_SIZE, "22").commit()
+            activityController.resume()
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val updatedHtml = shadowOf(webView).lastLoadDataWithBaseURL?.data ?: ""
+            assertTrue(updatedHtml.contains("<style>.note-detail-markdown { font-size: 22px; }</style>"))
+        } finally {
+            activityController.pause().stop().destroy()
+        }
     }
 }

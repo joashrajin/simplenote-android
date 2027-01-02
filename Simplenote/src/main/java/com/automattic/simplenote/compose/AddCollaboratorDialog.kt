@@ -22,6 +22,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.automattic.simplenote.R
 import com.automattic.simplenote.viewmodels.AddCollaboratorViewModel
 
@@ -41,12 +43,14 @@ fun AddCollaboratorDialog(
     onTextChanged: (String) -> Unit,
     onAddCollaborator: (String) -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     val focusRequester = remember { FocusRequester() }
     // A String value would put the cursor of a restored draft at its start.
     var field by remember { mutableStateOf(TextFieldValue(collaborator, TextRange(collaborator.length))) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         title = { Text(stringResource(R.string.add_collaborator)) },
         text = {
             OutlinedTextField(

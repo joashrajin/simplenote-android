@@ -492,7 +492,7 @@ class PreferencesFragment : PreferenceFragmentCompat() {
             return
         }
 
-        MaterialAlertDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOut() }

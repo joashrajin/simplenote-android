@@ -36,13 +36,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -177,7 +175,7 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
-    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+    private suspend fun <T> cancellingQuery(block: suspend (CancellationSignal) -> T): T = coroutineScope {
         val signal = CancellationSignal()
         val result = async(ioDispatcher) {
             try {
@@ -276,22 +274,38 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun referencesTo(key: String): List<NoteReference> = withContext(ioDispatcher) {
-        // Read like the list's rows, which leaves out a note too long to read.
-        execute(Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key), CancellationSignal()).use { cursor ->
-            val references = mutableListOf<NoteReference>()
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject() ?: continue
-                references.add(
-                    NoteReference(
-                        key = note.simperiumKey,
-                        title = note.title,
-                        date = note.modificationDate,
-                        count = referenceCount(key, note.content),
+    override suspend fun referencesTo(key: String): List<NoteReference> {
+        if (key.isBlank()) {
+            return emptyList()
+        }
+
+        val link = SIMPLENOTE_LINK_PREFIX + key
+        return cancellingQuery { signal ->
+            // No scheme and an open end: letters typed against a bare link join the words at either end of it.
+            val phrase = fullTextPhrase(link.substringAfter("://") + "*")
+            val query = Note.all(notesBucket)
+                .where(Query.FullTextMatch(Note.CONTENT_PROPERTY, phrase))
+            // Read like the list's rows, which leaves out a note too long to read.
+            execute(query, signal).use { cursor ->
+                val references = mutableListOf<NoteReference>()
+                while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
+                    val note = cursor.getObject() ?: continue
+                    val count = referenceCount(link, note.content)
+                    if (count == 0) {
+                        continue
+                    }
+                    references.add(
+                        NoteReference(
+                            key = note.simperiumKey,
+                            title = note.title,
+                            date = note.modificationDate,
+                            count = count,
+                        )
                     )
-                )
+                }
+                references
             }
-            references
         }
     }
 
@@ -522,29 +536,13 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override fun noteChanges(): Flow<NoteChange> = callbackFlow {
-        val networkListener = Bucket.OnNetworkChangeListener<Note> { _, type, key ->
-            trySend(NoteChange.NetworkChanged(type, key))
-        }
-        val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            if (!note.isSaveWithNothingToSync) {
-                trySend(NoteChange.Saved(note.simperiumKey))
-            }
-        }
-        val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
-            trySend(NoteChange.Deleted(note.simperiumKey))
-        }
-        notesBucket.addOnNetworkChangeListener(networkListener)
-        notesBucket.addOnSaveObjectListener(saveListener)
-        notesBucket.addOnDeleteObjectListener(deleteListener)
-        awaitClose {
-            notesBucket.removeOnNetworkChangeListener(networkListener)
-            notesBucket.removeOnSaveObjectListener(saveListener)
-            notesBucket.removeOnDeleteObjectListener(deleteListener)
-        }
+    override fun noteChanges(): Flow<NoteChange> = notesBucket.changeFlow(
+        onSave = { note -> if (!note.isSaveWithNothingToSync) NoteChange.Saved(note.simperiumKey) else null },
+        onDelete = { note -> NoteChange.Deleted(note.simperiumKey) },
+        onNetworkChange = { type, key -> NoteChange.NetworkChanged(type, key) },
         // Keyed events must not be dropped under backpressure: legacy consumers act per
         // callback, so the stream buffers losslessly instead of conflating.
-    }.buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
+    ).buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
 
     // The newest save, stored or not: a flag written to an older copy would bring the older text back.
     private fun getOrSkip(key: String): Note? = notesBucket.getUnstored(key) ?: getStoredOrSkip(key)
@@ -610,8 +608,17 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun referenceCount(key: String, content: String): Int =
-        Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+    private fun fullTextPhrase(text: String): String = "\"${text.replace("\"", "\"\"")}\""
+
+    private fun referenceCount(link: String, content: String): Int {
+        var count = 0
+        var index = content.indexOf(link)
+        while (index >= 0) {
+            count++
+            index = content.indexOf(link, index + link.length)
+        }
+        return count
+    }
 
     companion object {
         internal const val INTERLINK_SUGGESTIONS_LIMIT = 50

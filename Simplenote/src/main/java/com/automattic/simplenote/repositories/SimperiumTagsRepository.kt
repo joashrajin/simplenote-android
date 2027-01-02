@@ -2,6 +2,8 @@ package com.automattic.simplenote.repositories
 
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -22,38 +24,63 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 
-class SimperiumTagsRepository @Inject constructor(
+class SimperiumTagsRepository internal constructor(
     private val tagsBucket: Bucket<Tag>,
     private val notesBucket: Bucket<Note>,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val collaboratorsRepository: CollaboratorsRepository,
+    private val changeDebounceMs: Long = DEFAULT_CHANGE_DEBOUNCE_MS,
 ) : TagsRepository {
+    @Inject
+    constructor(
+        tagsBucket: Bucket<Tag>,
+        notesBucket: Bucket<Note>,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+        collaboratorsRepository: CollaboratorsRepository,
+    ) : this(
+        tagsBucket = tagsBucket,
+        notesBucket = notesBucket,
+        ioDispatcher = ioDispatcher,
+        collaboratorsRepository = collaboratorsRepository,
+        changeDebounceMs = DEFAULT_CHANGE_DEBOUNCE_MS,
+    )
+
     internal constructor(
         tagsBucket: Bucket<Tag>,
         notesBucket: Bucket<Note>,
         ioDispatcher: CoroutineDispatcher,
+        changeDebounceMs: Long = DEFAULT_CHANGE_DEBOUNCE_MS,
     ) : this(
         tagsBucket = tagsBucket,
         notesBucket = notesBucket,
         ioDispatcher = ioDispatcher,
         collaboratorsRepository = SimperiumCollaboratorsRepository(notesBucket, ioDispatcher),
+        changeDebounceMs = changeDebounceMs,
     )
 
     /** A rename or delete of the tag [key], which gives its notes the tag [newKey] if there is one. */
@@ -222,43 +249,19 @@ class SimperiumTagsRepository @Inject constructor(
         changes.flatMapTo(HashSet()) { listOfNotNull(it.key, it.newKey) }
     }
 
-    override suspend fun tagsChanged(): Flow<Boolean> = callbackFlow {
-        val callbackOnSaveObject = Bucket.OnSaveObjectListener<Tag> { _, _ -> trySend(true).isSuccess }
-        val callbackOnDeleteObject = Bucket.OnDeleteObjectListener<Tag> { _, _ -> trySend(true).isSuccess }
-        val callbackOnNetworkChange = Bucket.OnNetworkChangeListener<Tag> { _, _, _ -> trySend(true).isSuccess }
-
-        tagsBucket.addOnSaveObjectListener(callbackOnSaveObject)
-        tagsBucket.addOnDeleteObjectListener(callbackOnDeleteObject)
-        tagsBucket.addOnNetworkChangeListener(callbackOnNetworkChange)
-        AppLog.add(AppLog.Type.SYNC, "Added tag bucket listener (TagsActivity)")
-
-        awaitClose {
-            tagsBucket.removeOnSaveObjectListener(callbackOnSaveObject)
-            tagsBucket.removeOnDeleteObjectListener(callbackOnDeleteObject)
-            tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
-            AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)")
-        }
-    }.conflate().flowOn(ioDispatcher)
+    override suspend fun tagsChanged(): Flow<Boolean> = tagsBucket.changeSignals(
+        value = true,
+        onAttach = { AppLog.add(AppLog.Type.SYNC, "Added tag bucket listener (TagsActivity)") },
+        onDetach = { AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)") },
+    ).conflate().coalesce(changeDebounceMs).conflate().flowOn(ioDispatcher)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = callbackFlow {
-        val callbackOnSaveObject = Bucket.OnSaveObjectListener<Tag> { _, _ -> trySend(Unit).isSuccess }
-        val callbackOnDeleteObject = Bucket.OnDeleteObjectListener<Tag> { _, _ -> trySend(Unit).isSuccess }
-        val callbackOnNetworkChange = Bucket.OnNetworkChangeListener<Tag> { _, _, _ -> trySend(Unit).isSuccess }
-
-        tagsBucket.addOnSaveObjectListener(callbackOnSaveObject)
-        tagsBucket.addOnDeleteObjectListener(callbackOnDeleteObject)
-        tagsBucket.addOnNetworkChangeListener(callbackOnNetworkChange)
-        AppLog.add(AppLog.Type.SYNC, "Added tag bucket listeners (NotesActivity)")
-        trySend(Unit)
-
-        awaitClose {
-            tagsBucket.removeOnSaveObjectListener(callbackOnSaveObject)
-            tagsBucket.removeOnDeleteObjectListener(callbackOnDeleteObject)
-            tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
-            AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listeners (NotesActivity)")
-        }
-    }.conflate().mapLatest {
+    override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = tagsBucket.changeSignals(
+        value = Unit,
+        emitInitial = true,
+        onAttach = { AppLog.add(AppLog.Type.SYNC, "Added tag bucket listeners (NotesActivity)") },
+        onDetach = { AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listeners (NotesActivity)") },
+    ).conflate().coalesce(changeDebounceMs, emitFirstImmediately = true).conflate().mapLatest {
         withContext(ioDispatcher) {
             val query = if (sortAlphabetically) {
                 Tag.allSortedAlphabetically(tagsBucket)
@@ -297,10 +300,13 @@ class SimperiumTagsRepository @Inject constructor(
             tags.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
         }
 
+        var database: SQLiteDatabase? = null
         val names = tags.execute().use { cursor ->
+            database = cursor.database()
             val nameColumnIndex = cursor.getColumnIndex(Tag.NAME_PROPERTY)
             buildList {
                 while (cursor.moveToNext()) {
+                    ensureActive()
                     val indexedName = if (nameColumnIndex >= 0) cursor.getString(nameColumnIndex) else null
                     val name = when {
                         indexedName != null -> indexedName
@@ -316,16 +322,17 @@ class SimperiumTagsRepository @Inject constructor(
             return@withContext emptyList()
         }
 
-        val noteCounts = countNotesByTag(names.toSet(), includeTrashed = false)
+        val noteCounts = countNotesByTag(names.toSet(), includeTrashed = false, database = database)
         names.sortedByDescending { name -> noteCounts[name] ?: 0 }
     }
 
-    private fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {
+    private suspend fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {
         val count = cursor.count
         if (count == 0) {
             return emptyList()
         }
 
+        val database = cursor.database()
         val tags = ArrayList<Tag>(count)
         repeat(count) {
             if (cursor.moveToNext()) {
@@ -343,26 +350,67 @@ class SimperiumTagsRepository @Inject constructor(
         for (tag in tags) {
             targetTagNames.add(tag.name)
         }
-        val noteCounts = countNotesByTag(targetTagNames, includeTrashed = true)
+        val noteCounts = countNotesByTag(targetTagNames, includeTrashed = true, database = database)
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
-    // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
-    private fun countNotesByTag(
-        targetTagNames: Set<String>,
-        includeTrashed: Boolean,
-    ): Map<String, Int> = readAgainWhileRowsChange {
-        val counts = HashMap<String, Int>(targetTagNames.size)
-        notesBucket.query().execute().use { notesCursor ->
-            val database = notesCursor.database()
-
-            if (database != null) {
-                countFromIndex(database, targetTagNames, includeTrashed, counts)
-            } else {
-                countFromNotes(notesCursor, targetTagNames, includeTrashed, counts)
+    // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
+    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+        val signal = CancellationSignal()
+        val result = async(ioDispatcher) {
+            try {
+                block(signal)
+            } catch (exception: OperationCanceledException) {
+                throw CancellationException("The query was cancelled").apply { initCause(exception) }
             }
         }
-        counts
+        try {
+            result.await()
+        } finally {
+            if (!result.isCompleted) {
+                signal.cancel()
+            }
+        }
+    }
+
+    // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
+    private suspend fun countNotesByTag(
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+        database: SQLiteDatabase? = null,
+    ): Map<String, Int> {
+        if (database != null) {
+            return countFromIndexCancellable(database, targetTagNames, includeTrashed)
+        }
+        val context = currentCoroutineContext()
+        var notesDatabase: SQLiteDatabase? = null
+        val fallbackCounts = readAgainWhileRowsChange {
+            context.ensureActive()
+            val counts = HashMap<String, Int>(targetTagNames.size)
+            notesBucket.query().execute().use { notesCursor ->
+                val db = notesCursor.database()
+                if (db != null) {
+                    notesDatabase = db
+                } else {
+                    countFromNotes(notesCursor, targetTagNames, includeTrashed, counts, context)
+                }
+            }
+            counts
+        }
+        return notesDatabase?.let { countFromIndexCancellable(it, targetTagNames, includeTrashed) } ?: fallbackCounts
+    }
+
+    private suspend fun countFromIndexCancellable(
+        database: SQLiteDatabase,
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+    ): Map<String, Int> = cancellingQuery { signal ->
+        readAgainWhileRowsChange {
+            signal.throwIfCanceled()
+            val counts = HashMap<String, Int>(targetTagNames.size)
+            countFromIndex(database, targetTagNames, includeTrashed, counts, signal)
+            counts
+        }
     }
 
     // Every note's tags are in the index under the property's name, so no note has to be read and built.
@@ -371,20 +419,39 @@ class SimperiumTagsRepository @Inject constructor(
         targetTagNames: Set<String>,
         includeTrashed: Boolean,
         counts: HashMap<String, Int>,
+        signal: CancellationSignal,
     ) {
+        if (targetTagNames.isEmpty()) {
+            return
+        }
         // A note with no row for the property was never trashed.
         val notTrashed = if (includeTrashed) "" else
             "AND key NOT IN (SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value = 1) "
         val notTrashedArgs = if (includeTrashed) emptyArray() else arrayOf(Note.BUCKET_NAME, Note.DELETED_PROPERTY)
-        database.rawQuery(
-            // The reindex can write a note's rows again just after the note was deleted for good.
-            "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
-                "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY value",
-            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME, *notTrashedArgs),
-        ).use { rows ->
-            while (rows.moveToNext()) {
-                val tagName = rows.getString(0)
-                if (tagName in targetTagNames) {
+        for (chunk in targetTagNames.chunked(TAG_COUNT_CHUNK_SIZE)) {
+            signal.throwIfCanceled()
+            val placeholders = chunk.joinToString(", ") { "?" }
+            val args = Array(3 + chunk.size + notTrashedArgs.size) { index ->
+                when {
+                    index == 0 -> Note.BUCKET_NAME
+                    index == 1 -> Note.TAGS_PROPERTY
+                    index < 2 + chunk.size -> chunk[index - 2]
+                    index == 2 + chunk.size -> Note.BUCKET_NAME
+                    else -> notTrashedArgs[index - 3 - chunk.size]
+                }
+            }
+            database.rawQuery(
+                // The reindex can write a note's rows again just after the note was deleted for good.
+                // An imported tag can be indexed as a number, which is never equal to the text of a name.
+                "SELECT CAST(value AS TEXT) AS tag, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
+                    "AND CAST(value AS TEXT) IN ($placeholders) " +
+                    "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY tag",
+                args,
+                signal,
+            ).use { rows ->
+                while (rows.moveToNext()) {
+                    signal.throwIfCanceled()
+                    val tagName = rows.getString(0)
                     counts[tagName] = rows.getInt(1)
                 }
             }
@@ -396,8 +463,10 @@ class SimperiumTagsRepository @Inject constructor(
         targetTagNames: Set<String>,
         includeTrashed: Boolean,
         counts: HashMap<String, Int>,
+        coroutineContext: CoroutineContext,
     ) {
         while (notesCursor.moveToNext()) {
+            coroutineContext.ensureActive()
             val note = notesCursor.`object`
             if (!includeTrashed && note.isDeleted) continue
             for (tagName in note.tags.toSet()) {
@@ -406,5 +475,64 @@ class SimperiumTagsRepository @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun <T> Flow<T>.coalesce(windowMs: Long, emitFirstImmediately: Boolean = false): Flow<T> {
+        if (windowMs <= 0L) return this
+        return channelFlow {
+            var isFirst = emitFirstImmediately
+            val lock = Any()
+            var pendingJob: Job? = null
+            var hasPending = false
+            var latestValue: T? = null
+
+            fun scheduleFlush(value: T) {
+                synchronized(lock) {
+                    latestValue = value
+                    hasPending = true
+                    if (pendingJob?.isActive == true) {
+                        return
+                    }
+                    pendingJob = launch {
+                        while (true) {
+                            delay(windowMs)
+                            val toSend = synchronized(lock) {
+                                if (!hasPending) {
+                                    pendingJob = null
+                                    return@launch
+                                }
+                                hasPending = false
+                                @Suppress("UNCHECKED_CAST")
+                                latestValue as T
+                            }
+                            send(toSend)
+                            synchronized(lock) {
+                                if (!hasPending) {
+                                    pendingJob = null
+                                    return@launch
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            collect { value ->
+                if (isFirst) {
+                    isFirst = false
+                    send(value)
+                } else {
+                    scheduleFlush(value)
+                }
+            }
+            val jobToJoin = synchronized(lock) { pendingJob }
+            jobToJoin?.join()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CHANGE_DEBOUNCE_MS = 200L
+        // Safely below SQLite's 999 bind parameter limit alongside the fixed bucket/name arguments.
+        internal const val TAG_COUNT_CHUNK_SIZE = 500
     }
 }

@@ -45,7 +45,12 @@ class TagsRepositoryTest {
 
     @Before
     fun setUp() {
-        repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+        repository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            changeDebounceMs = 0L,
+        )
         // The repository listens for the end of a tag change from the start.
         clearInvocations(tagsBucket)
         whenever(tagsBucket.query()).thenAnswer { Query<Tag>(tagsBucket) }

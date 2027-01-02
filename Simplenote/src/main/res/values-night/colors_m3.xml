@@ -18,5 +18,7 @@
     <!-- colorOnSurface (white) at the 38% alpha the M2 outlined text field stroke resolves. -->
     <color name="sn_outline">#61ffffff</color>
     <color name="sn_outline_variant">@color/divider_dark</color>
+    <color name="sn_error">@color/red_10</color>
+    <color name="sn_on_error">@color/gray_100</color>
 
 </resources>

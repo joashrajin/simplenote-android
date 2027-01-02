@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.search.NoteFilter
@@ -13,12 +14,16 @@ import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,6 +41,8 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.util.ArrayDeque
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 
 @ExperimentalCoroutinesApi
@@ -453,9 +460,16 @@ class SimperiumNotesRepositoryTest {
         assertEquals(listOf(NoteReference("ref1", "Meeting notes", date, 2)), references)
         verify(cursor).close()
         assertEquals(
-            listOf("deleted NOT_EQUAL_TO true", "content LIKE %simplenote://note/abc123%"),
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/abc123*\""),
             conditionsOf(executedQuery())
         )
+    }
+
+    @Test
+    fun referencesToWithBlankKeyReturnsEmptyWithoutQuerying() = runTest {
+        assertEquals(emptyList<NoteReference>(), repository.referencesTo(""))
+        assertEquals(emptyList<NoteReference>(), repository.referencesTo("   "))
+        verify(notesBucket, never()).query()
     }
 
     @Test
@@ -464,6 +478,128 @@ class SimperiumNotesRepositoryTest {
 
         assertEquals(emptyList<NoteReference>(), repository.referencesTo("abc123"))
         verify(cursor).close()
+    }
+
+    @Test
+    fun referencesToUsesSearchStatementsAllRowsWithCancellationSignal() = runTest {
+        val rawCursor = mock<Cursor>()
+        whenever(rawCursor.getColumnIndexOrThrow("object_key")).thenReturn(0)
+        val statements = mock<SearchStatements<Note>>()
+        whenever(statements.allRows(any(), any())).thenReturn(rawCursor)
+        val statementsRepository = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            NoteSearchDatabase { statements },
+        )
+
+        statementsRepository.referencesTo("abc123")
+
+        verify(notesBucket, never()).searchObjects(any())
+        verify(rawCursor).getColumnIndexOrThrow("object_key")
+        val queryCaptor = argumentCaptor<Query<Note>>()
+        val signalCaptor = argumentCaptor<CancellationSignal>()
+        verify(statements).allRows(queryCaptor.capture(), signalCaptor.capture())
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/abc123*\""),
+            conditionsOf(queryCaptor.firstValue)
+        )
+        assertFalse(signalCaptor.firstValue.isCanceled)
+    }
+
+    @Test(expected = CancellationException::class)
+    fun referencesToTranslatesOperationCanceledExceptionToCancellationException() = runTest {
+        val statements = mock<SearchStatements<Note>>()
+        whenever(statements.allRows(any(), any())).thenThrow(OperationCanceledException())
+        val statementsRepository = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            NoteSearchDatabase { statements },
+        )
+
+        statementsRepository.referencesTo("abc123")
+    }
+
+    @Test
+    fun referencesToCancellingDuringCursorLoopStopsAndClosesCursor() = runBlocking {
+        val firstRow = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val note = mock<Note>()
+        whenever(note.simperiumKey).thenReturn("ref1")
+        whenever(note.title).thenReturn("First")
+        whenever(note.modificationDate).thenReturn(Calendar.getInstance())
+        whenever(note.content).thenReturn("simplenote://note/abc123")
+        whenever(cursor.moveToNext()).thenReturn(true, true, false)
+        whenever(cursor.getObject()).thenAnswer {
+            firstRow.countDown()
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+            note
+        }
+        val ioRepository = SimperiumNotesRepository(notesBucket, SearchQueryBuilder(), Dispatchers.IO)
+
+        val job = launch(Dispatchers.Default) {
+            ioRepository.referencesTo("abc123")
+        }
+        assertTrue(firstRow.await(5, TimeUnit.SECONDS))
+        job.cancel()
+        cancelled.countDown()
+        withTimeout(5_000) { job.join() }
+
+        verify(cursor).close()
+        verify(cursor).getObject()
+        Unit
+    }
+
+    @Test
+    fun referencesToCountsLiteralLinksAndFiltersFalsePositivesAndNullRows() = runTest {
+        val date = Calendar.getInstance()
+        val regexWildcardFalsePositive = mock<Note>().apply {
+            whenever(simperiumKey).thenReturn("wrong1")
+            whenever(title).thenReturn("Wildcard")
+            whenever(modificationDate).thenReturn(date)
+            whenever(content).thenReturn("simplenote://note/noteX1-a%20@b")
+        }
+        val ftsPunctuationFalsePositive = mock<Note>().apply {
+            whenever(simperiumKey).thenReturn("wrong2")
+            whenever(title).thenReturn("Punctuation")
+            whenever(modificationDate).thenReturn(date)
+            whenever(content).thenReturn("simplenote note note.1-a%20@b")
+        }
+        val exactMatch = mock<Note>().apply {
+            whenever(simperiumKey).thenReturn("match1")
+            whenever(title).thenReturn("Exact")
+            whenever(modificationDate).thenReturn(date)
+            whenever(content).thenReturn("simplenote://note/note.1-a%20@b and simplenote://note/note.1-a%20@b")
+        }
+        whenever(cursor.moveToNext()).thenReturn(true, true, true, true, false)
+        whenever(cursor.getObject()).thenReturn(
+            regexWildcardFalsePositive,
+            null,
+            ftsPunctuationFalsePositive,
+            exactMatch,
+        )
+
+        val references = repository.referencesTo("note.1-a%20@b")
+
+        assertEquals(listOf(NoteReference("match1", "Exact", date, 2)), references)
+        verify(cursor).close()
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/note.1-a%20@b*\""),
+            conditionsOf(executedQuery())
+        )
+    }
+
+    @Test
+    fun referencesToEscapesEmbeddedDoubleQuotesInFullTextPhrase() = runTest {
+        whenever(cursor.moveToNext()).thenReturn(false)
+
+        repository.referencesTo("a\"b")
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "content MATCH \"note/a\"\"b*\""),
+            conditionsOf(executedQuery())
+        )
     }
 
     @Test

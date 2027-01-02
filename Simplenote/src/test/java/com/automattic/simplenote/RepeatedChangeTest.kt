@@ -41,7 +41,7 @@ import kotlin.concurrent.thread
  * asks for the version that the change made, which the app has by the time the answer is in.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = Application::class, shadows = [ShadowHeartbeatTask::class])
 class RepeatedChangeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val server = FakeSimperiumServer().apply { transformsOldChanges = true }
@@ -53,6 +53,7 @@ class RepeatedChangeTest {
 
     @After
     fun stop() {
+        ShadowHeartbeatTask.beforeSchedule = null
         apps.forEach { it.kill() }
         server.stop()
     }
@@ -695,6 +696,7 @@ class RepeatedChangeTest {
 
         assertSynced(5, THEIRS_TOO)
         assertStillSyncs()
+        assertNothingStored("note")
     }
 
     @Test
@@ -723,6 +725,7 @@ class RepeatedChangeTest {
         app.waitUntil("the tag is synced") {
             state() == listOf("post", "post") && app.sentChanges("tag").isEmpty() && app.queuedChanges("tag").isEmpty()
         }
+        assertNothingStored("tag")
     }
 
     @Test
@@ -739,6 +742,7 @@ class RepeatedChangeTest {
 
         assertSynced(5, THEIRS_TOO.mine() + "more\n")
         assertStillSyncs()
+        assertNothingStored("note")
     }
 
     @Test
@@ -756,6 +760,49 @@ class RepeatedChangeTest {
 
         assertSynced(5, THEIRS_TOO)
         assertStillSyncs()
+        assertNothingStored("note")
+    }
+
+    @Test
+    fun sendsALaterEditOnceWhenTheConnectionGoesAsItsLastAnswerIsHandled() = sendsALaterEditOnceWithoutAnAnswer {
+        var isHandled = false
+        ShadowHeartbeatTask.beforeSchedule = {
+            isHandled = true
+            it.disconnect()
+        }
+        server.sendHeldEntities()
+        assertTrue("the answer is handled", isHandled)
+    }
+
+    @Test
+    fun sendsALaterEditOnceWhenItsLastAnswerIsLost() = sendsALaterEditOnceWithoutAnAnswer {
+        app.disconnect()
+        server.holdsEntities = false
+    }
+
+    // The answer for version 3 is stored and that for version 4 never is. A change of another note moves the change
+    // version on, so no connection brings the changes of this note again.
+    private fun sendsALaterEditOnceWithoutAnAnswer(loseTheAnswer: () -> Unit) {
+        val text = START.mine() + "more\n"
+        editTwiceAroundAChangeThatDoesNotFit(secondEdit = text)
+        server.await { server.sendHeldAnswers() }
+        waitForRequest("e:$KEY.4")
+        server.sendOldestHeldEntity()
+        app.waitUntil("version 3 is stored") { copy()?.first == 3 }
+        // Time for what follows the store.
+        settle()
+        val other = server.await {
+            server.change(server.account(ACCOUNT), "note", "other", emptyNote().put("content", "other"))
+        }
+        push(other)
+        waitUntilApplied(other)
+
+        loseTheAnswer()
+        app.reconnect()
+
+        assertSynced(5, THEIRS_TOO.mine() + "more\n")
+        assertStillSyncs()
+        assertNothingStored("note")
     }
 
     /**
@@ -1661,6 +1708,10 @@ class RepeatedChangeTest {
         edit(text)
         assertSynced(version + 1, text)
     }
+
+    // What an earlier request had dropped goes too, not only what the last one had.
+    private fun assertNothingStored(bucket: String) =
+        assertEquals("stored changes", emptySet<String>() to emptySet<String>(), app.storedChanges(bucket))
 
     private fun settle() {
         val end = System.currentTimeMillis() + SETTLE_MILLIS

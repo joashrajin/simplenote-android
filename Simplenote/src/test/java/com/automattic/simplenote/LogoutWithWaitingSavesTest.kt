@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AuthUtils
@@ -15,9 +16,12 @@ import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Logs out as the app does, over the Simperium client the app builds, with its own pool and database. Robolectric's
@@ -41,7 +45,14 @@ class LogoutWithWaitingSavesTest {
         }
 
         val storedCount = notes.count()
-        AuthUtils.logOut(application)
+        val logoutDone = CountDownLatch(1)
+        AuthUtils.logOut(application) { logoutDone.countDown() }
+        val deadline = System.currentTimeMillis() + 30_000
+        while (logoutDone.count > 0 && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("Timed out waiting for logout", logoutDone.await(1, TimeUnit.SECONDS))
         assertTrue("every save was stored before the logout", storedCount < NOTE_COUNT)
 
         // The pool takes writes in order, so this one is stored after the old ones have run.

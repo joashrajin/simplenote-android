@@ -369,6 +369,30 @@ class NoteWriteQueueTest {
     }
 
     @Test
+    fun aNoteLoadedBeforeResetIsNotSavedAfterReset() {
+        fixture.addSyncedNote(KEY, "synced")
+        val beforeReset = bucket.get(KEY)
+        bucket.reset()
+
+        beforeReset.content = "stale edit"
+        beforeReset.save()
+        pool.runAll()
+
+        assertEquals(null, fixture.storedContent(KEY))
+        assertEquals(null, bucket.getUnstored(KEY))
+    }
+
+    @Test
+    fun aNoteCreatedAfterResetIsSavedNormally() {
+        bucket.reset()
+
+        create("after logout")
+        pool.runAll()
+
+        assertEquals("after logout", fixture.storedContent(KEY))
+    }
+
+    @Test
     fun aSaveIsCountedWhenItIsMadeAndNotAgainWhenItIsStored() {
         fixture.addSyncedNote(KEY, "synced")
 

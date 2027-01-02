@@ -562,7 +562,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     override fun store(bucket: Bucket<Note>, note: Note) {
         @Suppress("UNCHECKED_CAST")
         val store = stores[bucket.name] as BucketStore<Note>? ?: return
-        writeUnlessLoggedOut({ endLocalChange(note) }) {
+        writeUnlessLoggedOut(
+            onLocalChangeDiscarded = { endLocalChange(note) },
+            isCurrentEntity = { !note.isStaleAfterReset() },
+        ) {
             // Without room for this either, the server's text must not replace what the note has here.
             storedFromServer(bucket.name) {
                 // Before the row, as in [saveQueued].
@@ -854,7 +857,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
 
             override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-                writeUnlessLoggedOut({ endLocalChange(note) }) {
+                writeUnlessLoggedOut(
+                    onLocalChangeDiscarded = { endLocalChange(note) },
+                    isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+                ) {
                     val save = { store.save(note, key, json, indexes) }
 
                     when {
@@ -874,27 +880,31 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     }
                 }
 
-            override fun delete(note: T) = writeUnlessLoggedOut({ endLocalChange(note) }) {
-                val delete = { store.delete(note) }
-                var isKept = false
+            override fun delete(note: T) =
+                writeUnlessLoggedOut(
+                    onLocalChangeDiscarded = { endLocalChange(note) },
+                    isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+                ) {
+                    val delete = { store.delete(note) }
+                    var isKept = false
 
-                // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
-                if (isServerWrite()) {
-                    // Simperium's change thread goes on meanwhile, and can have added the same key again.
-                    storedFromServer(name) {
-                        synchronized(rowStoredAt) {
-                            isKept = isStoredSinceHandedOver(name, note.simperiumKey)
-                            if (!isKept) delete()
+                    // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
+                    if (isServerWrite()) {
+                        // Simperium's change thread goes on meanwhile, and can have added the same key again.
+                        storedFromServer(name) {
+                            synchronized(rowStoredAt) {
+                                isKept = isStoredSinceHandedOver(name, note.simperiumKey)
+                                if (!isKept) delete()
+                            }
                         }
+                    } else if (!wroteWithRoom(delete) && note is Note && hasRow(name, note.simperiumKey)) {
+                        // The row is deleted before its indexes, which alone can find no room.
+                        note.onDeleteFailed()
                     }
-                } else if (!wroteWithRoom(delete) && note is Note && hasRow(name, note.simperiumKey)) {
-                    // The row is deleted before its indexes, which alone can find no room.
-                    note.onDeleteFailed()
+                    // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
+                    // of room. A row that was added again can have the mark of a later delete.
+                    if (note is Note && !isKept) deletedByServer.remove(note.simperiumKey)
                 }
-                // The mark was for this row. One that a later save writes is read, and so is one that stays for lack
-                // of room. A row that was added again can have the mark of a later delete.
-                if (note is Note && !isKept) deletedByServer.remove(note.simperiumKey)
-            }
         }
 
     /**
@@ -1199,8 +1209,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 }
 
                 override fun queueLocalDeletion(note: Syncable): Change {
-                    writeUnlessLoggedOut({ endLocalChange(note) }) {}
-                    return channel.queueLocalDeletion(note)
+                    writeUnlessLoggedOut(
+                        onLocalChangeDiscarded = { endLocalChange(note) },
+                        isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+                    ) {}
+                    return guarded.queueLocalDeletion(note)
                 }
             }
         }
@@ -1300,13 +1313,17 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private fun SQLiteException.isFromLackOfRoom() = this is SQLiteFullException || this is SQLiteDiskIOException ||
         message?.contains("no transaction is active") == true
 
-    private fun writeUnlessLoggedOut(onLocalChangeDiscarded: () -> Unit = {}, write: () -> Unit) {
+    private fun writeUnlessLoggedOut(
+        onLocalChangeDiscarded: () -> Unit = {},
+        isCurrentEntity: () -> Boolean = { true },
+        write: () -> Unit,
+    ) {
         val task = currentTask.get()
 
         // A logout waits for the writes that have started, so that it empties the bucket after them.
         val isWritten = unlessLoggingOut {
             val writeLogin = threadLogin() ?: login
-            (writeLogin == login).also { isCurrent -> if (isCurrent) write() }
+            (writeLogin == login && isCurrentEntity()).also { isCurrent -> if (isCurrent) write() }
         } ?: false
 
         if (!isWritten && task != null && !task.isDownload) {

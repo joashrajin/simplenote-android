@@ -17,8 +17,10 @@ import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -60,11 +62,15 @@ class SimplenoteAppLockTest {
         val activity = Robolectric.buildActivity(Activity::class.java).create().get()
         val authUtilsStatic: MockedStatic<AuthUtils> = Mockito.mockStatic(AuthUtils::class.java)
         try {
+            authUtilsStatic.`when`<Any> { AuthUtils.logOut(eq(activity), any()) }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
             assertTrue(appLock.canSignOutToResetPasscode())
 
             appLock.signOutToResetPasscode(activity)
 
-            authUtilsStatic.verify { AuthUtils.logOut(activity) }
+            authUtilsStatic.verify { AuthUtils.logOut(eq(activity), any()) }
         } finally {
             authUtilsStatic.close()
         }
@@ -73,6 +79,54 @@ class SimplenoteAppLockTest {
         assertEquals(NotesActivity::class.java.name, started.component?.className)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+
+    @Test
+    fun signOutToResetPasscodeIgnoresDuplicateTriggerWhileLogoutIsInFlight() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val authUtilsStatic: MockedStatic<AuthUtils> = Mockito.mockStatic(AuthUtils::class.java)
+        var pendingCallback: Runnable? = null
+        try {
+            authUtilsStatic.`when`<Any> { AuthUtils.logOut(eq(activity), any()) }.thenAnswer { invocation ->
+                pendingCallback = invocation.getArgument(1)
+                null
+            }
+
+            appLock.signOutToResetPasscode(activity)
+            appLock.signOutToResetPasscode(activity)
+
+            authUtilsStatic.verify({ AuthUtils.logOut(eq(activity), any()) }, times(1))
+            assertNull(shadowOf(activity).peekNextStartedActivity())
+
+            pendingCallback!!.run()
+        } finally {
+            authUtilsStatic.close()
+        }
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(NotesActivity::class.java.name, started.component?.className)
+    }
+
+    @Test
+    fun signOutToResetPasscodeSkipsRestartWhenActivityIsDestroyedBeforeCallback() {
+        val controller = Robolectric.buildActivity(Activity::class.java).create()
+        val activity = controller.get()
+        val authUtilsStatic: MockedStatic<AuthUtils> = Mockito.mockStatic(AuthUtils::class.java)
+        var pendingCallback: Runnable? = null
+        try {
+            authUtilsStatic.`when`<Any> { AuthUtils.logOut(eq(activity), any()) }.thenAnswer { invocation ->
+                pendingCallback = invocation.getArgument(1)
+                null
+            }
+
+            appLock.signOutToResetPasscode(activity)
+            controller.destroy()
+            pendingCallback!!.run()
+        } finally {
+            authUtilsStatic.close()
+        }
+
+        assertNull(shadowOf(activity).peekNextStartedActivity())
     }
 
     @Test
@@ -86,9 +140,10 @@ class SimplenoteAppLockTest {
         try {
             // Like the real log out: clearing the passcode unregisters the lifecycle callbacks, so
             // the widget's onActivityDestroyed never reaches the app lock.
-            authUtilsStatic.`when`<Unit> { AuthUtils.logOut(unlockScreen) }.thenAnswer {
+            authUtilsStatic.`when`<Any> { AuthUtils.logOut(eq(unlockScreen), any()) }.thenAnswer { invocation ->
                 appLock.setPassword("")
-                Unit
+                invocation.getArgument<Runnable>(1).run()
+                null
             }
             appLock.signOutToResetPasscode(unlockScreen)
         } finally {

@@ -460,7 +460,7 @@ class NotesActivityShareIntakeTest {
         logIn(ACCOUNT_A)
         pendingShareStore.add("Not saved yet")
 
-        AuthUtils.logOut(appContext())
+        logOutViaAuthUtils()
 
         assertTrue(waitingShares().isEmpty())
     }
@@ -470,12 +470,23 @@ class NotesActivityShareIntakeTest {
         logOut()
         pendingShareStore.add("Waits for the login")
 
-        AuthUtils.logOut(appContext())
+        logOutViaAuthUtils()
         // A sign-in the app turned down leaves an empty token, which is no login either.
         user.accessToken = ""
-        AuthUtils.logOut(appContext())
+        logOutViaAuthUtils()
 
         assertEquals(listOf("Waits for the login"), waitingShares())
+    }
+
+    private fun logOutViaAuthUtils() {
+        val done = java.util.concurrent.CountDownLatch(1)
+        AuthUtils.logOut(appContext()) { done.countDown() }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (done.count > 0 && System.currentTimeMillis() < deadline) {
+            idle()
+            Thread.sleep(10)
+        }
+        assertTrue("Timed out waiting for AuthUtils.logOut", done.count == 0L)
     }
 
     @Test
@@ -922,7 +933,7 @@ class NotesActivityShareIntakeTest {
 
     private fun logOutAnyway() {
         (showingDialogs().single() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-        idle()
+        RobolectricTestSync.settle()
     }
 
     /** The screens opened for a result since the last call. */

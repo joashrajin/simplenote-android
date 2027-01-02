@@ -63,6 +63,7 @@ class PreferencesFragment : PreferenceFragmentCompat() {
     private var deleteAccountDialog: AlertDialog? = null
     private var renderedDeleteAccountState: DeleteAccountUiState? = null
     private var importNotesJob: Job? = null
+    private var isLoggingOut = false
 
     // A transfer holds this only weakly, so it has to live as long as the fragment.
     private val transferScreen = SettingsTransfers.Screen(::showTransferMessage)
@@ -110,6 +111,8 @@ class PreferencesFragment : PreferenceFragmentCompat() {
 
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
+            } else if (isLoggingOut) {
+                return@setOnPreferenceClickListener true
             } else {
                 viewModel.requestLogOut()?.let(::toast)
             }
@@ -504,15 +507,23 @@ class PreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun logOut() {
+        if (isLoggingOut) {
+            return
+        }
         val refusal = viewModel.confirmLogOut()
         if (refusal != null) {
             toast(refusal)
             return
         }
 
-        AuthUtils.logOut(requireContext())
-
-        requireActivity().finish()
+        isLoggingOut = true
+        AuthUtils.logOut(requireContext()) {
+            isLoggingOut = false
+            val hostActivity = activity
+            if (isAdded && hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
+                hostActivity.finish()
+            }
+        }
     }
 
     private fun exportData(uri: Uri, unsyncedOnly: Boolean) {

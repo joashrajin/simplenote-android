@@ -64,6 +64,7 @@ class Note : BucketObject {
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
+    internal var resetCount: Int? = null
 
     val title: String
         get() {
@@ -356,6 +357,13 @@ class Note : BucketObject {
         getWriteQueue()?.onDiscarded(this)
     }
 
+    /** Whether the bucket was reset (e.g. on logout) after this note was loaded or created. */
+    internal fun isStaleAfterReset(): Boolean {
+        val loadedAtReset = resetCount ?: return false
+        val currentReset = getWriteQueue()?.resetCount ?: return false
+        return loadedAtReset != currentReset
+    }
+
     /** The bucket found no room to delete the row, so the note is still here. */
     internal fun onDeleteFailed() {
         getWriteQueue()?.onDeleteFailed(simperiumKey)
@@ -422,6 +430,7 @@ class Note : BucketObject {
         }
         copy.setBucket(bucket)
         copy.setGhost(ghost)
+        copy.resetCount = resetCount
         return copy
     }
 
@@ -715,7 +724,8 @@ class Note : BucketObject {
         override fun indexesFor(note: Note): MutableList<Index> =
             super.indexesFor(note).filterNotTo(ArrayList()) { it.name in UNREAD_INDEX_NAMES }
 
-        override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
+        override fun build(key: String?, properties: JSONObject): Note =
+            Note(key, properties).also { it.resetCount = writeQueue?.resetCount }
 
         override fun buildWithDefaults(key: String, properties: JSONObject): Note {
             // Bucket.newObject builds from nothing, while a stored note has properties.

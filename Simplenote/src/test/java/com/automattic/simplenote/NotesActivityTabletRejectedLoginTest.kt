@@ -135,7 +135,7 @@ class NotesActivityTabletRejectedLoginTest {
         waitUntil("the warning shows") { isWarningShowing() }
 
         settle()
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertEquals(2, application.mBuckets.notes.count())
         assertEquals(OPEN_CONTENT, storedContent(OPEN_KEY))
         assertTrue(application.mBuckets.notes.get(OPEN_KEY).tags.contains(ADDED_TAG))
@@ -158,7 +158,7 @@ class NotesActivityTabletRejectedLoginTest {
         }
 
         settle()
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertTrue(application.mBuckets.notes.get(OPEN_KEY).tags.contains(ADDED_TAG))
     }
 
@@ -175,12 +175,12 @@ class NotesActivityTabletRejectedLoginTest {
         repositoryThread.isHolding = false
         idle()
 
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         repositoryThread.release()
         waitUntil("the warning shows") { isWarningShowing() }
 
         settle()
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertTrue(application.mBuckets.notes.get(OTHER_KEY).isDeleted)
     }
 
@@ -215,7 +215,7 @@ class NotesActivityTabletRejectedLoginTest {
 
     private fun assertNothingDeleted() {
         settle()
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertEquals(2, application.mBuckets.notes.count())
         assertEquals(TYPED_CONTENT, storedContent(OPEN_KEY))
         assertEquals(OPEN_KEY, paneKey())

@@ -11,6 +11,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
@@ -18,13 +19,13 @@ import kotlinx.coroutines.launch
  * The coroutine seam between the Java auth entry points — Simplenote, AuthUtils, WordPressUtils,
  * SimplenoteAuthenticationActivity, ReviewAccountVerifyEmailFragment — and [AccountRepository].
  *
- * [logInWithToken] and [logOut] bridge callers that were synchronous on the main thread to the
- * suspend repository with the eager Main.immediate shape: launched from the main thread the
- * coroutine starts undispatched, the repository's `withContext(NonCancellable + Main.immediate)`
- * continues inline, and the body has no suspension points, so the whole data sequence completes
- * before the bridge returns — the legacy synchronous guarantee. A caller arriving off the main
- * thread (none exists today) would dispatch to the main looper instead, with NonCancellable
- * still guaranteeing the begun sequence runs to completion exactly once.
+ * [logInWithToken] bridges callers that were synchronous on the main thread to the suspend
+ * repository with the eager Main.immediate shape: launched from the main thread with no logout in
+ * flight, the coroutine starts undispatched and completes inline; if a logout is in flight, it
+ * suspends until logout finishes.
+ *
+ * [logOut] runs [AccountRepository.logout] off the main thread under NonCancellable and delivers
+ * [onComplete] on the main thread once storage cleanup finishes.
  */
 object AccountStreams {
 
@@ -60,12 +61,22 @@ object AccountStreams {
     }
 
     @JvmStatic
-    fun logOut(repository: AccountRepository) {
-        CoroutineScope(Dispatchers.Main.immediate).launch {
-            // While the login is still stored.
-            repository.rememberLogout()
-            repository.logout()
-        }
+    @JvmOverloads
+    fun logOut(
+        repository: AccountRepository,
+        onComplete: Runnable = Runnable {},
+    ): Job = logOut(repository, beforeLogout = null, onComplete = onComplete)
+
+    internal fun logOut(
+        repository: AccountRepository,
+        beforeLogout: (suspend () -> Unit)?,
+        onComplete: Runnable = Runnable {},
+    ): Job = CoroutineScope(Dispatchers.Main.immediate).launch {
+        // While the login is still stored.
+        repository.rememberLogout()
+        beforeLogout?.invoke()
+        repository.logout()
+        onComplete.run()
     }
 
     /**

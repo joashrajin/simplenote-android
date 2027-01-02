@@ -101,8 +101,9 @@ class NotesActivityLoginLinkExportTest {
             .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
             .commit()
         authUtils = mockStatic(AuthUtils::class.java)
-        authUtils.`when`<Unit> { AuthUtils.logOut(any()) }.thenAnswer {
+        authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
             logouts++
+            invocation.getArgument<Runnable>(1).run()
             null
         }
     }

@@ -57,6 +57,7 @@ class PreferencesActivity : ThemedAppCompatActivity() {
     private val snackbarHostState = SnackbarHostState()
     private var appLanguage by mutableStateOf("")
     private var importNotesJob: Job? = null
+    private var isLoggingOut = false
 
     // A transfer holds this only weakly, so it has to live as long as the activity.
     private val transferScreen = SettingsTransfers.Screen(::showTransferMessage)
@@ -187,6 +188,9 @@ class PreferencesActivity : ThemedAppCompatActivity() {
         if (simperium.needsAuthorization()) {
             loginLauncher.launch(Intent(this, SimplenoteAuthenticationActivity::class.java))
         } else {
+            if (isLoggingOut) {
+                return
+            }
             viewModel.requestLogOut()?.let(::toast)
         }
     }
@@ -201,15 +205,22 @@ class PreferencesActivity : ThemedAppCompatActivity() {
     }
 
     private fun logOut() {
+        if (isLoggingOut) {
+            return
+        }
         val refusal = viewModel.confirmLogOut()
         if (refusal != null) {
             toast(refusal)
             return
         }
 
-        AuthUtils.logOut(this)
-
-        finish()
+        isLoggingOut = true
+        AuthUtils.logOut(this) {
+            isLoggingOut = false
+            if (!isFinishing && !isDestroyed) {
+                finish()
+            }
+        }
     }
 
     private fun importClicked() {

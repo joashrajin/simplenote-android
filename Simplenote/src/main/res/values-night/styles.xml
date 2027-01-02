@@ -114,6 +114,12 @@
         <item name="colorSurfaceContainerHigh">@color/background_dark_sepia_24</item>
     </style>
 
+    <!-- The usual dark dialog surface leaves the text buttons of some styles under 4.5:1. -->
+    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" parent="ThemeOverlay.Simplestyle.Dialog.Destructive">
+        <item name="android:colorBackground">@color/sn_surface_container_high</item>
+        <item name="colorSurfaceContainerHigh">@color/sn_surface_container_high</item>
+    </style>
+
     <style name="DrawerArrowStyle" parent="Widget.AppCompat.DrawerArrowToggle">
         <item name="color">?attr/toolbarIconColor</item>
         <item name="spinBars">true</item>

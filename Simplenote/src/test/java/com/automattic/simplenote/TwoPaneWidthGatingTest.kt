@@ -244,6 +244,20 @@ class TwoPaneWidthGatingTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp-normal-port")
+    fun drawerWidthFollowsTheWindowWidthInAShortSplit() {
+        val activity = launchNotesActivity()
+        val navigationView = activity.findViewById<NavigationView>(R.id.navigation_view)
+
+        RuntimeEnvironment.setQualifiers("w360dp-h250dp-normal-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+
+        val actionBarHeight = DisplayUtils.getActionBarHeight(activity)
+        assertEquals(DisplayUtils.dpToPx(activity, 360) - actionBarHeight, navigationView.layoutParams.width)
+    }
+
+    @Test
     @Config(qualifiers = "w840dp-h600dp-land")
     fun hideAndShowListToggleRestoresResponsivePaneWidths() {
         val activity = launchNotesActivity()

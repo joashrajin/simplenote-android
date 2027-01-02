@@ -15,7 +15,9 @@ import com.automattic.simplenote.utils.FileUtils
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
@@ -31,8 +33,9 @@ import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStream
+import java.io.SequenceInputStream
 import java.io.StringReader
 
 /**
@@ -44,6 +47,8 @@ import java.io.StringReader
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class ImporterTest {
+    @get:Rule
+    val folder = TemporaryFolder()
 
     private val notesRepository = mock<NotesRepository>()
     private val tagsRepository = mock<TagsRepository>()
@@ -391,7 +396,7 @@ class ImporterTest {
 
     @Test
     fun fromUriReturnsExactImportedNoteCount() {
-        val context = mock<Context>()
+        val context = mock<Context> { on { cacheDir } doReturn folder.root }
         val uri = mock<Uri>()
         val active = noteWithTags()
         val trashed = noteWithTags()
@@ -401,8 +406,8 @@ class ImporterTest {
         Mockito.mockStatic(FileUtils::class.java).use { fileUtils ->
             Mockito.mockStatic(AnalyticsTracker::class.java).use {
                 fileUtils.`when`<String?> { FileUtils.getFileExtension(context, uri) }.thenReturn("JSON")
-                fileUtils.`when`<BufferedReader> { FileUtils.openReader(context, uri) }
-                    .thenAnswer { BufferedReader(StringReader(json)) }
+                fileUtils.`when`<InputStream> { FileUtils.openInputStream(context, uri) }
+                    .thenAnswer { json.byteInputStream() }
 
                 val count = Importer.fromUri(context, uri, notesRepository, tagsRepository)
 
@@ -448,7 +453,111 @@ class ImporterTest {
         verify(notesRepository).saveImportedNote(exported)
     }
 
-    private fun importFile(displayName: String, mimeType: String, content: String): Int {
+    @Test
+    fun aJsonFileIsOpenedOnceSoAFailingReopenCannotLeaveAPartialImport() {
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenAnswer { noteWithTags() }
+        var opens = 0
+
+        val count = importFile("notes.json", "application/json") {
+            if (++opens == 1) TWO_NOTES.byteInputStream() else failingHalfWay(TWO_NOTES)
+        }
+
+        assertEquals(2, count)
+        assertEquals(1, opens)
+        assertNoCopyIsLeft()
+    }
+
+    @Test
+    fun aReadThatFailsHalfWaySavesNothing() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importFile("notes.json", "application/json") { failingHalfWay(TWO_NOTES) }
+        }
+
+        assertEquals(Importer.FailureReason.FileError, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+        assertNoCopyIsLeft()
+    }
+
+    // An export written over a longer one by a provider that does not truncate.
+    @Test
+    fun whatFollowsTheExportIsIgnored() {
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenAnswer { noteWithTags() }
+
+        listOf("\n  \"content\": \"old\"\n    }\n  ]\n}", "}", " {}", "\u0000\u0000", "\"").forEach { tail ->
+            assertEquals(tail, 2, importFile("notes.json", "application/json", TWO_NOTES + tail))
+        }
+    }
+
+    @Test
+    fun jsonThatIsNotStrictStillImports() {
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenAnswer { noteWithTags() }
+
+        listOf(
+            """// mine
+                {activeNotes: [{'content': 'a'}; /* b */ {content = b}]}""",
+            """{"activeNotes":[{"creationDate":"bad","creationDate":"2024-01-15T10:20:30.000Z"},{}]}""",
+        ).forEach { json ->
+            assertEquals(json, 2, importFile("notes.json", "application/json", json))
+        }
+    }
+
+    @Test
+    fun aValueThatCannotBeReadIntoANoteAbortsBeforeAnySave() {
+        val json = """{"activeNotes":[{"content":"a"},{"content":"b","x":1e999}]}"""
+
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importFile("notes.json", "application/json", json)
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+        assertNoCopyIsLeft()
+
+        val text = noteWithTags()
+        whenever(notesRepository.noteForImport(json + "\n")).thenReturn(text)
+        assertEquals(1, importFile("notes.json", "text/plain", json))
+        verify(notesRepository).saveImportedNote(text)
+        verify(notesRepository, never()).noteForImport(any<JSONObject>())
+        assertNoCopyIsLeft()
+    }
+
+    @Test
+    fun aBrokenUnicodeEscapeIsAParseError() {
+        val json = """{"activeNotes":[{"content":"\uZZZZ"}]}"""
+
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importFile("notes.json", "application/json", json)
+        }
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+
+        val text = noteWithTags()
+        whenever(notesRepository.noteForImport(json + "\n")).thenReturn(text)
+        assertEquals(1, importFile("notes.json", "text/plain", json))
+    }
+
+    @Test
+    fun theStartUpCleanUpDeletesACopyLeftByAKilledImport() {
+        folder.newFile("notes-import-123.tmp").writeText("note text")
+        folder.newFile("other")
+
+        NotesExport.deleteLeftovers(folder.root)
+
+        assertEquals(listOf("other"), folder.root.list()!!.toList())
+    }
+
+    private fun assertNoCopyIsLeft() = assertEquals(emptyList<String>(), folder.root.list()!!.toList())
+
+    private fun failingHalfWay(content: String): InputStream = SequenceInputStream(
+        content.substring(0, content.length / 2).byteInputStream(),
+        object : InputStream() {
+            override fun read(): Int = throw IOException("connection lost")
+        },
+    )
+
+    private fun importFile(displayName: String, mimeType: String, content: String): Int =
+        importFile(displayName, mimeType) { content.byteInputStream() }
+
+    private fun importFile(displayName: String, mimeType: String, open: () -> InputStream): Int {
         val cursor = mock<Cursor> {
             on { moveToFirst() } doReturn true
             on { getColumnIndex(OpenableColumns.DISPLAY_NAME) } doReturn 0
@@ -458,9 +567,12 @@ class ImporterTest {
         val resolver = mock<ContentResolver> {
             on { query(eq(uri), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()) } doReturn cursor
             on { getType(uri) } doReturn mimeType
-            on { openInputStream(uri) } doAnswer { content.byteInputStream() }
+            on { openInputStream(uri) } doAnswer { open() }
         }
-        val context = mock<Context> { on { contentResolver } doReturn resolver }
+        val context = mock<Context> {
+            on { contentResolver } doReturn resolver
+            on { cacheDir } doReturn folder.root
+        }
         val mimeTypes = mock<MimeTypeMap> {
             on { getExtensionFromMimeType("text/plain") } doReturn "txt"
             on { getExtensionFromMimeType("text/markdown") } doReturn "md"
@@ -476,5 +588,9 @@ class ImporterTest {
 
     private fun noteWithTags(vararg tagNames: String): Note = mock {
         on { tags } doReturn tagNames.toList()
+    }
+
+    private companion object {
+        const val TWO_NOTES = """{"activeNotes":[{"content":"a"},{"content":"b"}]}"""
     }
 }

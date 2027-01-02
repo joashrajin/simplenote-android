@@ -141,9 +141,11 @@ class ImporterStreamingTest {
             val targetFixture = NotesBucketFixture(targetDb)
             targetFixture.pool.holds = false
             val targetStatements = SearchStatements(targetDb, Note.BUCKET_NAME, Note.Schema())
-            val targetRepo = SimperiumNotesRepository(targetFixture.bucket, SearchQueryBuilder(), Dispatchers.Unconfined) {
-                targetStatements
-            }
+            val targetRepo = SimperiumNotesRepository(
+                targetFixture.bucket,
+                SearchQueryBuilder(),
+                Dispatchers.Unconfined,
+            ) { targetStatements }
 
             val importedCount = Mockito.mockStatic(AnalyticsTracker::class.java).use {
                 Importer.fromUri(context, Uri.fromFile(exportFile), targetRepo, tagsRepository)

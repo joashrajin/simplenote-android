@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
 import java.io.Reader
 import java.io.StringReader
@@ -40,10 +41,10 @@ class Importer(
     @Throws(ImportException::class)
     internal fun importJsonStream(openReader: () -> Reader): Int {
         try {
-            JsonReader(openReader()).use { reader ->
+            jsonReader(openReader()).use { reader ->
                 validateJsonExport(reader)
             }
-            return JsonReader(openReader()).use { reader ->
+            return jsonReader(openReader()).use { reader ->
                 saveJsonExport(reader)
             }
         } catch (e: Exception) {
@@ -51,6 +52,8 @@ class Importer(
                 is JSONException,
                 is ParseException,
                 is IllegalStateException,
+                // JsonReader lets this out for a broken unicode escape.
+                is NumberFormatException,
                 is MalformedJsonException,
                 is EOFException -> throw ImportException(FailureReason.ParseError)
                 is IOException -> throw ImportException(FailureReason.FileError)
@@ -58,6 +61,9 @@ class Importer(
             }
         }
     }
+
+    // Lenient, as the JSONObject that older versions read exports with was.
+    private fun jsonReader(reader: Reader) = JsonReader(reader).apply { isLenient = true }
 
     private fun importPlaintext(content: String): Int {
         val note = notesRepository.noteForImport(content)
@@ -112,10 +118,7 @@ class Importer(
             }
         }
         reader.endObject()
-
-        if (reader.peek() != JsonToken.END_DOCUMENT) {
-            throw MalformedJsonException("Unexpected trailing JSON content")
-        }
+        // Nothing after the object is read: writing over a longer file without truncating it leaves its end there.
 
         if (!hasActiveNotes && !hasTrashedNotes) {
             throw JSONException("Neither activeNotes nor trashedNotes is present")
@@ -134,33 +137,17 @@ class Importer(
         reader.endArray()
     }
 
+    // Reads the note as the saving pass does, so that nothing can fail there after other notes were saved.
     private fun validateNote(reader: JsonReader) {
         if (reader.peek() != JsonToken.BEGIN_OBJECT) {
             throw JSONException("Note entry must be a JSON object")
         }
 
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "creationDate" -> validateDate(reader, "creationDate")
-                "lastModified" -> validateDate(reader, "lastModified")
-                "tags" -> {
-                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-                        throw JSONException("tags must be a JSON array")
-                    }
-                    reader.skipValue()
-                }
-                else -> reader.skipValue()
-            }
+        val note = readJsonObject(reader)
+        for (name in listOf("creationDate", "lastModified")) {
+            if (note.has(name)) DateTimeUtils.getDateCalendar(note.getString(name))
         }
-        reader.endObject()
-    }
-
-    private fun validateDate(reader: JsonReader, fieldName: String) {
-        if (reader.peek() != JsonToken.STRING) {
-            throw JSONException("$fieldName must be a string")
-        }
-        DateTimeUtils.getDateCalendar(reader.nextString())
+        if (note.has("tags")) note.getJSONArray("tags")
     }
 
     private fun saveJsonExport(reader: JsonReader): Int {
@@ -244,6 +231,9 @@ class Importer(
     class ImportException(val reason: FailureReason) : Exception()
 
     companion object {
+        /** Names the copies in the cache directory, which hold note text. */
+        internal const val TEMP_PREFIX = "notes-import-"
+
         @JvmStatic
         @Throws(ImportException::class)
         fun fromUri(
@@ -256,17 +246,19 @@ class Importer(
                 var fileType = FileUtils.getFileExtension(context, uri)?.lowercase(Locale.ROOT)
                 val importer = Importer(notesRepository, tagsRepository)
                 val importedCount = when (fileType) {
-                    "json" -> try {
-                        importer.importJsonStream { FileUtils.openReader(context, uri) }
-                    } catch (e: ImportException) {
-                        // Only the name calls it JSON: a text file that is no export still imports as the text it is.
-                        if (e.reason != FailureReason.ParseError ||
-                            FileUtils.getProviderExtension(context, uri) != "txt"
-                        ) {
-                            throw e
+                    "json" -> withPrivateCopy(context, uri) { copy ->
+                        try {
+                            importer.importJsonStream { copy.bufferedReader() }
+                        } catch (e: ImportException) {
+                            // Only the name calls it JSON: a text file that is no export still imports as its text.
+                            if (e.reason != FailureReason.ParseError ||
+                                FileUtils.getProviderExtension(context, uri) != "txt"
+                            ) {
+                                throw e
+                            }
+                            fileType = "txt"
+                            importer.dispatchFileImport(fileType, FileUtils.readText(copy.bufferedReader()))
                         }
-                        fileType = "txt"
-                        importer.dispatchFileImport(fileType, FileUtils.readFile(context, uri))
                     }
                     "md", "markdown", "txt" ->
                         importer.dispatchFileImport(fileType, FileUtils.readFile(context, uri))
@@ -281,6 +273,19 @@ class Importer(
                 return importedCount
             } catch (_: IOException) {
                 throw ImportException(FailureReason.FileError)
+            }
+        }
+
+        // The export is gone through twice, and a provider may fail or serve something else the second time.
+        private fun <T> withPrivateCopy(context: Context, uri: Uri, block: (File) -> T): T {
+            val copy = File.createTempFile(TEMP_PREFIX, null, context.cacheDir)
+            return try {
+                FileUtils.openInputStream(context, uri).use { input ->
+                    copy.outputStream().use { input.copyTo(it) }
+                }
+                block(copy)
+            } finally {
+                copy.delete()
             }
         }
     }

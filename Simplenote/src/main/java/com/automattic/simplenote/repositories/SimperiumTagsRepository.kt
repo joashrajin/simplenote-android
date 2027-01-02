@@ -23,10 +23,8 @@ import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flowOn
@@ -222,43 +220,19 @@ class SimperiumTagsRepository @Inject constructor(
         changes.flatMapTo(HashSet()) { listOfNotNull(it.key, it.newKey) }
     }
 
-    override suspend fun tagsChanged(): Flow<Boolean> = callbackFlow {
-        val callbackOnSaveObject = Bucket.OnSaveObjectListener<Tag> { _, _ -> trySend(true).isSuccess }
-        val callbackOnDeleteObject = Bucket.OnDeleteObjectListener<Tag> { _, _ -> trySend(true).isSuccess }
-        val callbackOnNetworkChange = Bucket.OnNetworkChangeListener<Tag> { _, _, _ -> trySend(true).isSuccess }
-
-        tagsBucket.addOnSaveObjectListener(callbackOnSaveObject)
-        tagsBucket.addOnDeleteObjectListener(callbackOnDeleteObject)
-        tagsBucket.addOnNetworkChangeListener(callbackOnNetworkChange)
-        AppLog.add(AppLog.Type.SYNC, "Added tag bucket listener (TagsActivity)")
-
-        awaitClose {
-            tagsBucket.removeOnSaveObjectListener(callbackOnSaveObject)
-            tagsBucket.removeOnDeleteObjectListener(callbackOnDeleteObject)
-            tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
-            AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)")
-        }
-    }.conflate().flowOn(ioDispatcher)
+    override suspend fun tagsChanged(): Flow<Boolean> = tagsBucket.changeSignals(
+        value = true,
+        onAttach = { AppLog.add(AppLog.Type.SYNC, "Added tag bucket listener (TagsActivity)") },
+        onDetach = { AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)") },
+    ).conflate().flowOn(ioDispatcher)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = callbackFlow {
-        val callbackOnSaveObject = Bucket.OnSaveObjectListener<Tag> { _, _ -> trySend(Unit).isSuccess }
-        val callbackOnDeleteObject = Bucket.OnDeleteObjectListener<Tag> { _, _ -> trySend(Unit).isSuccess }
-        val callbackOnNetworkChange = Bucket.OnNetworkChangeListener<Tag> { _, _, _ -> trySend(Unit).isSuccess }
-
-        tagsBucket.addOnSaveObjectListener(callbackOnSaveObject)
-        tagsBucket.addOnDeleteObjectListener(callbackOnDeleteObject)
-        tagsBucket.addOnNetworkChangeListener(callbackOnNetworkChange)
-        AppLog.add(AppLog.Type.SYNC, "Added tag bucket listeners (NotesActivity)")
-        trySend(Unit)
-
-        awaitClose {
-            tagsBucket.removeOnSaveObjectListener(callbackOnSaveObject)
-            tagsBucket.removeOnDeleteObjectListener(callbackOnDeleteObject)
-            tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
-            AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listeners (NotesActivity)")
-        }
-    }.conflate().mapLatest {
+    override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = tagsBucket.changeSignals(
+        value = Unit,
+        emitInitial = true,
+        onAttach = { AppLog.add(AppLog.Type.SYNC, "Added tag bucket listeners (NotesActivity)") },
+        onDetach = { AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listeners (NotesActivity)") },
+    ).conflate().mapLatest {
         withContext(ioDispatcher) {
             val query = if (sortAlphabetically) {
                 Tag.allSortedAlphabetically(tagsBucket)

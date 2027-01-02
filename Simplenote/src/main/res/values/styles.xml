@@ -155,8 +155,13 @@
         <item name="buttonBarPositiveButtonStyle">@style/Widget.Simplenote.Button.DialogDestructive</item>
     </style>
 
-    <!-- The log out dialog of the passcode screen is destructive too. -->
-    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" parent="ThemeOverlay.Simplestyle.Dialog.Destructive" />
+    <!-- The log out dialog of the passcode screen is destructive too. The dialog surface of some styles,
+         and the tint of an elevated surface, leave its text buttons under 4.5:1. -->
+    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" parent="ThemeOverlay.Simplestyle.Dialog.Destructive">
+        <item name="android:colorBackground">@color/background_light</item>
+        <item name="colorSurfaceContainerHigh">@color/background_light</item>
+        <item name="elevationOverlayEnabled">false</item>
+    </style>
 
     <style name="Widget.Simplenote.Button.DialogDestructive" parent="Widget.Material3.Button.TextButton.Dialog">
         <item name="android:textColor">@color/sn_error</item>

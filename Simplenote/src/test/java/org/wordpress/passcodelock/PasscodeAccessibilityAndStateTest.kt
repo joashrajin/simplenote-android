@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.os.Looper
 import android.util.TypedValue
@@ -42,6 +45,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.compose.PasscodeScreenTags
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.google.android.material.shape.MaterialShapeDrawable
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -517,8 +521,13 @@ class PasscodeAccessibilityAndStateTest {
     fun logOutDialogButtonsAreReadableInTheDarkTheme() = assertDialogButtonsAreReadable()
 
     @Test
+    fun logOutDialogButtonsAreReadableInEveryLightStyle() = assertDialogButtonsAreReadableInEveryStyle()
+
+    @Test
     @Config(qualifiers = "night")
-    fun logOutDialogButtonsAreReadableInEveryDarkStyle() {
+    fun logOutDialogButtonsAreReadableInEveryDarkStyle() = assertDialogButtonsAreReadableInEveryStyle()
+
+    private fun assertDialogButtonsAreReadableInEveryStyle() {
         listOf(
             ThemeUtils.STYLE_BLACK,
             ThemeUtils.STYLE_CLASSIC,
@@ -551,12 +560,29 @@ class PasscodeAccessibilityAndStateTest {
             val attr = com.google.android.material.R.attr.colorSurfaceContainerHigh
             assertTrue(dialog.context.theme.resolveAttribute(attr, it, true))
         }.data
-        listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE).forEach { which ->
-            val contrast = ColorUtils.calculateContrast(dialog.getButton(which).currentTextColor, surface)
-            assertTrue("Contrast was $contrast", contrast >= 4.5)
+        val style = PrefUtils.getStyleIndexSelected(application)
+        assertEquals(
+            dialog.context.getColor(R.color.sn_error),
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).currentTextColor,
+        )
+        // The attribute alone misses the tint an elevated surface can get when it is drawn.
+        listOf(surface, drawnSurfaceColor(dialog)).forEach { background ->
+            listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE).forEach { which ->
+                val contrast = ColorUtils.calculateContrast(dialog.getButton(which).currentTextColor, background)
+                assertTrue("Contrast was $contrast in style $style, button $which", contrast >= 4.5)
+            }
         }
         dialog.dismiss()
         controller.pause().stop().destroy()
+    }
+
+    private fun drawnSurfaceColor(dialog: AlertDialog): Int {
+        val inset = dialog.window!!.decorView.background as InsetDrawable
+        val surface = inset.drawable as MaterialShapeDrawable
+        val bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+        surface.setBounds(0, 0, bitmap.width, bitmap.height)
+        surface.draw(Canvas(bitmap))
+        return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
     }
 
     private fun Bundle.contains(text: String): Boolean = keySet().any { key ->

@@ -5,6 +5,7 @@ import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import androidx.core.content.ContextCompat
 import com.automattic.simplenote.R
 import com.automattic.simplenote.widgets.CenteredImageSpan
@@ -66,6 +67,72 @@ object ChecklistUtils {
         }
 
         return editable
+    }
+
+    /**
+     * Converts checklist [CheckableSpan] runs or raw markdown checklist markers in [text] into
+     * localized spoken labels ("Checked" / "Unchecked") for accessibility announcements.
+     */
+    @JvmStatic
+    fun toSpokenText(context: Context, text: CharSequence?): String {
+        if (text.isNullOrEmpty()) {
+            return ""
+        }
+
+        val checkedLabel by lazy(LazyThreadSafetyMode.NONE) {
+            context.getString(R.string.checklist_item_checked)
+        }
+        val uncheckedLabel by lazy(LazyThreadSafetyMode.NONE) {
+            context.getString(R.string.checklist_item_unchecked)
+        }
+
+        val afterSpans: CharSequence = if (text is Spanned) {
+            val spans = text.getSpans(0, text.length, CheckableSpan::class.java)
+                .mapNotNull { span ->
+                    val start = text.getSpanStart(span)
+                    val end = text.getSpanEnd(span)
+                    if (start >= 0 && end > start) Triple(start, end, span.isChecked) else null
+                }
+                .sortedBy { it.first }
+            if (spans.isEmpty()) {
+                text
+            } else {
+                replaceRangesWithSpokenLabels(text, spans, checkedLabel, uncheckedLabel)
+            }
+        } else {
+            text
+        }
+
+        val matches = collectChecklistMatches(afterSpans, CHECKLIST_REGEX)
+        if (matches.isEmpty()) {
+            return afterSpans.toString()
+        }
+
+        val ranges = matches.map { Triple(it.start, it.end, it.checkableSpan.isChecked) }
+        return replaceRangesWithSpokenLabels(afterSpans, ranges, checkedLabel, uncheckedLabel)
+    }
+
+    private fun replaceRangesWithSpokenLabels(
+        source: CharSequence,
+        ranges: List<Triple<Int, Int, Boolean>>,
+        checkedLabel: String,
+        uncheckedLabel: String,
+    ): String {
+        val result = StringBuilder(source.length + ranges.size * 10)
+        var cursor = 0
+        for ((start, end, isChecked) in ranges) {
+            if (start < cursor) {
+                continue
+            }
+            result.append(source, cursor, start)
+            result.append(if (isChecked) checkedLabel else uncheckedLabel)
+            if (end < source.length && !source[end].isWhitespace()) {
+                result.append(' ')
+            }
+            cursor = end
+        }
+        result.append(source, cursor, source.length)
+        return result.toString()
     }
 
     /**

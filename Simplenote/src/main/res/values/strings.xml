@@ -574,4 +574,9 @@
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
+
+    <string name="note_row_state_open">Open</string>
+    <string name="note_row_accessibility_join">%1$s, %2$s</string>
+    <string name="checklist_item_checked">Checked</string>
+    <string name="checklist_item_unchecked">Unchecked</string>
 </resources>

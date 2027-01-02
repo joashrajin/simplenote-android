@@ -182,6 +182,10 @@ class FakeSimperiumServer : ConnectionProvider {
     var socketCount = 0
         private set
 
+    /** Runs on the server's thread before a page of an index of [bucket] is made. */
+    @Volatile
+    var beforeIndex: (bucket: String) -> Unit = {}
+
     /** How many entities a page of an index has. */
     @Volatile
     var indexPageSize = Int.MAX_VALUE
@@ -372,6 +376,7 @@ class FakeSimperiumServer : ConnectionProvider {
             "i" -> {
                 // "1:<mark>::<limit>", where the mark is how many came in the pages before.
                 val from = content.split(":").getOrNull(1)?.toIntOrNull() ?: 0
+                beforeIndex(socket.buckets.getValue(channel))
                 socket.reply("$channel:i:${index(socket.account, socket.buckets.getValue(channel), from)}")
             }
             "cv" -> {

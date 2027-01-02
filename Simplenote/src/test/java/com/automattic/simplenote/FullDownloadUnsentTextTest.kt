@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
 import com.simperium.client.BucketSchema
+import com.simperium.client.Change
+import com.simperium.client.Channel
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
@@ -46,6 +48,10 @@ class FullDownloadUnsentTextTest {
     /** Runs before each write of a note's row, on the thread that writes it. */
     @Volatile
     private var beforeRowWrite: (Note) -> Unit = {}
+
+    /** Runs before a change of a note is stored as queued. */
+    @Volatile
+    private var queueHook: () -> Unit = {}
 
     @After
     fun close() {
@@ -571,6 +577,219 @@ class FullDownloadUnsentTextTest {
         app.assertKept(TYPED)
     }
 
+    @Test
+    fun aChangeThatTheServerHadAndThatWasRewordedElsewhereIsNotAddedTwice() {
+        val app = deviceWithAChangeWhoseAnswerIsLost()
+        editElsewhere("line one\nworded otherwise")
+
+        app.downloadAndResend()
+
+        assertEquals("line one\nworded otherwise", server.await { serverData(KEY).getString("content") })
+        assertEquals(listOf("line one\ntyped"), app.copies())
+        app.awaitAgreement()
+    }
+
+    @Test
+    fun aNewNoteWhoseAddHadNoAnswerIsNotDoubled() {
+        val app = deviceWith(KEY)
+        server.holdsAnswers = true
+        app.notes.newObject(NEW_KEY).apply { content = "Shopping\nmilk" }.save()
+        app.waitUntil("the server has the note") {
+            server.await { server.account(ACCOUNT).entitiesOf("note")[NEW_KEY] } != null
+        }
+        app.disconnect()
+        server.holdsAnswers = false
+        editElsewhere("Shopping\nbread\nmilk", NEW_KEY)
+
+        app.downloadAndResend()
+
+        assertEquals("Shopping\nbread\nmilk", server.await { serverData(NEW_KEY).getString("content") })
+        assertEquals(listOf("Shopping\nmilk"), app.onDevice().filterKeys { it != KEY && it != NEW_KEY }.values.toList())
+        app.awaitAgreement()
+    }
+
+    @Test
+    fun textTypedOnAfterAChangeWhoseAnswerIsLostIsMergedOnce() {
+        val app = deviceWithAChangeWhoseAnswerIsLost()
+        app.editOffline("line one\ntyped and more")
+        editElsewhere("first\nline one\ntyped")
+
+        app.downloadAndResend()
+
+        assertEquals("first\nline one\ntyped and more", server.await { serverData(KEY).getString("content") })
+        assertEquals(setOf(KEY), app.onDevice().keys)
+        app.awaitAgreement()
+    }
+
+    @Test
+    fun aRowThatAKilledProcessLeftBehindIsNotTakenForAnEdit() = assertRowBehindTakesTheServersText(isMarked = true)
+
+    // As after an update from a version that kept no such mark.
+    @Test
+    fun aRowLeftBehindWithoutAMarkIsNotTakenForAnEdit() = assertRowBehindTakesTheServersText(isMarked = false)
+
+    private fun assertRowBehindTakesTheServersText(isMarked: Boolean) {
+        val app = deviceWith(KEY)
+        val never = CountDownLatch(1).also { releases += it }
+        val reached = CountDownLatch(1)
+        beforeRowWrite = {
+            if ("elsewhere" in it.content) {
+                reached.countDown()
+                never.await()
+            }
+        }
+        pushElsewhere("line one\nadded elsewhere")
+        assertTrue(reached.await(10, TimeUnit.SECONDS))
+        app.kill()
+        beforeRowWrite = {}
+        editElsewhere("line one\nadded elsewhere\nand more")
+
+        val restarted = newApp()
+        if (!isMarked) restarted.execSql("DELETE FROM unwritten_rows")
+        restarted.notes.setChangeVersion(TOO_OLD)
+        restarted.start()
+        restarted.awaitAgreement()
+
+        val onServer = server.await { serverData(KEY).getString("content") }
+        assertEquals("line one\nadded elsewhere\nand more", onServer)
+        assertEquals(setOf(KEY), restarted.onDevice().keys)
+    }
+
+    // The merge is stored, and the process dies before its change is.
+    @Test
+    fun aMergedTextThatWasNotQueuedIsKeptThroughTheNextDownload() {
+        val app = deviceWithEditChangedElsewhere()
+        val never = CountDownLatch(1).also { releases += it }
+        val reached = CountDownLatch(1)
+        queueHook = {
+            reached.countDown()
+            never.await()
+        }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        assertTrue(reached.await(10, TimeUnit.SECONDS))
+        app.kill()
+        queueHook = {}
+        editElsewhere("changed once more\nline one")
+
+        val restarted = newApp()
+        restarted.notes.setChangeVersion(TOO_OLD)
+        restarted.start()
+        restarted.awaitAgreement()
+
+        restarted.assertKept(TYPED)
+    }
+
+    @Test
+    fun aSaveThatFindsTheDownloadNotStoredYetIsNotStoredOverIt() {
+        val app = deviceWith(KEY)
+        app.disconnect()
+        editElsewhere("changed elsewhere\nline one")
+        val saving = CountDownLatch(1).also { releases += it }
+        val downloaded = CountDownLatch(1).also { releases += it }
+        server.holdsEntities = true
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the note is asked for") { server.requests.any { ":e:$KEY.2" in it } }
+        app.notes.addOnNetworkChangeListener { _, type, key ->
+            if (type == Bucket.ChangeType.MODIFY && key == KEY) downloaded.countDown()
+        }
+        val main = Thread.currentThread()
+        beforeRowWrite = {
+            if (writer() == null && Thread.currentThread() != main && saving.count > 0) {
+                saving.countDown()
+                downloaded.await(3, TimeUnit.SECONDS)
+            }
+        }
+
+        app.edit(KEY) { content = "line one\ntyped" }
+        assertTrue(saving.await(10, TimeUnit.SECONDS))
+        server.sendHeldEntities()
+        app.awaitAgreement()
+
+        val onServer = server.await { serverData(KEY).getString("content") }
+        assertEquals("changed elsewhere\nline one\ntyped", onServer)
+    }
+
+    @Test
+    fun aLogoutRightAfterAClashIsStoredLeavesTheNextDownloadToFinish() {
+        val app = deviceWith(KEY)
+        app.disconnect()
+        app.editOffline("buy bread and butter today")
+        editElsewhere("sell eggs tomorrow")
+        val reached = CountDownLatch(1)
+        val resume = CountDownLatch(1).also { releases += it }
+        app.notes.addOnNetworkChangeListener { _, type, _ ->
+            if (type == Bucket.ChangeType.INSERT && resume.count > 0) {
+                reached.countDown()
+                resume.await(10, TimeUnit.SECONDS)
+            }
+        }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        assertTrue(reached.await(10, TimeUnit.SECONDS))
+
+        app.logOut()
+        resume.countDown()
+        app.logIn(ACCOUNT)
+
+        app.waitUntil("the notes are downloaded") {
+            app.channel("note").haveCompleteIndex() && app.onDevice()[KEY] == "sell eggs tomorrow"
+        }
+    }
+
+    @Test
+    fun whatADownloadReplacedIsForgottenOnceItIsDone() {
+        val app = deviceWithEditChangedElsewhere()
+
+        app.downloadAgain()
+
+        val writes = ReflectionHelpers.getField<Any>(app, "backgroundWrites")
+        val downloads = ReflectionHelpers.getField<Any>(writes, "downloaded")
+        app.waitUntil("nothing is held") {
+            ReflectionHelpers.getField<Map<*, *>>(downloads, "replaced").isEmpty()
+        }
+    }
+
+    // A change of the note arrives after the download was asked for and before its list of notes is made.
+    @Test
+    fun anEditStaysWhenTheNoteIsAskedForAsTheDownloadListsIt() {
+        val app = deviceWithEditChangedElsewhere()
+        server.beforeIndex = { bucket ->
+            if (bucket == "note") {
+                server.beforeIndex = {}
+                val account = server.account(ACCOUNT)
+                val data = JSONObject(serverData(KEY).toString()).put("content", "changed again\nline one")
+                server.socket.push(account, "note", server.change(account, "note", KEY, data))
+                server.holdsEntities = true
+            }
+        }
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("it is asked for twice") { server.requests.count { ":e:$KEY.3" in it } == 2 }
+
+        server.sendHeldEntities()
+        app.awaitAgreement()
+
+        app.assertKept(TYPED)
+        assertTrue(app.text(KEY), "changed again" in app.text(KEY))
+    }
+
+    @Test
+    fun aDownloadedRowIsIndexedAndNotLeftToBeIndexedAgain() {
+        val app = deviceWithEditChangedElsewhere()
+
+        app.downloadAgain()
+
+        fun count(query: String) = app.database.rawQuery(query, arrayOf(KEY)).use {
+            it.moveToFirst()
+            it.getInt(0)
+        }
+        assertEquals(0, count("SELECT COUNT(*) FROM stale_rows WHERE bucket='note' AND key=?"))
+        assertTrue(count("SELECT COUNT(*) FROM indexes WHERE bucket='note' AND key=?") > 0)
+        assertEquals(1, count("SELECT COUNT(*) FROM note_ft WHERE key=? AND content LIKE '%changed elsewhere%'"))
+    }
+
     /** The method of Bucket that a download or merge writes the row through, or null for a save made here. */
     private fun writer(): String? = writer(Throwable().stackTrace)
 
@@ -725,7 +944,22 @@ class FullDownloadUnsentTextTest {
         }
     }
 
-    private fun newApp() = SyncedApp(context, server, storeFault = { watched(it) }).also { apps += it }
+    private fun newApp() = SyncedApp(context, server, queueFault = ::watchedQueue, storeFault = { watched(it) })
+        .also { apps += it }
+
+    private fun watchedQueue(queue: Channel.Serializer): Channel.Serializer = object : Channel.Serializer by queue {
+        override fun onQueueChange(change: Change) {
+            if (change.bucketName == "note") queueHook()
+            queue.onQueueChange(change)
+        }
+    }
+
+    /** As [editElsewhere] for [KEY], and sent to the app at once. */
+    private fun pushElsewhere(content: String) = server.await {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(serverData(KEY).toString()).put("content", content)
+        server.socket.push(account, "note", server.change(account, "note", KEY, data))
+    }
 
     private fun addElsewhere(key: String, content: String, isComplete: Boolean = true) = server.await {
         val data = JSONObject()
@@ -833,6 +1067,7 @@ class FullDownloadUnsentTextTest {
 
     companion object {
         private const val KEY = "synced-note"
+        private const val NEW_KEY = "added-here"
         private const val ACCOUNT = "me"
         private const val TOO_OLD = "too-old"
         private const val TYPED = "typed"

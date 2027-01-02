@@ -55,6 +55,9 @@ interface ChangeThreadWrites {
 
     /** What the answer to a change that couldn't be applied brings, while its task stores the note of [key]. */
     fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost?
+
+    /** Every save made so far is stored, as the bucket reports a download. */
+    fun forgetReplaced(bucket: Bucket<Note>)
 }
 
 /**
@@ -167,6 +170,9 @@ class NoteWriteQueue private constructor(
 
     /** A copy of the newest save of [key] that isn't stored yet, or null if the bucket's copy is the newest. */
     fun newest(key: String): Note? = synchronized(lock) { writes[key]?.newest }?.copy()
+
+    /** Whether a save of [key] isn't stored yet. */
+    internal fun isWaiting(key: String): Boolean = synchronized(lock) { writes[key]?.newest != null }
 
     /** Copies of the saves that aren't stored yet, the newest of each note. */
     internal fun allNewest(): List<Note> =
@@ -444,6 +450,11 @@ class NoteWriteQueue private constructor(
 
         if (type == ChangeType.MODIFY || type == ChangeType.REMOVE) {
             key?.let(::keepApartFromChange)
+        }
+
+        if (type == ChangeType.INDEX) {
+            // Again once a failed save is stored, and not while one is still to come.
+            whenAllStored { if (unsavedKeys.value.isEmpty()) changeThreadWrites?.forgetReplaced(this.bucket) }
         }
 
         synchronized(lock) {

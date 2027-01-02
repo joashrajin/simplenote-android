@@ -95,6 +95,12 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     fun tapRestore() = tap(HistorySheetTags.RESTORE)
 
+    /** Taps Cancel without idling the main looper beforehand (for testing mid-throttle cancellation). */
+    fun tapCancelImmediately() = tapImmediately(HistorySheetTags.CANCEL)
+
+    /** Taps Restore without idling the main looper beforehand (for testing mid-throttle flush). */
+    fun tapRestoreImmediately() = tapImmediately(HistorySheetTags.RESTORE)
+
     /** What TalkBack is told about the slider. */
     fun accessibilityNode(): AccessibilityNodeInfo = accessibility().createAccessibilityNodeInfo(slider.id)!!
 
@@ -202,13 +208,23 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     }
 
     /** A finger drags along the slider. 0 is its left end and 1 its right end. */
-    fun drag(from: Float, to: Float) {
+    fun drag(from: Float, to: Float, stepDelayMs: Long = 10L, release: Boolean = true) {
         // A finger reaches the slider inside its padding, which is not what Compose reports as its bounds
         val center = slider.boundsInWindow.center
         val halfWidth = slider.layoutInfo.width / 2f - px(RowHorizontalPadding) - 1
         fun x(fraction: Float) = center.x + halfWidth * (2 * fraction - 1)
 
-        swipe(x(from), x(to), center.y)
+        swipe(x(from), x(to), center.y, stepDelayMs = stepDelayMs, release = release)
+    }
+
+    /** A finger drags across the full slider bounds from edge to edge so high-revision tracks reach position 0. */
+    fun dragAcrossTrack(from: Float, to: Float, stepDelayMs: Long = 10L, release: Boolean = true) {
+        val bounds = slider.boundsInWindow
+        val left = bounds.left + 1f
+        val right = bounds.right - 1f
+        fun x(fraction: Float) = left + (right - left) * fraction
+
+        swipe(x(from), x(to), bounds.center.y, stepDelayMs = stepDelayMs, release = release)
     }
 
     /** A finger starts at [distance] from the sheet's left or right edge, level with the slider, and drags inwards. */
@@ -237,22 +253,28 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     fun px(dp: Dp): Float = dp.value * slider.layoutInfo.density.density
 
-    private fun swipe(from: Float, to: Float, y: Float) {
+    private fun swipe(from: Float, to: Float, y: Float, stepDelayMs: Long = 10L, release: Boolean = true) {
         val start = SystemClock.uptimeMillis()
 
         fun send(action: Int, x: Float, step: Int) {
-            val event = MotionEvent.obtain(start, start + step * 10L, action, x, y, 0)
+            val event = MotionEvent.obtain(start, start + step * stepDelayMs, action, x, y, 0)
             sheet.requireDialog().window!!.decorView.dispatchTouchEvent(event)
             event.recycle()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+            if (stepDelayMs > 0L) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(stepDelayMs))
+            } else {
+                shadowOf(Looper.getMainLooper()).idle()
+            }
         }
 
         send(MotionEvent.ACTION_DOWN, from, 0)
         for (step in 1..DRAG_EVENTS) {
             send(MotionEvent.ACTION_MOVE, from + (to - from) * step / DRAG_EVENTS, step)
         }
-        send(MotionEvent.ACTION_UP, to, DRAG_EVENTS + 1)
-        idle()
+        if (release) {
+            send(MotionEvent.ACTION_UP, to, DRAG_EVENTS + 1)
+            idle()
+        }
     }
 
     /** Checks that the date, the slider and both buttons are all on screen. */
@@ -277,6 +299,14 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
         val button = node(tag)
         assertFalse("the button is disabled", button.config.contains(SemanticsProperties.Disabled))
         button.sheetClick()
+    }
+
+    private fun tapImmediately(tag: String) {
+        val view = sheet.requireDialog().window!!.decorView
+        val button = semanticsNodesNow(view).singleOrNull { it.sheetTag() == tag }
+            ?: error("No $tag on the sheet")
+        assertFalse("the button is disabled", button.config.contains(SemanticsProperties.Disabled))
+        button.config[SemanticsActions.OnClick].action!!.invoke()
     }
 
     private fun node(tag: String): SemanticsNode = checkNotNull(nodeOrNull(tag)) { "No $tag on the sheet" }

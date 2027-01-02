@@ -122,6 +122,55 @@ class NoteWriteQueueCarryTest {
     }
 
     @Test
+    fun aFailedSaveStaysWithATurnedDownChange() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        failTheNextSave()
+
+        turnDownAChange()
+        makeRoomAndRetry()
+
+        assertEquals("one\ntwo", stored().content)
+        assertEquals("notes", 1, fixture.store.rows.size)
+    }
+
+    // Stored over the row, it would be sent as undoing what the synced copy has and it hasn't.
+    @Test
+    fun aFailedSaveOlderThanTheSyncedCopyStaysApartFromATurnedDownChange() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        fixture.ghosts.saveGhost(bucket, Ghost(KEY, 2, JSONObject().put("content", "zero\none")))
+        failTheNextSave()
+
+        turnDownAChange()
+        makeRoomAndRetry()
+
+        assertEquals("notes", 2, fixture.store.rows.size)
+    }
+
+    @Test
+    fun aFailedSaveStaysApartWhenTheSyncedCopyIsTooLongToRead() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        failTheNextSave()
+
+        turnDownAChange { fixture.ghosts.tooLong = KEY }
+        makeRoomAndRetry()
+
+        assertEquals("one", fixture.storedContent(KEY))
+        assertEquals("notes", 2, fixture.store.rows.size)
+    }
+
+    /** What the queue hears of a change that found no room: the row and the synced copy are as they were. */
+    private fun turnDownAChange(beforeItIsReported: () -> Unit = {}) {
+        val note = stored()
+        queue.onBeforeUpdateObject(bucket, note)
+        beforeItIsReported()
+        note.mergeBase = null
+        queue.onNetworkChange(bucket, Bucket.ChangeType.MODIFY, KEY)
+    }
+
+    @Test
     fun aSaveThatFailsBeforeAChangeThatCannotBeAppliedIsDoneStillGetsIt() {
         leaveAnEditThatTheChangeCannotBeAppliedTo()
         edit { content = "one\ntwo\nthree" }

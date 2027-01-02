@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -61,7 +62,12 @@ class SimperiumTagsRepositoryTest {
         cursor = mock()
         whenever(tagsBucket.query()).thenAnswer { Query<Tag>(tagsBucket) }
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
-        repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+        repository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            changeDebounceMs = 0L,
+        )
         // The repository listens for the end of a tag change from the start.
         clearInvocations(tagsBucket)
     }
@@ -226,6 +232,33 @@ class SimperiumTagsRepositoryTest {
 
         verify(cursor).close()
         verify(notesCursor).close()
+    }
+
+    @Test
+    fun suggestTagsCancelsDuringFallbackNotesWalkAndClosesCursor() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen")
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+        var job: kotlinx.coroutines.Job? = null
+        var rowsVisited = 0
+        whenever(notesCursor.moveToNext()).thenAnswer {
+            rowsVisited++
+            if (rowsVisited == 1) {
+                job?.cancel()
+            }
+            true
+        }
+
+        job = launch {
+            repository.suggestTags("kit")
+        }
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(1, rowsVisited)
+        verify(notesCursor).close()
+        verify(notesCursor, never()).getObject()
     }
 
     @Test
@@ -408,7 +441,7 @@ class SimperiumTagsRepositoryTest {
     @Test
     fun navigationTagsConflatesABurstBeforeRunningItsQueryOnIo() = runTest {
         val ioDispatcher = QueueingDispatcher()
-        val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
+        val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher, changeDebounceMs = 0L)
         clearInvocations(tagsBucket)
         val initialCursor = mockTagsCursor()
         val laterCursor = mockTagsCursor(Tag("later"))
@@ -619,7 +652,7 @@ class SimperiumTagsRepositoryTest {
     @Test
     fun tagsChangedConflatesBurstEmissionsAndUnregistersAllListenersOnCancellation() = runTest {
         val ioDispatcher = QueueingDispatcher()
-        val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
+        val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher, changeDebounceMs = 0L)
         clearInvocations(tagsBucket)
         val firstEmissionGate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val emissions = mutableListOf<Boolean>()
@@ -791,6 +824,162 @@ class SimperiumTagsRepositoryTest {
         assertFalse(repository.renameTag("new", tag("old")))
 
         verify(tagsBucket, never()).newObject(any())
+    }
+
+    @Test
+    fun navigationTagsEmitsInitialSnapshotImmediatelyAndCoalesces100EventBurstIntoOneQuery() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val debouncedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, dispatcher)
+        clearInvocations(tagsBucket)
+        val initialCursor = mockTagsCursor(Tag("initial"))
+        val updatedCursor = mockTagsCursor(Tag("initial"), Tag("burst"))
+        whenever(tagsBucket.searchObjects(any())).thenReturn(initialCursor, updatedCursor)
+
+        val snapshots = mutableListOf<List<Tag>>()
+        val job = backgroundScope.launch {
+            debouncedRepository.navigationTags(sortAlphabetically = false).collect { snapshots.add(it) }
+        }
+        runCurrent()
+
+        assertEquals(1, snapshots.size)
+        assertEquals(listOf("initial"), snapshots[0].map { it.name })
+        verify(tagsBucket, times(1)).searchObjects(any())
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        val deleteListener = argumentCaptor<Bucket.OnDeleteObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnDeleteObjectListener(capture())
+            firstValue
+        }
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        repeat(100) { index ->
+            when (index % 3) {
+                0 -> saveListener.onSaveObject(tagsBucket, Tag("tag-$index"))
+                1 -> deleteListener.onDeleteObject(tagsBucket, Tag("tag-$index"))
+                else -> networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.INDEX, null)
+            }
+            advanceTimeBy(1)
+        }
+        runCurrent()
+
+        // 100ms elapsed (< 200ms window): no extra query yet.
+        assertEquals(1, snapshots.size)
+        verify(tagsBucket, times(1)).searchObjects(any())
+
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("initial", "burst"), snapshots[1].map { it.name })
+        verify(tagsBucket, times(2)).searchObjects(any())
+        job.cancel()
+    }
+
+    @Test
+    fun tagsChangedCoalesces100EventBurstIntoSingleEmissionPer200msWindow() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val debouncedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, dispatcher)
+        clearInvocations(tagsBucket)
+
+        val emissions = mutableListOf<Boolean>()
+        val job = backgroundScope.launch {
+            debouncedRepository.tagsChanged().collect { emissions.add(it) }
+        }
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        val deleteListener = argumentCaptor<Bucket.OnDeleteObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnDeleteObjectListener(capture())
+            firstValue
+        }
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        repeat(100) { index ->
+            when (index % 3) {
+                0 -> saveListener.onSaveObject(tagsBucket, Tag("tag-$index"))
+                1 -> deleteListener.onDeleteObject(tagsBucket, Tag("tag-$index"))
+                else -> networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.INDEX, null)
+            }
+            advanceTimeBy(1)
+        }
+        runCurrent()
+        assertEquals(emptyList<Boolean>(), emissions)
+
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(listOf(true), emissions)
+        job.cancel()
+    }
+
+    @Test
+    fun continuousTrafficDeliversPeriodicRefreshesWithoutStarvingAndNeverDropsFinalUpdate() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val debouncedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, dispatcher)
+        clearInvocations(tagsBucket)
+
+        val emissions = mutableListOf<Boolean>()
+        val job = backgroundScope.launch {
+            debouncedRepository.tagsChanged().collect { emissions.add(it) }
+        }
+        runCurrent()
+
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        repeat(20) { index ->
+            networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.MODIFY, "tag-$index")
+            advanceTimeBy(50)
+        }
+        runCurrent()
+
+        assertTrue("Expected at least 4 periodic refreshes in 1s, got ${emissions.size}", emissions.size >= 4)
+
+        val countBeforeFinal = emissions.size
+        networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.MODIFY, "final-tag")
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(countBeforeFinal + 1, emissions.size)
+        job.cancel()
+    }
+
+    @Test
+    fun resetEventIsNotSuppressedByCoalescing() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val debouncedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, dispatcher)
+        clearInvocations(tagsBucket)
+
+        val emissions = mutableListOf<Boolean>()
+        val job = backgroundScope.launch {
+            debouncedRepository.tagsChanged().collect { emissions.add(it) }
+        }
+        runCurrent()
+
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.RESET, null)
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf(true), emissions)
+        job.cancel()
     }
 
     @Test

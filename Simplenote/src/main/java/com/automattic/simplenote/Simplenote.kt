@@ -91,7 +91,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Before any screen is attached: a night mode set later, in a screen's onCreate, is only patched into that
         // screen's resources, and loading the process's first WebView undoes the patch.
         ThemeUtils.applyNightMode(this)
-        // Before any screen, so no export can be running.
+        // Before any screen, so no export or import can be running.
         NotesExport.deleteLeftovers(cacheDir)
 
         val appLock = SimplenoteAppLock(this)

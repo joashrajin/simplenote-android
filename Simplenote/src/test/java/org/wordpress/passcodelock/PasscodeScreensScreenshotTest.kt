@@ -3,11 +3,15 @@ package org.wordpress.passcodelock
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
-import android.view.View
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.PasscodeScreenTags
+import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.github.takahirom.roborazzi.captureRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -19,38 +23,30 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Goldens for the passcode keypad screens, launched with the theme the Simplenote manifest gives
- * them (Theme.Simplestyle.Passcode). The unlock captures have two digits entered so the pin field's
- * text rendering is pinned too; the manage captures are the change-passcode entry with its custom
- * prompt. Covers both light and dark modes.
+ * Goldens for the Compose passcode screens across unlock, manage-password (step progress and inline
+ * error), custom styles, landscape orientation, and 200% font scale.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = HiltTestApplication::class, sdk = [35], qualifiers = ScreenshotHarness.DEVICE)
 class PasscodeScreensScreenshotTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     @Before
     fun setUp() {
-        val application = ApplicationProvider.getApplicationContext<Application>()
-        // Robolectric's BiometricManager defaults to BIOMETRIC_SUCCESS on API 30+; match the
-        // golden's no-biometric baseline.
-        val appLock = DefaultAppLock(application).apply { disableFingerprint() }
-        AppLockManager.getInstance().setCurrentAppLock(appLock)
-        // Earlier screenshot tests call ThemeUtils.setTheme, leaving AppCompatDelegate's
-        // process-wide default night mode set (e.g. MODE_NIGHT_NO); reset so @Config(+night)
-        // controls the passcode theme cleanly.
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
-    // AppLockManager and AppCompatDelegate default night mode are process-wide singletons;
-    // reset both so state cannot leak into later tests in the same Robolectric process.
     @After
     fun tearDown() {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
@@ -59,33 +55,82 @@ class PasscodeScreensScreenshotTest {
 
     @Test
     fun unlockLight() = capture(
-        Intent(ApplicationProvider.getApplicationContext(), PasscodeUnlockActivity::class.java),
+        intent = Intent(ApplicationProvider.getApplicationContext(), PasscodeUnlockActivity::class.java),
         goldenName = "passcode_unlock_light",
-        enteredDigits = listOf(R.id.button1, R.id.button2),
+        enteredDigits = listOf("1", "2"),
     )
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
     fun unlockDark() = capture(
-        Intent(ApplicationProvider.getApplicationContext(), PasscodeUnlockActivity::class.java),
+        intent = Intent(ApplicationProvider.getApplicationContext(), PasscodeUnlockActivity::class.java),
         goldenName = "passcode_unlock_dark",
-        enteredDigits = listOf(R.id.button1, R.id.button2),
+        darkMode = true,
+        enteredDigits = listOf("1", "2"),
     )
 
     @Test
     fun managePasswordLight() = capture(
-        managePasswordIntent(),
+        intent = changePasswordIntent(),
         goldenName = "passcode_manage_password_light",
     )
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
     fun managePasswordDark() = capture(
-        managePasswordIntent(),
+        intent = changePasswordIntent(),
         goldenName = "passcode_manage_password_dark",
+        darkMode = true,
     )
 
-    private fun managePasswordIntent(): Intent =
+    @Test
+    fun confirmMismatchErrorLight() = capture(
+        intent = enablePasscodeIntent(),
+        goldenName = "passcode_confirm_mismatch_light",
+        enteredDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8"),
+    )
+
+    @Test
+    fun styleSepia() = capture(
+        intent = enablePasscodeIntent(),
+        goldenName = "passcode_style_sepia",
+        style = AppStyle.SEPIA,
+        enteredDigits = listOf("1", "2"),
+    )
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun styleMatrixDark() = capture(
+        intent = enablePasscodeIntent(),
+        goldenName = "passcode_style_matrix_dark",
+        style = AppStyle.MATRIX,
+        darkMode = true,
+        enteredDigits = listOf("1", "2"),
+    )
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-xhdpi")
+    fun landscapeLight() = capture(
+        intent = enablePasscodeIntent(),
+        goldenName = "passcode_landscape_light",
+        enteredDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8"),
+    )
+
+    @Test
+    fun doubleFontScaleLight() {
+        RuntimeEnvironment.setFontScale(2f)
+        capture(
+            intent = enablePasscodeIntent(),
+            goldenName = "passcode_double_font_scale_light",
+            enteredDigits = listOf("1", "2", "3", "4", "5", "6", "7", "8"),
+        )
+    }
+
+    private fun enablePasscodeIntent(): Intent =
+        Intent(ApplicationProvider.getApplicationContext(), PasscodeManagePasswordActivity::class.java)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.ENABLE_PASSLOCK)
+
+    private fun changePasswordIntent(): Intent =
         Intent(ApplicationProvider.getApplicationContext(), PasscodeManagePasswordActivity::class.java)
             .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.CHANGE_PASSWORD)
             .putExtra(
@@ -94,11 +139,24 @@ class PasscodeScreensScreenshotTest {
                     .getString(R.string.passcode_enter_old_passcode),
             )
 
-    private fun capture(intent: Intent, goldenName: String, enteredDigits: List<Int> = emptyList()) {
+    private fun capture(
+        intent: Intent,
+        goldenName: String,
+        style: AppStyle = AppStyle.DEFAULT,
+        darkMode: Boolean = false,
+        enteredDigits: List<String> = emptyList(),
+    ) {
+        ScreenshotHarness.applyStyle(style, darkMode)
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val appLock = DefaultAppLock(application).apply { disableFingerprint() }
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
+
         ActivityScenario.launch<Activity>(intent).use { scenario ->
-            scenario.onActivity { activity ->
-                enteredDigits.forEach { activity.findViewById<View>(it).performClick() }
+            composeRule.waitForIdle()
+            enteredDigits.forEach { digit ->
+                composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit)).performClick()
             }
+            composeRule.waitForIdle()
             ScreenshotHarness.settle()
             scenario.onActivity { activity ->
                 activity.window.decorView.captureRoboImage(ScreenshotHarness.goldenFilePath(goldenName))

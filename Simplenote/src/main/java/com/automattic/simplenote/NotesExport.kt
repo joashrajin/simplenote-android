@@ -61,9 +61,11 @@ object NotesExport {
         }
     }
 
-    /** Deletes what a process killed during an export left in [cacheDir], which holds note text. */
+    /** Deletes what a process killed during an export or an import left in [cacheDir], which holds note text. */
     fun deleteLeftovers(cacheDir: File) {
-        cacheDir.listFiles { file -> file.name.startsWith(TEMP_PREFIX) }?.forEach { it.delete() }
+        cacheDir.listFiles { file ->
+            file.name.startsWith(TEMP_PREFIX) || file.name.startsWith(Importer.TEMP_PREFIX)
+        }?.forEach { it.delete() }
     }
 
     // The same format as the other write, one note at a time.

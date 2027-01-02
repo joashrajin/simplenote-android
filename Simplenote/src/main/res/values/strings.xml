@@ -413,6 +413,7 @@
     <string name="passcode_pin_progress">%1$d of %2$d digits entered</string>
     <string name="passcode_preference_title">Passcode Lock</string>
     <string name="passcode_re_enter_passcode">Confirm your passcode</string>
+    <string name="passcode_step_progress">Step %1$d of %2$d</string>
     <string name="passcode_summary">Screenshots are disabled while passcode lock is on</string>
     <string name="passcode_turn_off">Turn passcode lock off</string>
     <string name="passcode_turn_on">Turn passcode lock on</string>
@@ -573,4 +574,9 @@
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
+
+    <string name="note_row_state_open">Open</string>
+    <string name="note_row_accessibility_join">%1$s, %2$s</string>
+    <string name="checklist_item_checked">Checked</string>
+    <string name="checklist_item_unchecked">Unchecked</string>
 </resources>

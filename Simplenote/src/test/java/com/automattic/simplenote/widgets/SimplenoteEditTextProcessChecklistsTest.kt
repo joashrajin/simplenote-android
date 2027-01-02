@@ -329,9 +329,17 @@ class SimplenoteEditTextProcessChecklistsTest {
 
         editText.processChecklists()
 
+        val text = editText.text!!
+        val checkables = text.getSpans(0, text.length, CheckableSpan::class.java)
+            .map { text.getSpanStart(it) }
+            .sorted()
+        val images = text.getSpans(0, text.length, CenteredImageSpan::class.java)
+            .map { text.getSpanStart(it) }
+            .sorted()
         assertEquals(0, shifted.icons)
         assertEquals(0, shifted.checkables)
-        assertEquals(400, checkboxes(editText).size)
+        assertEquals(400, checkables.size)
+        assertEquals(checkables.take(images.size), images)
         assertEquals(content, editText.plainTextContent)
     }
 

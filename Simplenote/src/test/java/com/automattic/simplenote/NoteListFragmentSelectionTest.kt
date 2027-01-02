@@ -7,10 +7,13 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.View
+import android.widget.Button
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.lifecycle.MutableLiveData
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.models.Note
@@ -545,6 +548,47 @@ class NoteListFragmentSelectionTest {
         assertTrue(selected.isMarkdownEnabled)
         assertTrue(selected.isPreviewEnabled)
         assertNotNull(fragment.mNotesAdapter.currentList.firstOrNull { it.item.simperiumKey == "first-note" })
+    }
+
+    @Test
+    fun emptyStateCtaReportsButtonRoleToAccessibility() {
+        val (_, fragment) = launchFragment()
+        fragment.setEmptyListButton("Create a new note")
+        idle()
+
+        val button = fragment.requireView().findViewById<TextView>(R.id.button)
+        val info = AccessibilityNodeInfoCompat.obtain()
+        ViewCompat.onInitializeAccessibilityNodeInfo(button, info)
+
+        assertEquals(View.VISIBLE, button.visibility)
+        assertEquals(Button::class.java.name, info.className?.toString())
+    }
+
+    @Test
+    fun multiSelectAndTwoPaneActiveStatesAreSeparatedOnSubmittedRows() {
+        val (_, fragment) = launchFragment()
+        val first = NoteListItem(simperiumKey = "a", title = "First", contentPreview = "")
+        val second = NoteListItem(simperiumKey = "b", title = "Second", contentPreview = "")
+        fragment.setActivateOnItemClick(true)
+        deliverNotes(fragment, listOf(first, second))
+
+        fragment.onNoteClick(first, 0)
+        idle()
+        val twoPaneRows = fragment.mNotesAdapter.currentList
+        assertFalse(twoPaneRows[0].isInMultiSelectMode)
+        assertFalse(twoPaneRows[0].isSelected)
+        assertTrue(twoPaneRows[0].isTwoPaneActive)
+        assertFalse(twoPaneRows[1].isTwoPaneActive)
+
+        assertTrue(fragment.onNoteLongClick(second, 1))
+        idle()
+        val multiSelectRows = fragment.mNotesAdapter.currentList
+        assertTrue(multiSelectRows[0].isInMultiSelectMode)
+        assertFalse(multiSelectRows[0].isSelected)
+        assertFalse(multiSelectRows[0].isTwoPaneActive)
+        assertTrue(multiSelectRows[1].isInMultiSelectMode)
+        assertTrue(multiSelectRows[1].isSelected)
+        assertFalse(multiSelectRows[1].isTwoPaneActive)
     }
 
     private fun launchFragment(): Pair<TestNoteListHostActivity, NoteListFragment> {

@@ -585,7 +585,8 @@ class PasscodeAccessibilityAndStateTest {
         return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
     }
 
-    private fun Bundle.contains(text: String): Boolean = keySet().any { key ->
+    // The request codes of activity results are random numbers, which can hold any run of digits.
+    private fun Bundle.contains(text: String): Boolean = (keySet() - REQUEST_CODES_KEY).any { key ->
         @Suppress("DEPRECATION")
         when (val value = get(key)) {
             is Bundle -> value.contains(text)
@@ -655,5 +656,9 @@ class PasscodeAccessibilityAndStateTest {
         digits.forEach { digit ->
             composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit)).performClick()
         }
+    }
+
+    private companion object {
+        const val REQUEST_CODES_KEY = "KEY_COMPONENT_ACTIVITY_REGISTERED_RCS"
     }
 }

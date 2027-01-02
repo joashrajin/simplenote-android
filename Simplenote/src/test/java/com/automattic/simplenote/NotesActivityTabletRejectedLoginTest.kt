@@ -115,8 +115,7 @@ class NotesActivityTabletRejectedLoginTest {
     fun textTypedInThePaneWhileTheCheckRunsGetsTheWarning() {
         openNotes()
 
-        // The check reads the store off the main thread, and its answer waits for the main thread.
-        rejectLogin()
+        rejectLoginAndHoldTheAnswer()
         editor().setText(TYPED_CONTENT)
         waitUntil("the warning shows") { isWarningShowing() }
 
@@ -127,10 +126,7 @@ class NotesActivityTabletRejectedLoginTest {
     fun aTagAddedInThePaneWhileTheCheckRunsGetsTheWarning() {
         openNotes()
 
-        // The check reads the store off the main thread and its answer waits for the main thread, so the tag comes
-        // after the check has read every note.
-        rejectLogin()
-        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+        rejectLoginAndHoldTheAnswer()
         pane().onTagAdded(ADDED_TAG)
         waitUntil("the warning shows") { isWarningShowing() }
 
@@ -144,8 +140,7 @@ class NotesActivityTabletRejectedLoginTest {
     @Test
     fun aTagSavedBeforeTheBucketTellsOfItGetsTheWarning() {
         openNotes()
-        rejectLogin()
-        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+        rejectLoginAndHoldTheAnswer()
 
         val release = CountDownLatch(1)
         val queueHeard = holdSaveReportsAfterTheQueue(release)
@@ -165,9 +160,7 @@ class NotesActivityTabletRejectedLoginTest {
     @Test
     fun aTrashStillUnderWayWhenTheCheckAnswersGetsTheWarning() {
         openNotes()
-        val repositoryThread = holdableRepositoryThread()
-        rejectLogin()
-        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+        val repositoryThread = rejectLoginAndHoldTheAnswer()
 
         // The write is called, and has not read its note when the check answers.
         repositoryThread.isHolding = true
@@ -220,6 +213,20 @@ class NotesActivityTabletRejectedLoginTest {
         assertEquals(TYPED_CONTENT, storedContent(OPEN_KEY))
         assertEquals(OPEN_KEY, paneKey())
         assertEquals(TYPED_CONTENT, editor().text.toString())
+    }
+
+    /**
+     * Returns once the check has read every note, with its answer waiting for the main thread. The check is held back
+     * until its caller has suspended: one that ended before that would be answered, and log out, inside [rejectLogin].
+     */
+    private fun rejectLoginAndHoldTheAnswer(): HoldableDispatcher {
+        val repositoryThread = holdableRepositoryThread()
+        repositoryThread.isHolding = true
+        rejectLogin()
+        assertTrue(repositoryThread.heldCount > 0)
+        repositoryThread.release()
+        RobolectricTestSync.awaitQuiet(runMainLooper = false)
+        return repositoryThread
     }
 
     private fun rejectLogin() {

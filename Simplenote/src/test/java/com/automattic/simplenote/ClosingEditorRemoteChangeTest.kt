@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
@@ -9,6 +10,7 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.unsavedKeys
 import com.automattic.simplenote.utils.AuthUtils
 import com.simperium.android.PersistentStore
+import com.simperium.client.GhostStorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONArray
 import org.junit.After
@@ -29,6 +31,7 @@ import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A change from another device can arrive while the last save of an editor that is closing still waits to be stored.
@@ -407,6 +410,134 @@ class ClosingEditorRemoteChangeTest {
     }
 
     @Test
+    fun aSaveThatFailsBeforeATurnedDownChangeIsDoneStaysWithIt() {
+        failTheSaveBeforeTheChangeIsDone { app.changeElsewhere(editTitle) }
+        makeRoomAndCatchUp()
+
+        assertEverywhere(NOTE.replace("Title", "Big title") + TOO_MUCH_TEXT)
+        assertEquals("notes on the server", 1, serverNotes())
+        assertNeverUndone("Big title")
+    }
+
+    @Test
+    fun twoChangesOfWhichTheFirstIsTurnedDownBothStayWithTheFailedSave() {
+        failTheSaveBeforeTheChangeIsDone { app.changeElsewhere(editTitle, editFirst) }
+        makeRoomAndCatchUp()
+
+        assertEverywhere(editFirst(editTitle(NOTE)) + TOO_MUCH_TEXT)
+        assertEquals("notes on the server", 1, serverNotes())
+        assertNeverUndone("Big title")
+    }
+
+    @Test
+    fun aTurnedDownChangeThatArrivesTwiceStaysOnceWithTheFailedSave() {
+        failTheSaveBeforeTheChangeIsDone { app.changeElsewhereAndSendItTwice(editTitle) }
+        makeRoomAndCatchUp()
+
+        assertEverywhere(editTitle(NOTE) + TOO_MUCH_TEXT)
+        assertEquals("notes on the server", 1, serverNotes())
+        assertNeverUndone("Big title")
+    }
+
+    @Test
+    fun aTurnedDownPinStaysWithTheFailedSave() {
+        failTheSaveBeforeTheChangeIsDone {
+            app.changeNoteElsewhere({ it.put("systemTags", JSONArray(listOf("pinned"))) })
+        }
+        makeRoomAndCatchUp()
+
+        assertEverywhere(NOTE + TOO_MUCH_TEXT)
+        assertEquals("notes on the server", 1, serverNotes())
+        assertEquals(listOf("pinned"), systemTags())
+        assertEquals(listOf("pinned"), serverSystemTags())
+    }
+
+    // The synced copy is then ahead of the row, and the failed text stored over it would be sent as undoing the change.
+    @Test
+    fun aFailedSaveStaysApartWhenTheSyncedCopyCantBePutBack() {
+        val before = failNextRestore()
+        failTheSaveBeforeTheChangeIsDone { app.changeElsewhere(editTitle) }
+
+        assertEquals("the synced copy", before.get() + 1, syncedVersion())
+        database().makeRoom()
+        app.idleFor(Duration.ofSeconds(31))
+        app.waitUntil("the kept text is stored") { app.otherNotes().isNotEmpty() }
+        assertEquals(listOf(NOTE + TOO_MUCH_TEXT), app.otherNotes())
+    }
+
+    // The save then has the change that the copy was left with, and the next one is merged into it.
+    @Test
+    fun aSaveThatTookUpAChangeStaysWhenTheNextOneIsTurnedDown() {
+        failNextRestore()
+        failTheSaveBeforeTheChangeIsDone(holdAt = 2) { app.changeElsewhere(editTitle, editFirst) }
+        makeRoomAndCatchUp()
+
+        assertEverywhere(editFirst(editTitle(NOTE)) + TOO_MUCH_TEXT)
+        assertNeverUndone("Big title")
+    }
+
+    /**
+     * A change from another device finds no room, and the save that waits fails while the change thread is still busy
+     * with that change: after it has written for the [holdAt]th time, and before it has told anyone.
+     */
+    private fun failTheSaveBeforeTheChangeIsDone(holdAt: Int = 1, change: () -> Unit) {
+        app.open(NOTE)
+        val release = holdSaves()
+        app.type(TOO_MUCH_TEXT)
+        app.destroy()
+
+        writesToBreak?.invoke()
+        database().fill()
+        val goOn = CountDownLatch(1)
+        heldSaves.add(goOn)
+        writesBeforeHold.set(holdAt)
+        changeThreadGoesOn = goOn
+        change()
+        app.waitUntil("the change thread has written") { writesBeforeHold.get() == 0 }
+        release()
+        app.waitUntil("the save fails") { app.notes.unsavedKeys.value.isNotEmpty() }
+        goOn.countDown()
+        app.waitUntil("the change is done") { app.isChangeThreadAsleep() }
+    }
+
+    private fun makeRoomAndCatchUp() {
+        database().makeRoom()
+        app.idleFor(Duration.ofSeconds(31))
+        app.reconnect()
+        app.settle()
+    }
+
+    /** Leaves no room to put back the synced copy once. Returns the version of the copy before the change. */
+    private fun failNextRestore(): AtomicInteger {
+        val before = AtomicInteger()
+        writesToBreak = {
+            before.set(syncedVersion())
+            val accounts = AccountStreams.accountRepository(app.application)
+            val writes = ReflectionHelpers.getField<BackgroundWrites>(accounts, "backgroundWrites")
+            val ghosts = ReflectionHelpers.getField<GhostStorageProvider>(writes, "ghostStore")
+            var isArmed = true
+            val interfaces = arrayOf<Class<*>>(GhostStorageProvider::class.java)
+            val full = Proxy.newProxyInstance(ghosts.javaClass.classLoader, interfaces) { _, method, args ->
+                if (method.name == "saveGhost" && isArmed) {
+                    isArmed = false
+                    throw SQLiteFullException("database or disk is full")
+                }
+                try {
+                    method.invoke(ghosts, *args.orEmpty())
+                } catch (exception: InvocationTargetException) {
+                    throw exception.targetException
+                }
+            }
+            ReflectionHelpers.setField(writes, "ghostStore", full)
+        }
+        return before
+    }
+
+    private fun syncedVersion() = app.notes.getGhost(SyncedEditor.KEY).version
+
+    private fun serverNotes() = app.server.await { app.server.account("me").entitiesOf("note").size }
+
+    @Test
     fun anUnsentEditAndAWaitingOneBothStayWithAChangeMadeMeanwhile() {
         leaveAnUnsentEditAndAWaitingSave()
 
@@ -478,6 +609,11 @@ class ClosingEditorRemoteChangeTest {
         app.waitUntil("the editor shows the note") { app.text() == "$NOTE Mine." || app.text() == NOTE }
     }
 
+    @Volatile
+    private var changeThreadGoesOn: CountDownLatch? = null
+    private val writesBeforeHold = AtomicInteger()
+    private var writesToBreak: (() -> Unit)? = null
+
     private fun database(): SQLiteDatabase {
         val store = ReflectionHelpers.getField<Any>(app.notes, "mStorage")
         // Behind the proxy of holdSaves, the guard's store.
@@ -520,7 +656,11 @@ class ClosingEditorRemoteChangeTest {
             val isFromQueue = method.name == "save" && (args[0] as Note).isFromWriteQueue
             if (isFromQueue && Looper.myLooper() != Looper.getMainLooper()) released.await()
             try {
-                method.invoke(store, *args.orEmpty())
+                method.invoke(store, *args.orEmpty()).also {
+                    val isChange = method.name == "save" && !isFromQueue && Looper.myLooper() != Looper.getMainLooper()
+                    val goOn = changeThreadGoesOn
+                    if (isChange && goOn != null && writesBeforeHold.decrementAndGet() == 0) goOn.await()
+                }
             } catch (exception: InvocationTargetException) {
                 throw exception.targetException
             }

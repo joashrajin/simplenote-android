@@ -390,7 +390,7 @@ class SyncedEditor {
 
     private fun changeThread(): Thread? = ReflectionHelpers.getField(changeProcessor(), "mThread")
 
-    private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
+    fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
     /** Runs [action] once, right after something [changesToEditor] held next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {

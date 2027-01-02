@@ -55,14 +55,21 @@ class SimplenoteEditTextCachedTextTest {
     /** Recording every block again would cost tens of milliseconds a frame while scrolling a long note. */
     @Test
     fun movingTheLinesBelowDoesNotRecordThemAgain() {
-        val (_, editor) = attachedEditor("plain line", "item")
+        val (scroll, editor) = attachedEditor("plain line", "item")
         editor.processChecklists()
+        idle()
+        scroll.scrollTo(0, height(editor) / 2)
+        editor.updateChecklistIconWindow()
+        idle()
         linesDrawnElsewhere(editor)
+        val beforeIcons = icons(editor)
         val before = height(editor)
 
+        scroll.scrollTo(0, 0)
+        editor.updateChecklistIconWindow()
         idle()
 
-        assertTrue("Expected the window to take icons away", icons(editor) < LINES / 2)
+        assertTrue("Expected the window to take icons away", icons(editor) < beforeIcons)
         assertNotEquals("Expected the lines below to move", before, height(editor))
         assertEquals(false, isToBeRecordedAgain(editor, LINES - 2))
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
@@ -70,14 +77,21 @@ class SimplenoteEditTextCachedTextTest {
 
     @Test
     fun theStretchedCharacterCanComeFromAboveTheFirstChange() {
-        val (_, editor) = attachedEditor("plain line", "...")
+        val (scroll, editor) = attachedEditor("plain line", "...")
         editor.processChecklists()
+        idle()
+        scroll.scrollTo(0, height(editor) / 2)
+        editor.updateChecklistIconWindow()
+        idle()
         linesDrawnElsewhere(editor)
+        val beforeIcons = icons(editor)
         val before = height(editor)
 
+        scroll.scrollTo(0, 0)
+        editor.updateChecklistIconWindow()
         idle()
 
-        assertTrue("Expected the window to take icons away", icons(editor) < LINES / 2)
+        assertTrue("Expected the window to take icons away", icons(editor) < beforeIcons)
         assertNotEquals("Expected the lines below to move", before, height(editor))
         assertEquals(false, isToBeRecordedAgain(editor, LINES - 2))
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
@@ -158,22 +172,26 @@ class SimplenoteEditTextCachedTextTest {
         val (scroll, editor) = attachedEditor(plain, item)
 
         editor.processChecklists()
-        assertEquals("Every checklist has its icon before the window runs", LINES / 2, icons(editor))
-        assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
-
-        val withEveryIcon = height(editor)
         idle()
-        assertTrue("Expected the window to take icons away", icons(editor) < LINES / 2)
-        assertNotEquals("Expected the lines below to move", withEveryIcon, height(editor))
+        val initialIcons = icons(editor)
+        assertTrue("Expected only checklists in the initial window to have icons", initialIcons in 1 until LINES / 2)
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
 
-        val before = icons(editor)
-        val heightBefore = height(editor)
+        val initialHeight = height(editor)
         scroll.scrollTo(0, height(editor) / 2)
         editor.updateChecklistIconWindow()
         idle()
-        assertTrue("Expected the window to give icons back", icons(editor) > before)
-        assertNotEquals("Expected the lines below to move", heightBefore, height(editor))
+        val scrolledIcons = icons(editor)
+        val scrolledHeight = height(editor)
+        assertTrue("Expected the window to give icons back", scrolledIcons > initialIcons)
+        assertNotEquals("Expected the lines below to move", initialHeight, scrolledHeight)
+        assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
+
+        scroll.scrollTo(0, 0)
+        editor.updateChecklistIconWindow()
+        idle()
+        assertTrue("Expected the window to take icons away", icons(editor) < scrolledIcons)
+        assertNotEquals("Expected the lines below to move", scrolledHeight, height(editor))
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
 
         val text = requireNotNull(editor.text)

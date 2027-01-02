@@ -347,6 +347,33 @@ class TextSearchTest {
     }
 
     @Test
+    fun interlinkSuggestionsExcludesOpenNoteKeyInSql() = runBlocking {
+        val openNote = bucket.newObject("open-note-self")
+        openNote.content = "Project Roadmap"
+        openNote.save()
+        val otherNote = bucket.newObject("other-note-target")
+        otherNote.content = "Project Kickoff"
+        otherNote.save()
+        waitUntilIndexed(NOTES + 3)
+
+        val result = repository.interlinkSuggestions(
+            "Project",
+            SortOrder.MODIFIED_DESC,
+            excludeNoteKey = "open-note-self",
+        ) as NoteQueryResult.Notes
+
+        val keys = result.cursor.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(cursor.simperiumKey)
+                }
+            }
+        }
+
+        assertEquals(listOf("other-note-target"), keys)
+    }
+
+    @Test
     fun interlinkSuggestionsReadsTitleAndKeyOnLongNotesWithoutCursorWindowFailure() = runBlocking {
         val note = bucket.newObject("long-interlink")
         note.content = "Long interlink target\n" + "a very long tail ".repeat(200_000)

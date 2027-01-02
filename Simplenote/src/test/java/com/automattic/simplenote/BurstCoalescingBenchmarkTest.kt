@@ -162,7 +162,11 @@ class BurstCoalescingBenchmarkTest {
 
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult = error("unused")
         override suspend fun trashedNoteCount(): Int = error("unused")
-        override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult = error("unused")
+        override suspend fun interlinkSuggestions(
+            titleFilter: String,
+            sort: SortOrder,
+            excludeNoteKey: String?,
+        ): NoteQueryResult = error("unused")
         override suspend fun referencesTo(key: String): List<NoteReference> = error("unused")
         override suspend fun hasUnsyncedNotes(): Boolean = error("unused")
         override suspend fun allNotesForExport(): List<Note> = error("unused")

@@ -94,12 +94,23 @@ class SimperiumNotesRepository @Inject constructor(
     private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> =
         execute(searchQueryBuilder.build(notesBucket, request), signal)
 
-    private fun execute(query: Query<Note>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
+    private fun execute(
+        query: Query<Note>,
+        signal: CancellationSignal,
+        excludeNoteKey: String? = null,
+    ): Bucket.ObjectCursor<Note> {
         val statements = searchDatabase.statements()
+        val keyToExclude = excludeNoteKey?.takeIf { it.isNotEmpty() }
         return if (statements == null) {
-            query.execute()
+            val rawCursor = query.execute()
+            if (keyToExclude == null) rawCursor else ExcludingKeyCursor(rawCursor, keyToExclude)
         } else {
-            NoteRows(statements.allRows(query, signal), notesBucket, statements)
+            val rawCursor = if (keyToExclude == null) {
+                statements.allRows(query, signal)
+            } else {
+                statements.allRows(query, signal, keyToExclude)
+            }
+            NoteRows(rawCursor, notesBucket, statements)
         }
     }
 
@@ -234,7 +245,11 @@ class SimperiumNotesRepository @Inject constructor(
         Note.allDeleted(notesBucket).count()
     }
 
-    override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
+    override suspend fun interlinkSuggestions(
+        titleFilter: String,
+        sort: SortOrder,
+        excludeNoteKey: String?,
+    ): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
             val result = withContext(ioDispatcher) {
@@ -246,7 +261,7 @@ class SimperiumNotesRepository @Inject constructor(
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
                 query.limit(INTERLINK_SUGGESTIONS_LIMIT)
-                val queryCursor = execute(query, CancellationSignal())
+                val queryCursor = execute(query, CancellationSignal(), excludeNoteKey)
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
@@ -649,4 +664,63 @@ private class NoteRows(
             statements.storedNote(simperiumKey)
         }
     }
+}
+
+private class ExcludingKeyCursor(
+    private val delegate: Bucket.ObjectCursor<Note>,
+    excludeKey: String,
+) : CursorWrapper(delegate), Bucket.ObjectCursor<Note> {
+    private val visiblePositions: IntArray
+    private var currentPosition = -1
+
+    init {
+        val kept = ArrayList<Int>(delegate.count)
+        for (i in 0 until delegate.count) {
+            if (delegate.moveToPosition(i) && delegate.simperiumKey != excludeKey) {
+                kept.add(i)
+            }
+        }
+        visiblePositions = kept.toIntArray()
+        delegate.moveToPosition(-1)
+    }
+
+    override fun getCount(): Int = visiblePositions.size
+
+    override fun getPosition(): Int = currentPosition
+
+    override fun moveToPosition(position: Int): Boolean {
+        val count = visiblePositions.size
+        if (position >= count) {
+            currentPosition = count
+            return false
+        }
+        if (position < 0) {
+            currentPosition = -1
+            return false
+        }
+        currentPosition = position
+        return delegate.moveToPosition(visiblePositions[position])
+    }
+
+    override fun move(offset: Int): Boolean = moveToPosition(currentPosition + offset)
+
+    override fun moveToFirst(): Boolean = moveToPosition(0)
+
+    override fun moveToLast(): Boolean = moveToPosition(visiblePositions.size - 1)
+
+    override fun moveToNext(): Boolean = moveToPosition(currentPosition + 1)
+
+    override fun moveToPrevious(): Boolean = moveToPosition(currentPosition - 1)
+
+    override fun isFirst(): Boolean = currentPosition == 0 && visiblePositions.isNotEmpty()
+
+    override fun isLast(): Boolean = currentPosition == visiblePositions.size - 1 && visiblePositions.isNotEmpty()
+
+    override fun isBeforeFirst(): Boolean = visiblePositions.isEmpty() || currentPosition == -1
+
+    override fun isAfterLast(): Boolean = visiblePositions.isEmpty() || currentPosition == visiblePositions.size
+
+    override fun getSimperiumKey(): String = delegate.simperiumKey
+
+    override fun getObject(): Note? = delegate.getObject()
 }

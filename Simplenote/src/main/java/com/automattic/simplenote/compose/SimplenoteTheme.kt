@@ -31,11 +31,11 @@ import com.automattic.simplenote.R
  * Slot sources:
  * - App-pinned roles (set by Base.Theme.Simplestyle or a Style.* theme): primary, onPrimary,
  *   secondary, secondaryContainer, onSecondaryContainer, surface, onSurface, onSurfaceVariant,
- *   surfaceContainer(+Low/High/Highest), background, outline, outlineVariant.
+ *   surfaceContainer(+Low/High/Highest), background, error, onError, outline, outlineVariant.
  * - XML-parent roles (resolve to Theme.Material3's baseline palette because no Simplenote theme
  *   overrides them yet): primaryContainer, onPrimaryContainer, inversePrimary, onSecondary,
- *   tertiary family, onBackground, surfaceVariant, inverseSurface, inverseOnSurface, error family,
- *   surfaceBright, surfaceDim, surfaceContainerLowest.
+ *   tertiary family, onBackground, surfaceVariant, inverseSurface, inverseOnSurface,
+ *   errorContainer, onErrorContainer, surfaceBright, surfaceDim, surfaceContainerLowest.
  * - No XML attr exists: surfaceTint (aliased to the resolved primary, matching Compose's default)
  *   and scrim (Compose default black). Any slot not named in [resolveColorScheme] (e.g. the fixed
  *   accent roles) keeps the lightColorScheme()/darkColorScheme() baseline default.

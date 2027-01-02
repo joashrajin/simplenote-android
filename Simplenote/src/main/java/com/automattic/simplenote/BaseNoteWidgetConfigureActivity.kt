@@ -39,6 +39,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
@@ -92,6 +93,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+        DisplayUtils.disableScreenshotsIfLocked(this)
 
         // Set the result to CANCELED.  This will cause the widget host to cancel
         // out of the widget placement if the user presses the back button.
@@ -148,6 +150,12 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         outState.putString(STATE_SELECTION_KEY, mSelectionKey)
     }
 
+    override fun onResume() {
+        super.onResume()
+        DisplayUtils.disableScreenshotsIfLocked(this)
+        mDialog?.window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
 
@@ -177,7 +185,11 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             .setPositiveButton(R.string.note_widget_sign_in_action) { _, _ -> openAppToSignIn() }
             .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
             .setOnDismissListener { finish() }
-            .show()
+            .create()
+            .apply {
+                window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
+                show()
+            }
     }
 
     // Not the login screen directly: after a rejected login the app first warns about unsynced notes and logs out.
@@ -250,7 +262,10 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         if (canCreateNote) {
             builder.setNeutralButton(R.string.note_widget_new_note) { _, _ -> launchCreateNewNote() }
         }
-        mDialog = builder.show()
+        mDialog = builder.create().apply {
+            window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
+            show()
+        }
 
         loadNotes("")
     }

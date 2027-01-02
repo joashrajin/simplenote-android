@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +63,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.DisplayUtils
 
@@ -383,6 +386,8 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    destructive: Boolean = false,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     SimplenoteConfirmDialog(
         titleRes = titleRes,
@@ -391,6 +396,8 @@ internal fun SimplenoteConfirmDialog(
         dismissRes = dismissRes,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        destructive = destructive,
+        properties = properties,
     )
 }
 
@@ -402,13 +409,23 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    destructive: Boolean = false,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         title = { Text(stringResource(titleRes)) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(
+                onClick = onConfirm,
+                colors = if (destructive) {
+                    ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                } else {
+                    ButtonDefaults.textButtonColors()
+                },
+            ) {
                 Text(stringResource(confirmRes))
             }
         },

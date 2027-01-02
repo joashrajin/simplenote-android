@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -665,33 +666,14 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        var responseCode = 0
-                        var hasBody = false
-                        var responseString: String? = null
-                        var readError: IOException? = null
-                        response.use {
-                            if (activity == null) {
-                                return
-                            }
-                            responseCode = response.code
-                            val body = response.body
-                            hasBody = body != null
-                            if (body != null && responseCode == 200) {
-                                try {
-                                    responseString = body.string()
-                                } catch (e: IOException) {
-                                    readError = e
-                                }
-                            }
-                        }
-
+                        val result = readResponse(response) ?: return
                         val currentActivity = activity ?: return
 
                         currentActivity.runOnUiThread {
                             if (!isAdded) {
                                 return@runOnUiThread
                             }
-                            if (readError != null) {
+                            if (result.readError != null) {
                                 Toast.makeText(currentActivity, R.string.network_error_message, Toast.LENGTH_SHORT)
                                     .show()
                                 setDialogStatus(DialogStatus.FIELDS)
@@ -699,9 +681,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                             }
 
                             try {
-                                if (responseCode == 200) {
-                                    val resultBody = responseString
-                                    if (hasBody && !resultBody.isNullOrEmpty()) {
+                                if (result.code == 200) {
+                                    val resultBody = result.body
+                                    if (result.hasBody && !resultBody.isNullOrEmpty()) {
                                         val postResult = JSONObject(resultBody)
                                         val postUrl = postResult.optString(API_FIELD_URL, "")
                                         if (postUrl.isNotEmpty()) {
@@ -723,7 +705,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     setDialogStatus(DialogStatus.FIELDS)
-                                } else if (responseCode == 401 || responseCode == 403) {
+                                } else if (result.code == 401 || result.code == 403) {
                                     Toast.makeText(
                                         currentActivity,
                                         R.string.reconnect_to_wordpress,
@@ -751,6 +733,53 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         }
     }
 
+    private data class ResponseReadResult(
+        val code: Int,
+        val hasBody: Boolean,
+        val body: String?,
+        val readError: IOException?,
+    )
+
+    private fun readResponse(response: Response): ResponseReadResult? = response.use {
+        if (activity == null) {
+            return@use null
+        }
+        val responseCode = response.code
+        val responseBody = response.body
+        var bodyString: String? = null
+        var readError: IOException? = null
+        if (responseBody != null && responseCode == 200) {
+            try {
+                bodyString = responseBody.string()
+            } catch (e: IOException) {
+                readError = e
+            }
+        }
+        ResponseReadResult(
+            code = responseCode,
+            hasBody = responseBody != null,
+            body = bodyString,
+            readError = readError,
+        )
+    }
+
+    private fun runOnUiThreadForSitesCall(
+        currentActivity: Activity,
+        call: Call,
+        block: () -> Unit,
+    ) {
+        currentActivity.runOnUiThread {
+            if (mActiveSitesCall === call) {
+                mActiveSitesCall = null
+            }
+            if (!isAdded || call.isCanceled()) {
+                return@runOnUiThread
+            }
+            mIsFetchingSites = false
+            block()
+        }
+    }
+
     private fun fetchSitesFromAPI() {
         mHasRequestedSites = true
         mIsFetchingSites = true
@@ -762,14 +791,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             override fun onFailure(call: Call, e: IOException) {
                 val currentActivity = activity ?: return
 
-                currentActivity.runOnUiThread {
-                    if (mActiveSitesCall === call) {
-                        mActiveSitesCall = null
-                    }
-                    if (!isAdded || call.isCanceled()) {
-                        return@runOnUiThread
-                    }
-                    mIsFetchingSites = false
+                runOnUiThreadForSitesCall(currentActivity, call) {
                     if (e is MissingWordPressTokenException) {
                         mSitesArray = JSONArray()
                         clearSavedSites(currentActivity)
@@ -783,36 +805,12 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                var responseCode = 0
-                var resultString: String? = null
-                var readError: IOException? = null
-                response.use {
-                    if (activity == null) {
-                        return
-                    }
-                    responseCode = response.code
-                    val body = response.body
-                    if (responseCode == 200 && body != null) {
-                        try {
-                            resultString = body.string()
-                        } catch (e: IOException) {
-                            readError = e
-                        }
-                    }
-                }
-
+                val result = readResponse(response) ?: return
                 val currentActivity = activity ?: return
 
                 // A revoked token is answered with 400 invalid_token
-                if (responseCode == 400 || responseCode == 401 || responseCode == 403) {
-                    currentActivity.runOnUiThread {
-                        if (mActiveSitesCall === call) {
-                            mActiveSitesCall = null
-                        }
-                        if (!isAdded || call.isCanceled()) {
-                            return@runOnUiThread
-                        }
-                        mIsFetchingSites = false
+                if (result.code == 400 || result.code == 401 || result.code == 403) {
+                    runOnUiThreadForSitesCall(currentActivity, call) {
                         mSitesArray = JSONArray()
                         clearSavedSites(currentActivity)
                         mSitesErrorMessage = null
@@ -822,21 +820,14 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                     return
                 }
 
-                if (responseCode == 200 && resultString != null && readError == null) {
+                if (result.code == 200 && result.body != null && result.readError == null) {
                     val parsedSites = try {
-                        parseSitesResponse(resultString!!)
+                        parseSitesResponse(result.body)
                     } catch (e: JSONException) {
                         null
                     }
 
-                    currentActivity.runOnUiThread {
-                        if (mActiveSitesCall === call) {
-                            mActiveSitesCall = null
-                        }
-                        if (!isAdded || call.isCanceled()) {
-                            return@runOnUiThread
-                        }
-                        mIsFetchingSites = false
+                    runOnUiThreadForSitesCall(currentActivity, call) {
                         if (parsedSites != null) {
                             mSitesErrorMessage = null
                             mSitesArray = parsedSites
@@ -852,14 +843,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                         updateSitesUi()
                     }
                 } else {
-                    currentActivity.runOnUiThread {
-                        if (mActiveSitesCall === call) {
-                            mActiveSitesCall = null
-                        }
-                        if (!isAdded || call.isCanceled()) {
-                            return@runOnUiThread
-                        }
-                        mIsFetchingSites = false
+                    runOnUiThreadForSitesCall(currentActivity, call) {
                         mSitesErrorMessage = getString(R.string.network_error_message)
                         updateSitesUi()
                     }

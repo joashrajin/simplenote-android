@@ -30,6 +30,8 @@
         <item name="actionModeStyle">@style/ActionMode.Simplestyle</item>
         <item name="alertDialogTheme">@style/Dialog</item>
         <item name="colorAccent">@color/sn_primary</item>
+        <item name="colorError">@color/sn_error</item>
+        <item name="colorOnError">@color/sn_on_error</item>
         <item name="colorOnPrimary">@color/sn_on_primary</item>
         <item name="colorOnSecondaryContainer">@color/sn_primary</item>
         <item name="colorOnSurface">@color/sn_on_surface</item>
@@ -145,18 +147,19 @@
         <item name="colorSurfaceContainerHigh">?attr/colorSurface</item>
     </style>
 
-    <!-- Destructive dialogs (delete account): only the positive button carries the red the
-         legacy onShow painted, textColor only (the legacy ripple stayed accent-colored).
-         text_button_red already forks per mode (red_50 light / red_20 night), so neither style
-         needs a night counterpart. -->
-    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" />
-
-    <style name="ThemeOverlay.Simplestyle.Dialog.Destructive">
+    <!-- Destructive dialogs: only the positive button carries the error token, textColor only
+         (the ripple stays accent-colored). sn_error already forks per mode (red_60 light /
+         red_10 night), so neither style needs a night counterpart. No parent: it goes on top of the
+         style's materialAlertDialogTheme, whose surface must stay. -->
+    <style name="ThemeOverlay.Simplestyle.Dialog.Destructive" parent="">
         <item name="buttonBarPositiveButtonStyle">@style/Widget.Simplenote.Button.DialogDestructive</item>
     </style>
 
+    <!-- The log out dialog of the passcode screen is destructive too. -->
+    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" parent="ThemeOverlay.Simplestyle.Dialog.Destructive" />
+
     <style name="Widget.Simplenote.Button.DialogDestructive" parent="Widget.Material3.Button.TextButton.Dialog">
-        <item name="android:textColor">@color/text_button_red</item>
+        <item name="android:textColor">@color/sn_error</item>
     </style>
 
     <style name="DrawerArrowStyle" parent="Widget.AppCompat.DrawerArrowToggle">

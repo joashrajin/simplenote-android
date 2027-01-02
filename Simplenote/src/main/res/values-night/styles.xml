@@ -21,6 +21,8 @@
         <item name="alertDialogTheme">@style/Dialog</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Simplestyle.BottomSheetDialog</item>
         <item name="colorAccent">@color/sn_primary</item>
+        <item name="colorError">@color/sn_error</item>
+        <item name="colorOnError">@color/sn_on_error</item>
         <item name="colorOnPrimary">@color/sn_on_primary</item>
         <item name="colorOnSecondaryContainer">@color/sn_primary</item>
         <item name="colorOnSurface">@color/sn_on_surface</item>
@@ -113,7 +115,7 @@
     </style>
 
     <!-- The usual dark dialog surface leaves the text buttons of some styles under 4.5:1. -->
-    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset">
+    <style name="ThemeOverlay.Simplestyle.Dialog.LogOutToReset" parent="ThemeOverlay.Simplestyle.Dialog.Destructive">
         <item name="android:colorBackground">@color/sn_surface_container_high</item>
         <item name="colorSurfaceContainerHigh">@color/sn_surface_container_high</item>
     </style>

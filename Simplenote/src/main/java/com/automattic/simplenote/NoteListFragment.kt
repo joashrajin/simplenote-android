@@ -393,7 +393,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
         }
-        MaterialAlertDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_dialog_title)
             .setMessage(message)
             .setNegativeButton(R.string.cancel, null)

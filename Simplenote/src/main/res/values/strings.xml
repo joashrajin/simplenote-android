@@ -59,7 +59,6 @@
     <string name="edit">Edit</string>
     <string name="pin">Pin</string>
     <string name="pinned">Pinned</string>
-    <string name="toggle_pin">Toggle Pin to Top</string>
     <string name="pin_to_top">Pin to Top</string>
     <string name="unpin_from_top">Unpin from Top</string>
     <string name="created">Created</string>
@@ -81,7 +80,6 @@
     <string name="open_note_error">Note could not be found</string>
     <string name="previous">Previous</string>
     <string name="next">Next</string>
-    <string name="of">of</string>
     <string name="references">Referenced In</string>
     <string name="references_one">%1$d Reference, Last modified %2$s</string>
     <string name="references_other">%1$d References, Last modified %2$s</string>
@@ -108,7 +106,6 @@
     <string name="export_file">simplenote.json</string>
     <string name="import_error_file">Couldn\'t read the selected file. Check file access and try again.</string>
     <string name="import_error_parse">Couldn\'t read notes from this file. Make sure it\'s a valid Simplenote export and try again.</string>
-    <string name="import_message_success">Data loaded</string>
     <plurals name="import_message_success_count">
         <item quantity="one">Imported %1$d note</item>
         <item quantity="other">Imported %1$d notes</item>
@@ -387,7 +384,6 @@
     <string name="remove_collaborator">Remove Collaborator</string>
     <string name="collaborators">Collaborators</string>
     <string name="remove">Remove</string>
-    <string name="remove_collaborator_message">Are you sure you want to remove this collaborator?</string>
     <string name="remove_collaborator_message_with_email">Are you sure you want to remove %1$s as a collaborator?</string>
     <string name="email_address">Email Address</string>
     <string name="accept">Accept</string>

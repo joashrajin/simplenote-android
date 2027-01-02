@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.DisplayUtils
 
@@ -383,6 +385,7 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     SimplenoteConfirmDialog(
         titleRes = titleRes,
@@ -391,6 +394,7 @@ internal fun SimplenoteConfirmDialog(
         dismissRes = dismissRes,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        properties = properties,
     )
 }
 
@@ -402,9 +406,11 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         title = { Text(stringResource(titleRes)) },
         text = { Text(message) },
         confirmButton = {

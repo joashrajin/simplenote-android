@@ -13,6 +13,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StyleOverlayUtils
@@ -45,6 +46,11 @@ abstract class ThemedAppCompatActivity :
     override fun onStart() {
         super.onStart()
         applyStyleOverlay()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DisplayUtils.disableScreenshotsIfLocked(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

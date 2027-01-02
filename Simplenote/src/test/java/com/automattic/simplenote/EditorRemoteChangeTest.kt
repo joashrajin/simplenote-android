@@ -220,6 +220,48 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aCursorStaysByItsWordWhenTextIsAddedBeforeAndAfterIt() {
+        app.open(NOTE)
+        app.editor().requestFocus()
+        app.editor().setSelection(NOTE.indexOf(" paragraph.\n\nLast"))
+
+        app.changeElsewhere({ "${editTitle(it)} And more." })
+        app.waitUntilReceived()
+        app.settle()
+
+        val expected = app.editor().text.toString().indexOf(" paragraph.\n\nLast")
+        assertEquals(expected to expected, app.editor().selectionStart to app.editor().selectionEnd)
+    }
+
+    @Test
+    fun aSelectionStaysOnItsWordWhenTextIsAddedBeforeAndAfterIt() {
+        app.open(NOTE)
+        app.editor().requestFocus()
+        app.editor().setSelection(NOTE.indexOf("Middle"), NOTE.indexOf("Middle") + "Middle".length)
+
+        app.changeElsewhere({ "${editTitle(it)} And more." })
+        app.waitUntilReceived()
+        app.settle()
+
+        val editor = app.editor()
+        assertEquals("Middle", editor.text.toString().substring(editor.selectionStart, editor.selectionEnd))
+    }
+
+    @Test
+    fun aSelectionWhoseTextAnotherDeviceRewroteDoesNotReachIntoOtherLines() {
+        val note = "Todo\nbuy milk\n" + (1..60).joinToString("") { "Line $it of the note is here\n" } + "buy bread"
+        app.open(note)
+        app.editor().requestFocus()
+        app.editor().setSelection(5, 8)
+
+        app.changeElsewhere({ it.replace("buy milk", "get eggs") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(8 to 8, app.editor().selectionStart to app.editor().selectionEnd)
+    }
+
+    @Test
     fun aNoteDeletedForGoodElsewhereKeepsTheTypingAndCloses() {
         app.open(NOTE)
         app.type(" Mine.")

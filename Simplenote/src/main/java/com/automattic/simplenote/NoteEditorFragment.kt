@@ -117,6 +117,7 @@ import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.syncTextZoom
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.movedSelection
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
@@ -2510,7 +2511,8 @@ class NoteEditorFragment :
             val keepsTyping = isNoteUpdate && mHasTypedSinceShown && !areEditsKeptElsewhere()
             val contentEditText = mContentEditText!!
             val shownBefore = contentEditText.text.toString()
-            val cursorBefore = contentEditText.selectionEnd
+            val startBefore = contentEditText.selectionStart
+            val endBefore = contentEditText.selectionEnd
             val displayContent = if (!isNoteUpdate && mIsHistoryPreviewActive && isHistoryOfOpenNote()) {
                 historyViewModel?.currentPreviewContent() ?: mNote!!.content
             } else {
@@ -2553,8 +2555,9 @@ class NoteEditorFragment :
             // After the checkboxes are shown, so that both texts have each as one character. Also without the focus,
             // which the find bar can hold and then give back.
             if (isNoteUpdate) {
-                val cursor = newCursorLocation(contentEditText.text.toString(), shownBefore, cursorBefore)
-                contentEditText.setSelection(cursor.coerceIn(0, contentEditText.length()))
+                val shown = contentEditText.text.toString()
+                val (start, end) = movedSelection(shown, shownBefore, startBefore, endBefore)
+                contentEditText.setSelection(start, end)
             }
             recordSyncedContent(contentEditText.plainTextContent, mNote!!.content)
             mKeptEditsKey = null
@@ -2575,46 +2578,6 @@ class NoteEditorFragment :
     private fun updateTagList(tags: List<String>) {
         setChips(tags)
         mTagInput!!.setText("")
-    }
-
-    private fun newCursorLocation(newText: String, oldText: String, cursorLocation: Int): Int {
-        // Ported from the iOS app :)
-        // Cases:
-        // 0. All text after cursor (and possibly more) was removed ==> put cursor at end
-        // 1. Text was added after the cursor ==> no change
-        // 2. Text was added before the cursor ==> location advances
-        // 3. Text was removed after the cursor ==> no change
-        // 4. Text was removed before the cursor ==> location retreats
-        // 5. Text was added/removed on both sides of the cursor ==> not handled
-
-        val location = maxOf(cursorLocation, 0)
-
-        var newCursorLocation = location
-
-        val deltaLength = newText.length - oldText.length
-
-        // Case 0
-        if (newText.length < location) {
-            return newText.length
-        }
-
-        var beforeCursorMatches = false
-        var afterCursorMatches = false
-
-        try {
-            beforeCursorMatches = oldText.substring(0, location) == newText.substring(0, location)
-            afterCursorMatches = oldText.substring(location) == newText.substring(location + deltaLength)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        // Cases 2 and 4
-        if (!beforeCursorMatches && afterCursorMatches) {
-            newCursorLocation += deltaLength
-        }
-
-        // Cases 1, 3 and 5 have no change
-        return newCursorLocation
     }
 
     override fun onTagAdded(tag: String?) {

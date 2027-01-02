@@ -244,12 +244,8 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
                 putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
                 flags = WidgetUtils.OPEN_NOTE_FLAGS
             }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                appWidgetId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pendingIntent =
+                BaseNoteWidgetConfigureActivity.createNoteClickPendingIntent(context, appWidgetId, intent)
 
             // Body is everything after the title line; title text is never searched for
             var content = note.contentAfterTitleLine

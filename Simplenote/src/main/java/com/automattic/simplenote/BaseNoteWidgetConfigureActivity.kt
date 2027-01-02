@@ -400,7 +400,6 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
 
     companion object {
         @JvmStatic
-        @VisibleForTesting
         fun createNoteClickPendingIntent(context: Context, appWidgetId: Int, intent: Intent): PendingIntent {
             return PendingIntent.getActivity(
                 context,

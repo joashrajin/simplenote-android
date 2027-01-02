@@ -63,6 +63,47 @@ android {
 
 
     testOptions {
+        def rawTestSuite = providers.gradleProperty("testSuite").orNull?.trim()
+        def testSuite = rawTestSuite ? rawTestSuite : null
+        if (testSuite != null && !(testSuite in ["unit", "screenshots"])) {
+            throw new GradleException(
+                "Invalid -PtestSuite='${testSuite}'. Expected 'unit' or 'screenshots'."
+            )
+        }
+
+        def rawShardIndex = providers.gradleProperty("testShardIndex").orNull?.trim()
+        def rawShardCount = providers.gradleProperty("testShardCount").orNull?.trim()
+        def hasShardIndex = rawShardIndex != null && !rawShardIndex.isEmpty()
+        def hasShardCount = rawShardCount != null && !rawShardCount.isEmpty()
+        if (hasShardIndex != hasShardCount) {
+            throw new GradleException(
+                "Both -PtestShardIndex and -PtestShardCount must be specified together."
+            )
+        }
+        Integer testShardIndex = null
+        Integer testShardCount = null
+        if (hasShardIndex) {
+            if (!rawShardIndex.isInteger() || !rawShardCount.isInteger()) {
+                throw new GradleException(
+                    "Invalid shard properties: -PtestShardIndex='${rawShardIndex}', " +
+                        "-PtestShardCount='${rawShardCount}'. Both must be integers."
+                )
+            }
+            testShardIndex = rawShardIndex.toInteger()
+            testShardCount = rawShardCount.toInteger()
+            if (testShardCount < 1) {
+                throw new GradleException(
+                    "Invalid -PtestShardCount=${testShardCount}. Must be >= 1."
+                )
+            }
+            if (testShardIndex < 0 || testShardIndex >= testShardCount) {
+                throw new GradleException(
+                    "Invalid -PtestShardIndex=${testShardIndex} for -PtestShardCount=${testShardCount}. " +
+                        "Must be in 0..${testShardCount - 1}."
+                )
+            }
+        }
+
         unitTests.returnDefaultValues = true
         // Required by the Robolectric screenshot tests (screenshottest package) to load real
         // resources; inert for the plain-JVM suite, which keeps relying on returnDefaultValues
@@ -74,6 +115,29 @@ android {
             // Without this, CI's log has only the line a test failed on.
             testLogging {
                 exceptionFormat = "full"
+            }
+
+            // Explicit build-cache inputs so sharded/suite-filtered runs never reuse another shard's cached result.
+            inputs.property("testSuite", testSuite ?: "all")
+            inputs.property("testShardIndex", testShardIndex != null ? testShardIndex : -1)
+            inputs.property("testShardCount", testShardCount != null ? testShardCount : 0)
+
+            if (testSuite == "unit") {
+                exclude('**/*ScreenshotTest.class', '**/*ScreenshotTest$*.class')
+            } else if (testSuite == "screenshots") {
+                include('**/*ScreenshotTest.class', '**/*ScreenshotTest$*.class')
+            }
+
+            if (testShardIndex != null) {
+                def shardIndex = testShardIndex
+                def shardCount = testShardCount
+                exclude { FileTreeElement element ->
+                    if (element.isDirectory() || !element.name.endsWith('.class')) {
+                        return false
+                    }
+                    def topLevelPath = element.relativePath.pathString.replaceFirst(/(\$.*)?\.class$/, '')
+                    return Math.floorMod(topLevelPath.hashCode(), shardCount) != shardIndex
+                }
             }
         }
         // Disable animations in order to enter text in the text inputs in the
@@ -132,8 +196,8 @@ sentry {
 
 buildscript {
     dependencies {
-        classpath "io.sentry:sentry-android-gradle-plugin:$sentryVersion"
-        classpath "io.github.takahirom.roborazzi:roborazzi-gradle-plugin:$roborazziVersion"
+        classpath "io.sentry:sentry-android-gradle-plugin:${rootProject.ext.sentryVersion}"
+        classpath "io.github.takahirom.roborazzi:roborazzi-gradle-plugin:${rootProject.ext.roborazziVersion}"
     }
 
     repositories {
@@ -158,8 +222,8 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-contrib:3.7.0'
     // Hilt instrumentation harness: HiltTestApplication (installed by SimplenoteAppRunner) and the
     // TestDataModule @TestInstallIn replacement of DataModule.
-    androidTestImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
-    kspAndroidTest "com.google.dagger:hilt-compiler:$google_dagger"
+    androidTestImplementation "com.google.dagger:hilt-android-testing:${rootProject.ext.google_dagger}"
+    kspAndroidTest "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
     // Infrastructure to test fragments
     testImplementation "androidx.arch.core:core-testing:2.2.0"
     testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
@@ -173,23 +237,23 @@ dependencies {
 
     // Roborazzi screenshot tests (screenshottest package): Robolectric native-graphics rendering,
     // ActivityScenario, and Hilt test components for launching @AndroidEntryPoint activities.
-    testImplementation "org.robolectric:robolectric:$robolectricVersion"
-    testImplementation "io.github.takahirom.roborazzi:roborazzi:$roborazziVersion"
+    testImplementation "org.robolectric:robolectric:${rootProject.ext.robolectricVersion}"
+    testImplementation "io.github.takahirom.roborazzi:roborazzi:${rootProject.ext.roborazziVersion}"
     testImplementation 'androidx.test:core:1.7.0'
     testImplementation 'androidx.test.espresso:espresso-core:3.7.0'
-    testImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
-    kspTest "com.google.dagger:hilt-compiler:$google_dagger"
+    testImplementation "com.google.dagger:hilt-android-testing:${rootProject.ext.google_dagger}"
+    kspTest "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
 
     // Fastlane screengrab for screenshots automation
-    androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
+    androidTestImplementation "tools.fastlane:screengrab:${rootProject.ext.screengrabVersion}"
     // Automattic and WordPress dependencies
     implementation 'com.automattic:simperium:v1.4.0'
     // Simperium brings this in, but only at runtime. GuardedAndroidClient builds a Simperium class that takes its client.
     compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
-    implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
-    implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
+    implementation "com.automattic:Automattic-Tracks-Android:${rootProject.ext.automatticTracksVersion}"
+    implementation "com.automattic.tracks:crashlogging:${rootProject.ext.automatticTracksVersion}"
     // The library above brings Sentry in, but only at runtime, and has no call that stops it.
-    implementation "io.sentry:sentry-android-core:$sentryAndroidVersion"
+    implementation "io.sentry:sentry-android-core:${rootProject.ext.sentryAndroidVersion}"
 
     // Kotlin's coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
@@ -205,11 +269,11 @@ dependencies {
     // Support for ViewModels and LiveData
     implementation "androidx.activity:activity-ktx:1.10.1"
     implementation "androidx.fragment:fragment-ktx:1.8.8"
-    implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:$androidxLifecycleVersion"
-    implementation "androidx.lifecycle:lifecycle-runtime-ktx:$androidxLifecycleVersion"
-    testImplementation "androidx.lifecycle:lifecycle-runtime-testing:$androidxLifecycleVersion"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:${rootProject.ext.androidxLifecycleVersion}"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:${rootProject.ext.androidxLifecycleVersion}"
+    testImplementation "androidx.lifecycle:lifecycle-runtime-testing:${rootProject.ext.androidxLifecycleVersion}"
     // Support for androidx Fragments
-    implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:$androidxLifecycleVersion"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:${rootProject.ext.androidxLifecycleVersion}"
 
     // Jetpack Compose (SimplenoteTheme bridge; screens arrive in later PRs). The BOM pins every
     // androidx.compose artifact version; it must also be applied to the test configurations,
@@ -233,8 +297,8 @@ dependencies {
     implementation 'net.openid:appauth:0.11.1'
 
     // Dagger Hilt dependencies
-    implementation "com.google.dagger:hilt-android:$google_dagger"
-    ksp "com.google.dagger:hilt-compiler:$google_dagger"
+    implementation "com.google.dagger:hilt-android:${rootProject.ext.google_dagger}"
+    ksp "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
 
     implementation 'androidx.biometric:biometric:1.1.0'
 
@@ -266,6 +330,26 @@ static def loadPropertiesFromFile(inputFile) {
 
 static String toSnakeCase( String text ) {
     text.replaceAll( /([A-Z])/, /_$1/ ).replaceAll( /^_/, '' )
+}
+
+// Gradle 9 removed Project.exec; providers.exec also keeps the configuration cache aware of the command.
+def gitOutput(String... args) {
+    try {
+        return providers.exec {
+            commandLine(['git'] + args.toList())
+        }.standardOutput.asText.get().trim()
+    }
+    catch (ignored) {
+        return "<unknown>"
+    }
+}
+
+def gitHash() {
+    gitOutput('rev-parse', '--verify', '--short', 'HEAD')
+}
+
+def gitDescribe() {
+    gitOutput('describe', '--always', '--dirty=-dirty')
 }
 
 def secretBuildConfigKeys = [

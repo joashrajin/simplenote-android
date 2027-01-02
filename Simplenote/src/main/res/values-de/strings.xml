@@ -39,7 +39,6 @@ Language: de
     <string name="invalid_collaborator">Bitte gib eine gültige E-Mail-Adresse ein</string>
     <string name="accept">Akzeptieren</string>
     <string name="email_address">E-Mail-Adresse</string>
-    <string name="remove_collaborator_message">Bist du sicher, dass du diesen Mitarbeiter entfernen möchtest?</string>
     <string name="remove">Entfernen</string>
     <string name="collaborators">Mitarbeiter</string>
     <string name="remove_collaborator">Mitarbeiter entfernen</string>
@@ -54,7 +53,6 @@ Language: de
     <string name="simperium_account_verification">Kontobestätigung erforderlich</string>
     <string name="import_setting">Daten importieren</string>
     <string name="import_unknown">Unbekanntes Format</string>
-    <string name="import_message_success">Daten geladen</string>
     <string name="import_error_parse">Datei kann nicht geparst werden</string>
     <string name="import_error_file">Datei kann nicht gelesen werden</string>
     <string name="requesting_message">Anfrage läuft …</string>
@@ -195,13 +193,11 @@ Language: de
     <string name="note_list_widget_dark">Notizenliste (dunkel)</string>
     <string name="retry">Erneut versuchen</string>
     <string name="link_copied">Link kopiert!</string>
-    <string name="of">von</string>
     <string name="next">Weiter</string>
     <string name="previous">Zurück</string>
     <string name="more_options">Weitere Optionen</string>
     <string name="list_show">Liste anzeigen</string>
     <string name="list_hide">Liste ausblenden</string>
-    <string name="toggle_pin">„An Anfang heften“ umschalten</string>
     <string name="search_tags_hint">Schlagwörter durchsuchen</string>
     <string name="search_tags">Schlagwörter durchsuchen</string>
     <string name="copy_link">Link kopieren</string>

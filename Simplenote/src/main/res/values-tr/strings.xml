@@ -39,7 +39,6 @@ Language: tr
     <string name="invalid_collaborator">Lütfen geçerli bir e-posta adresi giriniz</string>
     <string name="accept">Evet</string>
     <string name="email_address">E-posta adresi</string>
-    <string name="remove_collaborator_message">Bu çalışma arkadaşını kaldırmak istediğinizden emin misiniz?</string>
     <string name="remove">Kaldır</string>
     <string name="collaborators">Çalışma Arkadaşları</string>
     <string name="remove_collaborator">Çalışma Arkadaşını Kaldır</string>
@@ -54,7 +53,6 @@ Language: tr
     <string name="simperium_account_verification">Hesap Doğrulaması Gerekli</string>
     <string name="import_setting">Verileri içe aktar</string>
     <string name="import_unknown">Bilinmeyen biçim</string>
-    <string name="import_message_success">Veri yüklendi</string>
     <string name="import_error_parse">Dosya ayrıştırılamıyor</string>
     <string name="import_error_file">Dosya okunamıyor</string>
     <string name="requesting_message">İsteniyor…</string>
@@ -195,13 +193,11 @@ Language: tr
     <string name="note_list_widget_dark">Not Listesi (Koyu)</string>
     <string name="retry">Tekrar dene</string>
     <string name="link_copied">Bağlantı kopyalandı!</string>
-    <string name="of">,</string>
     <string name="next">Sonraki</string>
     <string name="previous">Önceki</string>
     <string name="more_options">Daha Çok Seçenek</string>
     <string name="list_show">Listeyi Göster</string>
     <string name="list_hide">Listeyi Gizle</string>
-    <string name="toggle_pin">Üste Sabitleye Geç</string>
     <string name="search_tags_hint">Etiketleri ara</string>
     <string name="search_tags">Etiketlerde Ara</string>
     <string name="copy_link">Bağlantıyı kopyala</string>

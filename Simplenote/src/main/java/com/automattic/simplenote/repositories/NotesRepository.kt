@@ -52,7 +52,11 @@ interface NotesRepository {
     suspend fun lookUpNote(key: String): Note? = getNote(key)
 
     suspend fun trashedNoteCount(): Int
-    suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
+    suspend fun interlinkSuggestions(
+        titleFilter: String,
+        sort: SortOrder,
+        excludeNoteKey: String? = null,
+    ): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>
     suspend fun hasUnsyncedNotes(): Boolean
 

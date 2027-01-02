@@ -716,6 +716,9 @@ class FullDownloadUnsentTextTest {
     fun aLogoutRightAfterAClashIsStoredLeavesTheNextDownloadToFinish() {
         val app = deviceWith(KEY)
         app.disconnect()
+        // A copy for the text, and the tag to be sent on the note itself.
+        app.edit(KEY) { tags = listOf("here") }
+        app.waitUntil("the tag is stored") { app.notes.get(KEY).tags == listOf("here") && !app.isWriting() }
         app.editOffline("buy bread and butter today")
         editElsewhere("sell eggs tomorrow")
         val reached = CountDownLatch(1)

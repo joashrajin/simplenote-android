@@ -1,6 +1,5 @@
 package com.automattic.simplenote
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -10,12 +9,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Window
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.view.menu.MenuBuilder
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
@@ -392,7 +389,11 @@ class NoteMarkdownFragmentWebViewTest {
 
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
 
-        override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult =
+        override suspend fun interlinkSuggestions(
+            titleFilter: String,
+            sort: SortOrder,
+            excludeNoteKey: String?,
+        ): NoteQueryResult =
             NoteQueryResult.InvalidQuery
 
         override fun noteChanges(): Flow<NoteChange> = changes

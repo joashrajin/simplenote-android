@@ -28,6 +28,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
@@ -43,12 +44,16 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
 import com.simperium.client.Bucket.ObjectCursor
 import com.simperium.client.User
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
@@ -64,6 +69,8 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     private var mAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var mDialog: AlertDialog? = null
     private var mSearchJob: Job? = null
+    private var mSelectionJob: Job? = null
+    private var mSelectionKey: String? = null
     private var mCurrentQuery: String = ""
     private var mSearchInput: EditText? = null
     private var mListView: ListView? = null
@@ -123,6 +130,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         }
 
         showPickerDialog()
+        savedInstanceState?.getString(STATE_SELECTION_KEY)?.let(::selectNote)
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && extras != null &&
             BundleCompat.getSerializable(extras, KEY_WIDGET_CLICK, AnalyticsTracker.Stat::class.java) ==
@@ -136,6 +144,11 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SELECTION_KEY, mSelectionKey)
+    }
+
     override fun onResume() {
         super.onResume()
         DisplayUtils.disableScreenshotsIfLocked(this)
@@ -147,6 +160,8 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
 
         mSearchJob?.cancel()
         mSearchJob = null
+        mSelectionJob?.cancel()
+        mSelectionJob = null
         mDialog?.setOnDismissListener(null)
         mDialog?.dismiss()
         mDialog = null
@@ -225,7 +240,8 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
                 searchClear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
                 if (query != mCurrentQuery) {
                     mCurrentQuery = query
-                    loadNotes(query)
+                    val debounceMs = if (query.isEmpty()) 0L else NoteListViewModel.SEARCH_DEBOUNCE_MS
+                    loadNotes(query, debounceMs = debounceMs)
                 }
             }
         })
@@ -253,19 +269,20 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         loadNotes("")
     }
 
-    private fun loadNotes(query: String) {
+    private fun loadNotes(query: String, debounceMs: Long = 0L) {
         mSearchJob?.cancel()
         val rawSearch = query.trim().takeIf { it.isNotEmpty() }
-        mSearchJob = WidgetStreams.search(
-            this,
-            notesRepository,
-            WidgetStreams.widgetListRequest(this, rawSearch)
-        ) { result ->
-            if (isFinishing || isDestroyed) {
+        val request = WidgetStreams.widgetPickerRequest(this, rawSearch)
+        mSearchJob = lifecycleScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val result = notesRepository.search(request)
+            if (!isActive || isFinishing || isDestroyed) {
                 if (result is NoteQueryResult.Notes) {
                     result.cursor.close()
                 }
-                return@search
+                return@launch
             }
 
             if (result is NoteQueryResult.Notes) {
@@ -322,42 +339,91 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         finish()
     }
 
+    private fun selectNote(key: String?) {
+        if (mSelectionJob?.isActive == true) {
+            return
+        }
+        if (key == null) {
+            Toast.makeText(this, R.string.open_note_error, Toast.LENGTH_SHORT).show()
+            return
+        }
+        mSelectionKey = key
+        mSelectionJob = lifecycleScope.launch {
+            try {
+                val note = notesRepository.getNote(key)
+                if (isFinishing || isDestroyed) {
+                    return@launch
+                }
+                if (note == null) {
+                    Toast.makeText(this@BaseNoteWidgetConfigureActivity, R.string.open_note_error, Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    showNoteOnWidget(note)
+                }
+            } finally {
+                mSelectionJob = null
+                mSelectionKey = null
+            }
+        }
+    }
+
+    private class NoteRowViewHolder(
+        val titleTextView: TextView,
+        val contentTextView: TextView,
+        var key: String? = null,
+    )
+
     private inner class NotesCursorAdapter(
         context: Context,
         cursor: ObjectCursor<Note>?
     ) : CursorAdapter(context, cursor, 0) {
 
+        private var titleColumnIndex: Int = -1
+        private var contentPreviewColumnIndex: Int = -1
+
+        init {
+            updateColumnIndices(cursor)
+        }
+
+        override fun swapCursor(newCursor: Cursor?): Cursor? {
+            updateColumnIndices(newCursor)
+            return super.swapCursor(newCursor)
+        }
+
+        private fun updateColumnIndices(cursor: Cursor?) {
+            titleColumnIndex = cursor?.getColumnIndex(Note.TITLE_INDEX_NAME) ?: -1
+            contentPreviewColumnIndex = cursor?.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME) ?: -1
+        }
+
         override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View {
-            return LayoutInflater.from(context).inflate(
+            val view = LayoutInflater.from(context).inflate(
                 PrefUtils.getLayoutWidgetListItem(context, ThemeUtils.isLightTheme(context)),
                 parent,
                 false
             )
-        }
-
-        override fun getItem(position: Int): Note? {
-            @Suppress("UNCHECKED_CAST")
-            val objectCursor = cursor as? ObjectCursor<Note> ?: return null
-            return if (objectCursor.moveToPosition(position)) objectCursor.getObject() else null
+            val holder = NoteRowViewHolder(
+                titleTextView = view.findViewById(R.id.note_title),
+                contentTextView = view.findViewById(R.id.note_content),
+            )
+            view.tag = holder
+            view.setOnClickListener {
+                selectNote(holder.key)
+            }
+            return view
         }
 
         override fun bindView(view: View, context: Context, cursor: Cursor) {
-            view.tag = cursor.position
-            val titleTextView = view.findViewById<TextView>(R.id.note_title)
-            val contentTextView = view.findViewById<TextView>(R.id.note_content)
-            var title = ""
-            var snippet = ""
-
-            if (cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME) > -1) {
-                title = cursor.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)) ?: ""
-            }
-
-            if (cursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME) > -1) {
-                snippet = cursor.getString(cursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME)) ?: ""
+            val holder = view.tag as NoteRowViewHolder
+            holder.key = (cursor as ObjectCursor<*>).simperiumKey
+            val title = if (titleColumnIndex >= 0) cursor.getString(titleColumnIndex).orEmpty() else ""
+            val snippet = if (contentPreviewColumnIndex >= 0) {
+                cursor.getString(contentPreviewColumnIndex).orEmpty()
+            } else {
+                ""
             }
 
             // Populate fields with extracted properties
-            titleTextView.text = title
+            holder.titleTextView.text = title
             var snippetSpan = SpannableStringBuilder(snippet)
             snippetSpan = ChecklistUtils.addChecklistSpansForRegexAndColor(
                 context,
@@ -366,19 +432,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
                 R.color.text_title_disabled,
                 true
             ) as SpannableStringBuilder
-            contentTextView.text = snippetSpan
-
-            view.setOnClickListener { v ->
-                // Get the selected note
-                val note = mNotesAdapter?.getItem(v.tag as Int)
-                // Too long to read, or gone since the list was read.
-                if (note == null) {
-                    Toast.makeText(this@BaseNoteWidgetConfigureActivity, R.string.open_note_error, Toast.LENGTH_SHORT)
-                        .show()
-                } else {
-                    showNoteOnWidget(note)
-                }
-            }
+            holder.contentTextView.text = snippetSpan
         }
     }
 
@@ -414,6 +468,8 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val STATE_SELECTION_KEY = "selection_key"
+
         @JvmStatic
         fun createNoteClickPendingIntent(context: Context, appWidgetId: Int, intent: Intent): PendingIntent {
             return PendingIntent.getActivity(

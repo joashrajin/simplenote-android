@@ -52,8 +52,23 @@ object NoteUtils {
 
     @JvmStatic
     fun getWordCount(content: String): String {
-        val words = content.trim().split(Regex("([\\W]+)")).count { it.isNotEmpty() }
+        var words = 0
+        var inWord = false
+        for (i in content.indices) {
+            if (isAsciiWordChar(content[i])) {
+                if (!inWord) {
+                    words++
+                    inWord = true
+                }
+            } else {
+                inWord = false
+            }
+        }
         return NumberFormat.getInstance().format(words.toLong())
+    }
+
+    private fun isAsciiWordChar(c: Char): Boolean {
+        return c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
     }
 
     @JvmStatic

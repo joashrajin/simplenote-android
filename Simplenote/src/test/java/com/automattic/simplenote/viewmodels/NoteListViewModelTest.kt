@@ -1077,6 +1077,7 @@ class NoteListViewModelTest {
         val gate = CompletableDeferred<List<String>>()
         tagsRepository.gates.add(gate)
         viewModel.searchNotes("a", isSubmit = false)
+        advanceTimeBy(NoteListViewModel.SEARCH_DEBOUNCE_MS)
         runCurrent()
 
         tagsRepository.suggestions = listOf("about")
@@ -1094,6 +1095,82 @@ class NoteListViewModelTest {
             listOf("about" to Suggestion.Type.TAG),
             suggestionPairs()
         )
+    }
+
+    @Test
+    fun typingFiveCharactersWithinDebounceWindowInvokesSuggestTagsOnce() {
+        notesRepository.echoSearchSnapshot = true
+        tagsRepository.suggestions = listOf("groceries", "grocery")
+
+        val keystrokes = listOf("g", "gr", "gro", "groc", "groce")
+        for (query in keystrokes) {
+            viewModel.searchNotes(query, isSubmit = false)
+            advanceTimeBy(25)
+            runCurrent()
+        }
+
+        assertEquals(emptyList<String>(), tagsRepository.queries)
+
+        advanceTimeBy(NoteListViewModel.SEARCH_DEBOUNCE_MS)
+        advanceUntilIdle()
+
+        assertEquals(listOf("groce"), tagsRepository.queries)
+        assertEquals(
+            listOf(
+                "groceries" to Suggestion.Type.TAG,
+                "grocery" to Suggestion.Type.TAG,
+            ),
+            suggestionPairs(),
+        )
+    }
+
+    @Test
+    fun emptySearchQueryLoadsRecentOrTopTagSuggestionsImmediatelyWithoutDebounce() {
+        notesRepository.echoSearchSnapshot = true
+        preferencesRepository.recents = emptyList()
+        tagsRepository.suggestions = listOf("work", "home")
+
+        viewModel.searchNotes("", isSubmit = false)
+        runCurrent()
+
+        assertEquals(listOf("tag:"), tagsRepository.queries)
+        assertEquals(
+            listOf("work" to Suggestion.Type.TAG, "home" to Suggestion.Type.TAG),
+            suggestionPairs(),
+        )
+    }
+
+    @Test
+    fun stopSearchingCancelsPendingSuggestionLoadBeforeSuggestTagsRuns() {
+        notesRepository.echoSearchSnapshot = true
+        tagsRepository.suggestions = listOf("grocery")
+
+        viewModel.searchNotes("gro", isSubmit = false)
+        advanceTimeBy(50)
+        runCurrent()
+        viewModel.stopSearching()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), tagsRepository.queries)
+        assertNull(viewModel.suggestions.value)
+    }
+
+    @Test
+    fun stopSearchingCancelsActiveSuggestionLoadAndPreventsLateEmission() {
+        notesRepository.echoSearchSnapshot = true
+        val gate = CompletableDeferred<List<String>>()
+        tagsRepository.gates.add(gate)
+
+        viewModel.searchNotes("gro", isSubmit = false)
+        advanceTimeBy(NoteListViewModel.SEARCH_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(listOf("gro"), tagsRepository.queries)
+
+        viewModel.stopSearching()
+        gate.complete(listOf("grocery"))
+        advanceUntilIdle()
+
+        assertNull(viewModel.suggestions.value)
     }
 
     @Test

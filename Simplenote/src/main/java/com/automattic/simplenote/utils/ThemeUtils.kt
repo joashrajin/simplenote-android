@@ -84,7 +84,7 @@ object ThemeUtils {
     fun getOptimalDrawerWidth(context: Context): Int {
         val displaySize = DisplayUtils.getDisplayPixelSize(context)
         val appBarHeight = DisplayUtils.getActionBarHeight(context)
-        val drawerWidth = min(displaySize.x, displaySize.y) - appBarHeight
+        val drawerWidth = displaySize.x - appBarHeight
         val maxDp = if (DisplayUtils.isXLarge(context)) 400 else 320
         val maxPx = DisplayUtils.dpToPx(context, maxDp)
         return min(drawerWidth, maxPx)

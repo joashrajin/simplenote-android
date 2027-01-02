@@ -7,19 +7,26 @@ import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Looper
 import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.view.View
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.biometric.BiometricPrompt
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.PasscodeScreenTags
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
@@ -27,6 +34,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.security.InvalidKeyException
@@ -41,7 +49,11 @@ import javax.crypto.SecretKey
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PasscodeKeystoreRecoveryTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var dedicatedPrefs: SharedPreferences
     private lateinit var defaultPrefs: SharedPreferences
@@ -59,6 +71,7 @@ class PasscodeKeystoreRecoveryTest {
         PasscodePreferenceStore.resetPendingCleanupForTesting()
         AndroidKeyStorePasscodeKeyProvider.resetRobolectricKeyForTesting()
         AppLockManager.getInstance().setCurrentAppLock(null)
+        ShadowToast.reset()
     }
 
     @After
@@ -164,19 +177,25 @@ class PasscodeKeystoreRecoveryTest {
         val appLock = createAppLock(canSignOut = true)
         assertTrue(appLock.setPassword(PIN))
 
-        val activity = launchUnlock()
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcodelock_prompt_message), prompt(activity))
+        val controller = launchUnlockController()
+        val activity = controller.get()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(application.getString(R.string.passcodelock_prompt_message))
 
-        enterPin(activity, WRONG_PIN)
+        enterPin(WRONG_PIN)
 
         assertFalse(activity.isFinishing)
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcode_wrong_passcode), ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        assertNull(ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertIsDisplayed()
+            .assertTextEquals(application.getString(R.string.passcode_wrong_passcode))
         assertEquals(0, appLock.signOutCount)
 
-        enterPin(activity, PIN)
+        enterPin(PIN)
         assertTrue(activity.isFinishing)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -185,19 +204,24 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         keyProvider.deleteKey()
 
-        val activity = launchUnlock()
-        assertEquals(View.VISIBLE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcode_key_unavailable_message), prompt(activity))
+        val controller = launchUnlockController()
+        val activity = controller.get()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(application.getString(R.string.passcode_key_unavailable_message))
 
         // The right PIN still can't unlock: the lock fails closed.
-        enterPin(activity, PIN)
+        enterPin(PIN)
         assertFalse(activity.isFinishing)
-        assertEquals(
-            application.getString(R.string.passcode_key_unavailable_message),
-            ShadowToast.getTextOfLatestToast(),
-        )
+        assertNull(ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals(application.getString(R.string.passcode_key_unavailable_message))
 
-        recoveryButton(activity).performClick()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
         val dialog = latestAlertDialog()
         assertEquals(0, appLock.signOutCount)
 
@@ -206,6 +230,7 @@ class PasscodeKeystoreRecoveryTest {
 
         assertEquals(1, appLock.signOutCount)
         assertTrue(activity.isFinishing)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -214,8 +239,11 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         keyProvider.deleteKey()
 
-        val activity = launchUnlock()
-        recoveryButton(activity).performClick()
+        val controller = launchUnlockController()
+        val activity = controller.get()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        shadowOf(Looper.getMainLooper()).idle()
         val dialog = latestAlertDialog()
 
         dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
@@ -225,6 +253,7 @@ class PasscodeKeystoreRecoveryTest {
         assertEquals(0, appLock.signOutCount)
         assertFalse(activity.isFinishing)
         assertTrue(appLock.isPasswordLocked())
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -233,20 +262,26 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         keyProvider.alwaysFail = KeyStoreException("Simulated transient Keystore failure")
 
-        val activity = launchUnlock()
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcodelock_prompt_message), prompt(activity))
+        val controller = launchUnlockController()
+        val activity = controller.get()
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(application.getString(R.string.passcodelock_prompt_message))
 
-        enterPin(activity, PIN)
+        enterPin(PIN)
 
         assertFalse(activity.isFinishing)
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcode_check_failed), ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        assertNull(ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertIsDisplayed()
+            .assertTextEquals(application.getString(R.string.passcode_check_failed))
 
         keyProvider.alwaysFail = null
-        enterPin(activity, PIN)
+        enterPin(PIN)
         assertTrue(activity.isFinishing)
         assertEquals(0, appLock.signOutCount)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -254,8 +289,8 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
         keyProvider.alwaysFail = KeyStoreException("Simulated lasting Keystore failure")
 
-        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
-        assertEquals(View.VISIBLE, startAppAndEnterPinTwice())
+        repeat(2) { assertFalse(startAppAndEnterPinTwiceShowsLogOut()) }
+        assertTrue(startAppAndEnterPinTwiceShowsLogOut())
     }
 
     @Test
@@ -264,13 +299,13 @@ class PasscodeKeystoreRecoveryTest {
         val failure = KeyStoreException("Simulated passing Keystore failure")
 
         keyProvider.alwaysFail = failure
-        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+        repeat(2) { assertFalse(startAppAndEnterPinTwiceShowsLogOut()) }
 
         keyProvider.alwaysFail = null
         assertTrue(createAppLock(canSignOut = true).verifyPassword(PIN))
 
         keyProvider.alwaysFail = failure
-        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+        repeat(2) { assertFalse(startAppAndEnterPinTwiceShowsLogOut()) }
     }
 
     @Test
@@ -279,19 +314,25 @@ class PasscodeKeystoreRecoveryTest {
         val failure = KeyStoreException("Simulated passing Keystore failure")
 
         keyProvider.alwaysFail = failure
-        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+        repeat(2) { assertFalse(startAppAndEnterPinTwiceShowsLogOut()) }
 
         assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
-        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+        repeat(2) { assertFalse(startAppAndEnterPinTwiceShowsLogOut()) }
     }
 
-    /** A new lock stands for a new process. Returns the visibility of the log out button. */
-    private fun startAppAndEnterPinTwice(): Int {
+    /** A new lock stands for a new process. Returns whether the log out button is shown. */
+    private fun startAppAndEnterPinTwiceShowsLogOut(): Boolean {
         createAppLock(canSignOut = true)
-        val activity = launchUnlock()
-        repeat(2) { enterPin(activity, PIN) }
+        val controller = launchUnlockController()
+        val activity = controller.get()
+        repeat(2) { enterPin(PIN) }
         assertFalse(activity.isFinishing)
-        return recoveryButton(activity).visibility
+        val shown = runCatching {
+            composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).performScrollTo().assertIsDisplayed()
+            true
+        }.getOrDefault(false)
+        controller.pause().stop().destroy()
+        return shown
     }
 
     @Test
@@ -305,23 +346,28 @@ class PasscodeKeystoreRecoveryTest {
         // With no PIN able to match, the prompt opens by itself even once the PIN was chosen.
         PasscodePreferenceStore.from(application).setPinChosen(true)
 
-        val activity = launchUnlock()
+        val controller = launchUnlockController()
+        val activity = controller.get()
         val biometricMessage = application.getString(R.string.passcode_key_unavailable_biometric_message)
         assertEquals(1, fakeGateway.promptCount)
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(biometricMessage, prompt(activity))
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT).assertTextEquals(biometricMessage)
 
         fakeGateway.lastCallback!!.onAuthenticationError(BiometricPrompt.ERROR_NEGATIVE_BUTTON, "Use PIN")
-        enterPin(activity, PIN)
+        enterPin(PIN)
 
         assertFalse(activity.isFinishing)
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(biometricMessage, ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        assertNull(ShadowToast.getTextOfLatestToast())
+        composeRule.onNodeWithTag(PasscodeScreenTags.ERROR_MESSAGE)
+            .assertIsDisplayed()
+            .assertTextEquals(biometricMessage)
         assertEquals(0, appLock.signOutCount)
 
         fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
         assertTrue(activity.isFinishing)
         assertEquals(0, appLock.signOutCount)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -330,10 +376,12 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         keyProvider.deleteKey()
 
-        val activity = launchUnlock()
+        val controller = launchUnlockController()
 
-        assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcodelock_prompt_message), prompt(activity))
+        composeRule.onNodeWithTag(PasscodeScreenTags.LOG_OUT_TO_RESET_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PasscodeScreenTags.PROMPT)
+            .assertTextEquals(application.getString(R.string.passcodelock_prompt_message))
+        controller.pause().stop().destroy()
     }
 
     private fun createAppLock(canSignOut: Boolean = false): RecordingAppLock {
@@ -344,22 +392,14 @@ class PasscodeKeystoreRecoveryTest {
         }
     }
 
-    private fun launchUnlock(): PasscodeUnlockActivity =
-        Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+    private fun launchUnlockController() =
+        Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
 
-    private fun recoveryButton(activity: Activity): View =
-        activity.findViewById(R.id.passcode_log_out_to_reset)
-
-    private fun prompt(activity: Activity): String =
-        activity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString()
-
-    private fun enterPin(activity: Activity, pin: String) {
-        val buttons = mapOf(
-            '0' to R.id.button0, '1' to R.id.button1, '2' to R.id.button2, '3' to R.id.button3,
-            '4' to R.id.button4, '5' to R.id.button5, '6' to R.id.button6, '7' to R.id.button7,
-            '8' to R.id.button8, '9' to R.id.button9,
-        )
-        pin.forEach { digit -> activity.findViewById<View>(buttons.getValue(digit)).performClick() }
+    private fun enterPin(pin: String) {
+        pin.forEach { digit ->
+            composeRule.onNodeWithTag(PasscodeScreenTags.digitTag(digit.toString())).performScrollTo().performClick()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun latestAlertDialog(): AlertDialog {

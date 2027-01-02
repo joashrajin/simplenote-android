@@ -104,6 +104,8 @@ internal class HistorySheetActions(
     /** Where the slider is now, which can be ahead of what is drawn. */
     val currentPosition: () -> Int,
     val onPositionChange: (Int) -> Unit,
+    val onDragPositionChange: (Int) -> Unit = onPositionChange,
+    val onDragFinished: () -> Unit = {},
     val onCancel: () -> Unit,
     val onRestore: () -> Unit,
 )
@@ -162,7 +164,7 @@ private fun Versions(state: HistorySheetState, actions: HistorySheetActions, mod
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         Box(
             modifier = Modifier
-                .dragFromSides(state.versions, isRtl, actions.onPositionChange)
+                .dragFromSides(state.versions, isRtl, actions.onDragPositionChange, actions.onDragFinished)
                 .padding(horizontal = RowHorizontalPadding),
         ) {
             VersionSlider(state, actions)
@@ -202,7 +204,8 @@ private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions
     // A slider with a single older version has no steps, so keys and TalkBack move it by whole positions here.
     Slider(
         value = state.position.toFloat(),
-        onValueChange = { actions.onPositionChange(it.roundToInt()) },
+        onValueChange = { actions.onDragPositionChange(it.roundToInt()) },
+        onValueChangeFinished = actions.onDragFinished,
         modifier = Modifier
             .testTag(HistorySheetTags.SLIDER)
             .onFocusChanged { isFocused = it.isFocused }
@@ -269,14 +272,21 @@ private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions
 }
 
 /** Moves the slider with a drag that the slider itself has not taken, which is one that starts beside it. */
-private fun Modifier.dragFromSides(versions: Int, isReversed: Boolean, onPositionChange: (Int) -> Unit): Modifier =
-    pointerInput(versions, isReversed, onPositionChange) {
-        detectHorizontalDragGestures { change, _ ->
-            val end = ThumbWayEnd.toPx()
-            val fraction = ((change.position.x - end) / (size.width - 2 * end)).coerceIn(0f, 1f)
-            onPositionChange(((if (isReversed) 1 - fraction else fraction) * versions).roundToInt())
-        }
+private fun Modifier.dragFromSides(
+    versions: Int,
+    isReversed: Boolean,
+    onPositionChange: (Int) -> Unit,
+    onDragFinished: () -> Unit,
+): Modifier = pointerInput(versions, isReversed, onPositionChange, onDragFinished) {
+    detectHorizontalDragGestures(
+        onDragEnd = onDragFinished,
+        onDragCancel = onDragFinished,
+    ) { change, _ ->
+        val end = ThumbWayEnd.toPx()
+        val fraction = ((change.position.x - end) / (size.width - 2 * end)).coerceIn(0f, 1f)
+        onPositionChange(((if (isReversed) 1 - fraction else fraction) * versions).roundToInt())
     }
+}
 
 private fun DrawScope.drawFocusRing(color: Color) {
     val space = FocusRingSpace.toPx()

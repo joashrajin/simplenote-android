@@ -1,6 +1,10 @@
 package com.automattic.simplenote
 
+import android.app.Dialog
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -36,6 +40,23 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     private var viewModel: HistoryBottomSheetViewModel? = null
     private var pendingNote: Note? = null
     private var sheetState by mutableStateOf(HistorySheetState())
+    private val previewHandler = Handler(Looper.getMainLooper())
+    private var pendingDragPreviewContent: String? = null
+    private var isDragPreviewScheduled = false
+    private var lastDragPreviewDispatchMs = Long.MIN_VALUE
+    private var hasUnsettledDragPreview = false
+    private val flushDragPreviewRunnable = Runnable {
+        isDragPreviewScheduled = false
+        val content = pendingDragPreviewContent ?: return@Runnable
+        pendingDragPreviewContent = null
+        if (!isAdded) {
+            hasUnsettledDragPreview = false
+            return@Runnable
+        }
+        lastDragPreviewDispatchMs = SystemClock.uptimeMillis()
+        hasUnsettledDragPreview = true
+        sendNoteContentUpdate(content, isDragging = true)
+    }
 
     // From the view model and not from what is drawn: the editor's timeout asks before the next frame.
     val isHistoryLoaded: Boolean
@@ -51,6 +72,14 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         }
     }
 
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
+        object : BottomSheetDialog(requireContext(), theme) {
+            override fun dismiss() {
+                clearPendingPreviewUpdate()
+                super.dismiss()
+            }
+        }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -58,7 +87,9 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     ): View {
         val actions = HistorySheetActions(
             currentPosition = { viewModel?.sliderPosition ?: 0 },
-            onPositionChange = ::showPosition,
+            onPositionChange = { showPosition(it, isDragging = false) },
+            onDragPositionChange = { showPosition(it, isDragging = true) },
+            onDragFinished = ::finishDragPreview,
             onCancel = ::cancel,
             onRestore = ::restore,
         )
@@ -74,6 +105,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
 
         dialog?.let { currentDialog ->
             currentDialog.setOnDismissListener {
+                clearPendingPreviewUpdate()
                 viewModel?.onDismissed()
                 sendAction(ACTION_DISMISSED)
                 dismissAllowingStateLoss()
@@ -110,7 +142,13 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         vm.isNoteLoading.observe(viewLifecycleOwner) { updateRestoreButton() }
     }
 
+    override fun onDestroyView() {
+        clearPendingPreviewUpdate()
+        super.onDestroyView()
+    }
+
     override fun onDestroy() {
+        clearPendingPreviewUpdate()
         super.onDestroy()
         // Not when the activity is rebuilt. Closing the sheet from code skips the dialog's dismiss listener.
         if (isRemoving) {
@@ -142,17 +180,19 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         }
 
         if (vm.onNoteUpdated(updatedNote)) {
-            sendNoteContentUpdate(updatedNote.content)
+            clearPendingPreviewUpdate()
+            sendNoteContentUpdate(updatedNote.content, isDragging = false)
         }
     }
 
     fun beginRevisionsRequest(): Long = viewModel?.beginRevisionsRequest() ?: 0L
 
     fun onRevisionsResult(requestGeneration: Long, result: RevisionsResult) {
+        clearPendingPreviewUpdate()
         viewModel?.onRevisionsResult(requestGeneration, result)
     }
 
-    private fun showPosition(position: Int) {
+    private fun showPosition(position: Int, isDragging: Boolean) {
         val vm = viewModel
         // The editor takes every content it is sent as a new text, so each position is sent once.
         if (vm?.revisions == null || dialog?.isShowing == false || position == vm.sliderPosition) {
@@ -161,10 +201,69 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
 
         HapticFeedbackUtils.performClockTick(view)
         vm.onSliderPositionChanged(position)
-        vm.currentPreviewContent()?.let(::sendNoteContentUpdate)
+        val content = vm.currentPreviewContent() ?: return
+        if (!isDragging) {
+            clearPendingPreviewUpdate()
+            sendNoteContentUpdate(content, isDragging = false)
+            return
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val elapsed = if (lastDragPreviewDispatchMs == Long.MIN_VALUE) {
+            DRAG_PREVIEW_THROTTLE_MS
+        } else {
+            now - lastDragPreviewDispatchMs
+        }
+        if (!isDragPreviewScheduled && elapsed >= DRAG_PREVIEW_THROTTLE_MS) {
+            lastDragPreviewDispatchMs = now
+            pendingDragPreviewContent = null
+            hasUnsettledDragPreview = true
+            sendNoteContentUpdate(content, isDragging = true)
+        } else {
+            pendingDragPreviewContent = content
+            if (!isDragPreviewScheduled) {
+                isDragPreviewScheduled = true
+                val delay = (DRAG_PREVIEW_THROTTLE_MS - elapsed).coerceAtLeast(0L)
+                previewHandler.postDelayed(flushDragPreviewRunnable, delay)
+            }
+        }
+    }
+
+    private fun finishDragPreview() {
+        previewHandler.removeCallbacks(flushDragPreviewRunnable)
+        isDragPreviewScheduled = false
+        lastDragPreviewDispatchMs = Long.MIN_VALUE
+        val pending = pendingDragPreviewContent
+        pendingDragPreviewContent = null
+        val hadUnsettled = hasUnsettledDragPreview
+        hasUnsettledDragPreview = false
+        if (pending != null) {
+            sendNoteContentUpdate(pending, isDragging = false)
+        } else if (hadUnsettled) {
+            sendPreviewSettled()
+        }
+    }
+
+    override fun dismiss() {
+        clearPendingPreviewUpdate()
+        super.dismiss()
+    }
+
+    override fun dismissAllowingStateLoss() {
+        clearPendingPreviewUpdate()
+        super.dismissAllowingStateLoss()
+    }
+
+    private fun clearPendingPreviewUpdate() {
+        previewHandler.removeCallbacks(flushDragPreviewRunnable)
+        isDragPreviewScheduled = false
+        pendingDragPreviewContent = null
+        lastDragPreviewDispatchMs = Long.MIN_VALUE
+        hasUnsettledDragPreview = false
     }
 
     private fun cancel() {
+        clearPendingPreviewUpdate()
         viewModel?.markButtonTapped()
         sendAction(ACTION_CANCEL)
     }
@@ -175,6 +274,9 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
             return
         }
 
+        // The editor saves the text it holds, so it is sent the shown version whatever reached it before.
+        clearPendingPreviewUpdate()
+        viewModel?.currentPreviewContent()?.let(::sendNoteContentUpdate)
         HapticFeedbackUtils.performConfirm(view)
         viewModel?.markButtonTapped()
         sendAction(ACTION_RESTORE)
@@ -225,14 +327,24 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         )
     }
 
-    private fun sendNoteContentUpdate(content: String) {
+    private fun sendNoteContentUpdate(content: String, isDragging: Boolean = false) {
         if (!isAdded) {
             return
         }
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY_UPDATE_NOTE,
-            Bundle().apply { putString(RESULT_CONTENT, content) },
+            Bundle().apply {
+                putString(RESULT_CONTENT, content)
+                putBoolean(RESULT_IS_DRAGGING, isDragging)
+            },
         )
+    }
+
+    private fun sendPreviewSettled() {
+        if (!isAdded) {
+            return
+        }
+        parentFragmentManager.setFragmentResult(REQUEST_KEY_PREVIEW_SETTLED, Bundle.EMPTY)
     }
 
     companion object {
@@ -241,11 +353,14 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
 
         const val REQUEST_KEY_ACTION = "history_bottom_sheet_action"
         const val REQUEST_KEY_UPDATE_NOTE = "history_bottom_sheet_update_note"
+        const val REQUEST_KEY_PREVIEW_SETTLED = "history_bottom_sheet_preview_settled"
         const val RESULT_ACTION = "action"
         const val RESULT_CONTENT = "content"
+        const val RESULT_IS_DRAGGING = "is_dragging"
         const val ACTION_SHOWN = "shown"
         const val ACTION_CANCEL = "cancel"
         const val ACTION_RESTORE = "restore"
         const val ACTION_DISMISSED = "dismissed"
+        internal const val DRAG_PREVIEW_THROTTLE_MS = 120L
     }
 }

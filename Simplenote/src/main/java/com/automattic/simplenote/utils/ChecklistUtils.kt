@@ -154,6 +154,28 @@ object ChecklistUtils {
         uncheckedColor: Int,
         rangeStart: Int = 0,
         rangeEnd: Int = editable.length,
+        iconLimit: Int = editable.length,
+        beforeReplace: (() -> Unit)? = null
+    ): Int = addEditorChecklistSpans(
+        context = context,
+        editable = editable,
+        checkedColor = checkedColor,
+        uncheckedColor = uncheckedColor,
+        rangeStart = rangeStart,
+        rangeEnd = rangeEnd,
+        iconLimitProvider = { iconLimit },
+        beforeReplace = beforeReplace
+    )
+
+    internal fun addEditorChecklistSpans(
+        context: Context,
+        editable: Editable,
+        checkedColor: Int,
+        uncheckedColor: Int,
+        rangeStart: Int = 0,
+        rangeEnd: Int = editable.length,
+        iconLimitProvider: () -> Int,
+        onIconsLeftOut: (count: Int) -> Unit = {},
         beforeReplace: (() -> Unit)? = null
     ): Int {
         val safeStart = rangeStart.coerceIn(0, editable.length)
@@ -178,8 +200,16 @@ object ChecklistUtils {
             editable.replace(match.start - removed, match.end - removed, checkbox(match.checkableSpan))
             removed += match.end - match.start - 1
         }
-        for ((match, color) in boxes) {
+        for ((index, box) in boxes.withIndex()) {
+            val (match, color) = box
             val start = editable.getSpanStart(match.checkableSpan)
+            if (start < 0) {
+                continue
+            }
+            if (start > iconLimitProvider()) {
+                onIconsLeftOut(boxes.size - index)
+                break
+            }
             addCheckboxIcon(context, editable, start, match.checkableSpan.isChecked, color, false)
         }
         return boxes.size

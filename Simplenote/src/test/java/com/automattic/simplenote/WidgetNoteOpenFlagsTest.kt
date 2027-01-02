@@ -165,7 +165,9 @@ class WidgetNoteOpenFlagsTest {
     private fun cursorOf(note: Note): Bucket.ObjectCursor<Note> = mock {
         on { count } doReturn 1
         on { moveToPosition(any()) } doReturn true
+        on { getColumnIndex(anyOrNull()) } doReturn 0
         on { getColumnIndexOrThrow(anyOrNull()) } doReturn 0
+        on { simperiumKey } doReturn note.simperiumKey
         on { getObject() } doReturn note
     }
 }

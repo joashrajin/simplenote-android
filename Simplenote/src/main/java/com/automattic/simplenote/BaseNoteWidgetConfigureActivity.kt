@@ -33,7 +33,6 @@ import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
-import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -446,48 +445,14 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.simperiumKey)
         }
 
-        // Prepare bundle for NoteEditorActivity
-        val arguments = Bundle().apply {
-            putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
-            putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
-            putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
-            putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-        }
-
-        // Create intent to navigate to selected note on widget click
-        val intent = Intent(this, NoteEditorActivity::class.java).apply {
-            putExtras(arguments)
-            putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
-            flags = WidgetUtils.OPEN_NOTE_FLAGS
-        }
-        val pendingIntent = createNoteClickPendingIntent(this, mAppWidgetId, intent)
-
-        // Body is everything after the title line; title text is never searched for
-        val noteTitle = note.title
-        var content = note.contentAfterTitleLine
-        if (content.startsWith(Note.NEW_LINE)) {
-            content = content.substring(1)
-        }
-
         val remoteViews = mRemoteViews ?: return
-        // Set widget content
-        remoteViews.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-        remoteViews.setTextViewText(R.id.widget_text, noteTitle)
-        remoteViews.setTextColor(
-            R.id.widget_text,
-            resources.getColor(titleColorRes, theme)
+        BaseNoteWidget.bindNote(
+            context = this,
+            views = remoteViews,
+            appWidgetId = mAppWidgetId,
+            note = note,
+            titleColorRes = titleColorRes
         )
-        remoteViews.setTextViewText(R.id.widget_text_title, noteTitle)
-        remoteViews.setTextColor(
-            R.id.widget_text_title,
-            resources.getColor(titleColorRes, theme)
-        )
-        var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
-        contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
-            contentSpan,
-            ChecklistUtils.CHECKLIST_REGEX
-        ) as SpannableStringBuilder
-        remoteViews.setTextViewText(R.id.widget_text_content, contentSpan)
         mWidgetManager?.let { widgetManager ->
             // A reconfigured widget may already be wide: pick the layout its width calls for, as an update does.
             WidgetUtils.applyNoteWidgetWidth(remoteViews, widgetManager.getAppWidgetOptions(mAppWidgetId))
@@ -506,7 +471,6 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         private const val STATE_SELECTION_KEY = "selection_key"
 
         @JvmStatic
-        @VisibleForTesting
         fun createNoteClickPendingIntent(context: Context, appWidgetId: Int, intent: Intent): PendingIntent {
             return PendingIntent.getActivity(
                 context,

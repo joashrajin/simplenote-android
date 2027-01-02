@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -385,6 +386,7 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    destructive: Boolean = false,
     properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     SimplenoteConfirmDialog(
@@ -394,6 +396,7 @@ internal fun SimplenoteConfirmDialog(
         dismissRes = dismissRes,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        destructive = destructive,
         properties = properties,
     )
 }
@@ -406,6 +409,7 @@ internal fun SimplenoteConfirmDialog(
     @StringRes dismissRes: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    destructive: Boolean = false,
     properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     AlertDialog(
@@ -414,7 +418,14 @@ internal fun SimplenoteConfirmDialog(
         title = { Text(stringResource(titleRes)) },
         text = { Text(message) },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(
+                onClick = onConfirm,
+                colors = if (destructive) {
+                    ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                } else {
+                    ButtonDefaults.textButtonColors()
+                },
+            ) {
                 Text(stringResource(confirmRes))
             }
         },

@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
@@ -125,14 +124,18 @@ private fun UnsyncedNotesDialog(onAction: (SettingsAction) -> Unit) {
         // Three buttons with long labels wrap; stacked, they would leave no height for the message in landscape
         buttons = {
             FlowRow(horizontalArrangement = Arrangement.End) {
-                DialogButton(R.string.log_out_anyway, SettingsDialogTags.CONFIRM) {
-                    close(SettingsAction.LogOutAnywayClicked)
+                DialogButton(R.string.cancel, SettingsDialogTags.DISMISS) {
+                    onAction(SettingsAction.DialogDismissed)
                 }
                 DialogButton(R.string.export_unsynced_notes, SettingsDialogTags.NEUTRAL) {
                     close(SettingsAction.ExportUnsyncedNotesClicked)
                 }
-                DialogButton(R.string.cancel, SettingsDialogTags.DISMISS) {
-                    onAction(SettingsAction.DialogDismissed)
+                DialogButton(
+                    R.string.log_out_anyway,
+                    SettingsDialogTags.CONFIRM,
+                    color = MaterialTheme.colorScheme.error,
+                ) {
+                    close(SettingsAction.LogOutAnywayClicked)
                 }
             }
         },
@@ -154,7 +157,7 @@ private fun DeleteAccountDialog(state: DeleteAccountUiState, onAction: (Settings
                 DialogButton(
                     R.string.delete_account,
                     SettingsDialogTags.CONFIRM,
-                    color = colorResource(R.color.text_button_red),
+                    color = MaterialTheme.colorScheme.error,
                 ) {
                     onAction(SettingsAction.DeleteAccountConfirmed)
                 }

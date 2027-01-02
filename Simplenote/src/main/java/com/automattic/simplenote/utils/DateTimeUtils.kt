@@ -13,8 +13,16 @@ import java.util.TimeZone
 object DateTimeUtils {
     private class NumericDateFormat(val locale: Locale, val zoneId: String, val format: SimpleDateFormat)
 
+    private class DateTextFormat(
+        val locale: Locale,
+        val zoneId: String,
+        val is24Hour: Boolean,
+        val format: SimpleDateFormat,
+    )
+
     // One for each thread, because a SimpleDateFormat can't be shared between them
     private val numericDateFormats = ThreadLocal<NumericDateFormat>()
+    private val dateTextFormats = ThreadLocal<DateTextFormat>()
 
     private val utcIsoDateFormats = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
@@ -59,9 +67,25 @@ object DateTimeUtils {
             return ""
         }
 
-        val skeleton = if (DateFormat.is24HourFormat(context)) "MMM dd, yyyy, H:mm" else "MMM dd, yyyy, h:mm"
-        val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(calendar.time)
+        return getDateTextFormat(context).format(calendar.time)
+    }
+
+    @VisibleForTesting
+    internal fun getDateTextFormat(context: Context): SimpleDateFormat {
+        val locale = Locale.getDefault()
+        val zone = TimeZone.getDefault()
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val kept = dateTextFormats.get()
+        if (kept != null && kept.locale == locale && kept.zoneId == zone.id && kept.is24Hour == is24Hour) {
+            return kept.format
+        }
+
+        val skeleton = if (is24Hour) "MMM dd, yyyy, H:mm" else "MMM dd, yyyy, h:mm"
+        val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
+        val format = SimpleDateFormat(pattern, locale)
+        format.timeZone = zone
+        dateTextFormats.set(DateTextFormat(locale, zone.id, is24Hour, format))
+        return format
     }
 
     @JvmStatic

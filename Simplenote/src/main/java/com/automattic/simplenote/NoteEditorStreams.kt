@@ -168,8 +168,12 @@ class NoteEditorStreams @JvmOverloads constructor(
      * runQueryOnBackgroundThread contract is a synchronous return on the filter's background
      * thread — the one caller that cannot take a Main callback. Never call on Main.
      */
-    fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult = runBlocking {
-        notesRepository.interlinkSuggestions(titleFilter, sort)
+    fun interlinkSuggestions(
+        titleFilter: String,
+        sort: SortOrder,
+        excludeNoteKey: String? = null,
+    ): NoteQueryResult = runBlocking {
+        notesRepository.interlinkSuggestions(titleFilter, sort, excludeNoteKey)
     }
 
     /**

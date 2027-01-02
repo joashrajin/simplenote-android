@@ -324,6 +324,51 @@ class SimperiumNotesRepositoryTest {
     }
 
     @Test
+    fun interlinkSuggestionsPassesExcludeNoteKeyToSearchStatements() = runTest {
+        val rawCursor = mock<Cursor>()
+        whenever(rawCursor.getColumnIndexOrThrow("object_key")).thenReturn(0)
+        val statements = mock<SearchStatements<Note>>()
+        whenever(statements.allRows(any(), any(), any())).thenReturn(rawCursor)
+        val statementsRepository = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            NoteSearchDatabase { statements },
+        )
+
+        statementsRepository.interlinkSuggestions("meeting", SortOrder.MODIFIED_DESC, "open-note-key")
+
+        val queryCaptor = argumentCaptor<Query<Note>>()
+        val signalCaptor = argumentCaptor<CancellationSignal>()
+        val excludeCaptor = argumentCaptor<String>()
+        verify(statements).allRows(queryCaptor.capture(), signalCaptor.capture(), excludeCaptor.capture())
+        assertEquals("open-note-key", excludeCaptor.firstValue)
+    }
+
+    @Test
+    fun interlinkSuggestionsExcludesOpenNoteKeyWhenStatementsUnavailable() = runTest {
+        val keys = listOf("open-key", "other-key")
+        var pos = -1
+        val fallbackCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(fallbackCursor.count).thenReturn(keys.size)
+        whenever(fallbackCursor.moveToPosition(any())).thenAnswer { invocation ->
+            val target = invocation.getArgument<Int>(0)
+            pos = target
+            target in keys.indices
+        }
+        whenever(fallbackCursor.simperiumKey).thenAnswer { keys[pos] }
+        whenever(notesBucket.searchObjects(any())).thenReturn(fallbackCursor)
+
+        val result = repository.interlinkSuggestions("meeting", SortOrder.MODIFIED_DESC, "open-key")
+            as NoteQueryResult.Notes
+
+        assertEquals(1, result.cursor.count)
+        assertTrue(result.cursor.moveToFirst())
+        assertEquals("other-key", result.cursor.simperiumKey)
+        assertFalse(result.cursor.moveToNext())
+    }
+
+    @Test
     fun interlinkCancellationAtTheCallerHandoffClosesTheCursor() = runTest {
         val ioDispatcher = QueueingDispatcher()
         val handoffRepository = SimperiumNotesRepository(notesBucket, SearchQueryBuilder(), ioDispatcher)

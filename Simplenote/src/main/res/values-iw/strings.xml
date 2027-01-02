@@ -39,7 +39,6 @@ Language: he_IL
     <string name="invalid_collaborator">נא להזין כתובת אימייל תקפה</string>
     <string name="accept">אישור</string>
     <string name="email_address">כתובת אימייל</string>
-    <string name="remove_collaborator_message">האם ברצונך להסיר את שותף העריכה הזה?</string>
     <string name="remove">הסרה</string>
     <string name="collaborators">שותפי עריכה</string>
     <string name="remove_collaborator">להסיר שותף עריכה</string>
@@ -54,7 +53,6 @@ Language: he_IL
     <string name="simperium_account_verification">נדרש אימות לחשבון</string>
     <string name="import_setting">לייבא נתונים</string>
     <string name="import_unknown">פורמט לא מוכר</string>
-    <string name="import_message_success">הנתונים נטענו</string>
     <string name="import_error_parse">לא ניתן לנתח את הקובץ</string>
     <string name="import_error_file">לא ניתן לקרוא את הקובץ</string>
     <string name="requesting_message">שולח בקשה…</string>
@@ -195,13 +193,11 @@ Language: he_IL
     <string name="note_list_widget_dark">רשימת פתקים (כהה)</string>
     <string name="retry">יש לנסות שנית</string>
     <string name="link_copied">הקישור הועתק!</string>
-    <string name="of">מתוך</string>
     <string name="next">הבא</string>
     <string name="previous">הקודם</string>
     <string name="more_options">עוד אפשרויות</string>
     <string name="list_show">להציג רשימה</string>
     <string name="list_hide">להסתיר רשימה</string>
-    <string name="toggle_pin">לשנות את האפשרות \'הצמדה לראש העמוד\'</string>
     <string name="search_tags_hint">לחפש תגיות</string>
     <string name="search_tags">לחפש תגיות</string>
     <string name="copy_link">להעתיק את הקישור</string>

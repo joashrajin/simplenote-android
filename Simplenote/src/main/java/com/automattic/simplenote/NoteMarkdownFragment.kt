@@ -29,12 +29,14 @@ import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
 import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
+import com.automattic.simplenote.utils.markdown.syncTextZoom
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
@@ -52,17 +54,38 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
 
     companion object {
         const val ARG_ITEM_ID = "item_id"
+        const val MIN_FONT_SIZE_SP = 12
+        const val MAX_FONT_SIZE_SP = 22
+        const val DEFAULT_FONT_SIZE_SP = 16
 
         private const val CONTENT_SECURITY_POLICY = "<meta http-equiv=\"Content-Security-Policy\" content=\"" +
                 "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; " +
                 "form-action 'none'; base-uri 'none'\">\n"
 
+        internal fun clampFontSize(fontSize: Int): Int =
+            fontSize.coerceIn(MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
+
+        // The themes set the text 18px on wide windows and 16px on narrow ones; 16 is the default setting.
+        internal fun fontSizeStyle(fontSize: Int): String {
+            val wideFontSize = (fontSize * 18f / DEFAULT_FONT_SIZE_SP).toString().removeSuffix(".0")
+            return "<style>.note-detail-markdown { font-size: ${wideFontSize}px; } " +
+                "@media only screen and (max-width: 480px) { " +
+                ".note-detail-markdown { font-size: ${fontSize}px; } }</style>"
+        }
+
         @JvmStatic
-        fun getMarkdownFormattedContent(cssContent: String, sourceContent: String): String {
+        @JvmOverloads
+        fun getMarkdownFormattedContent(
+            cssContent: String,
+            sourceContent: String,
+            fontSize: Int = DEFAULT_FONT_SIZE_SP
+        ): String {
+            val resolvedFontSize = clampFontSize(fontSize)
+            val fontSizeOverride = fontSizeStyle(resolvedFontSize)
             val header = "<html><head>" +
                     CONTENT_SECURITY_POLICY +
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +
-                    cssContent + "</head><body>"
+                    cssContent + fontSizeOverride + "</head><body>"
 
             val normalizedContent = sourceContent.replace("\r\n", "\n").replace('\r', '\n')
             // The library can fail on text nested very deeply, or on one its own checks reject.
@@ -112,8 +135,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mIsResumed = false
     private var mRenderJob: Job? = null
-    private var mLastRenderedInput: Pair<String, String>? = null
-    private var mInFlightInput: Pair<String, String>? = null
+    private var mLastRenderedInput: MarkdownRenderInput? = null
+    private var mInFlightInput: MarkdownRenderInput? = null
     private var mIsPreviewDirty = false
     private var mPendingMarkdownText: String? = null
 
@@ -159,6 +182,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
             mMarkdown?.turnOffLocalAccess()
+            mMarkdown?.syncTextZoom(resources.configuration.fontScale)
             mMarkdown?.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
@@ -189,6 +213,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        mMarkdown?.syncTextZoom(newConfig.fontScale)
 
         // A shorter window, or wider lines, can have clamped the view short of where it was. The saved position
         // can since have been written by the Edit tab.
@@ -243,11 +268,12 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         // Check https://issuetracker.google.com/issues/37124582 for more details
         (requireActivity() as AppCompatActivity).delegate.applyDayNight()
         checkWebView()
+        mMarkdown?.syncTextZoom(resources.configuration.fontScale)
         mNoteEditorStreams.startChangeCollection(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Resumed (NoteMarkdownFragment)")
-        if (mIsPreviewDirty && isPreviewVisible()) {
+        if ((mIsPreviewDirty || hasFontSizeChanged()) && isPreviewVisible()) {
             val pendingText = mPendingMarkdownText
             if (pendingText != null) {
                 updateMarkdown(pendingText)
@@ -256,7 +282,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                 if (hostActivity is NoteEditorActivity) {
                     hostActivity.refreshMarkdownPreview()
                 } else {
-                    mNote?.content?.let { updateMarkdown(it) }
+                    (mNote?.content ?: mLastRenderedInput?.text)?.let { updateMarkdown(it) }
                 }
             }
         }
@@ -315,8 +341,16 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         mPendingMarkdownText = null
     }
 
+    private fun hasFontSizeChanged(): Boolean {
+        val lastRendered = mLastRenderedInput ?: return false
+        val context = context ?: return false
+        return lastRendered.fontSize != clampFontSize(PrefUtils.getFontSize(context))
+    }
+
     internal fun needsRefresh(): Boolean {
-        return mIsPreviewDirty || (mLastRenderedInput == null && mRenderJob?.isActive != true)
+        return mIsPreviewDirty ||
+            hasFontSizeChanged() ||
+            (mLastRenderedInput == null && mRenderJob?.isActive != true)
     }
 
     fun updateMarkdown(text: String) {
@@ -331,7 +365,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
 
         val markdown = mMarkdown ?: return
         val css = mCss ?: return
-        val input = css to text
+        val fontSize = clampFontSize(PrefUtils.getFontSize(requireContext()))
+        val input = MarkdownRenderInput(css, text, fontSize)
 
         mIsPreviewDirty = false
         mPendingMarkdownText = null
@@ -347,7 +382,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         mInFlightInput = input
         mRenderJob = viewLifecycleOwner.lifecycleScope.launch {
             val formattedContent = withContext(markdownDispatcher) {
-                getMarkdownFormattedContent(css, text)
+                getMarkdownFormattedContent(css, text, fontSize)
             }
             if (!isActive || mInFlightInput != input) {
                 return@launch
@@ -390,3 +425,9 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         mFindViewport?.exit()
     }
 }
+
+internal data class MarkdownRenderInput(
+    val css: String,
+    val text: String,
+    val fontSize: Int
+)

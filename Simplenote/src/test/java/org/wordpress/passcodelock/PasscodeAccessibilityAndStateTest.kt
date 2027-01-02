@@ -23,10 +23,13 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
@@ -486,6 +489,22 @@ class PasscodeAccessibilityAndStateTest {
             .assertTextEquals(application.getString(R.string.passcode_wrong_passcode))
         composeRule.onNodeWithTag(PasscodeScreenTags.digitTag("0")).assertExists()
         composeRule.onNodeWithTag(PasscodeScreenTags.BACKSPACE_BUTTON).assertExists()
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h350dp-land-mdpi")
+    fun aSmallWideWindowKeepsTheKeypadColumnsWideAndReachable() {
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        composeRule.waitForIdle()
+
+        listOf(PasscodeScreenTags.digitTag("3"), PasscodeScreenTags.BACKSPACE_BUTTON).forEach { tag ->
+            val bounds = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue("$tag was ${bounds.width} wide", bounds.width >= 48.dp)
+        }
+        val keys = (0..9).map { PasscodeScreenTags.digitTag(it.toString()) } + PasscodeScreenTags.BACKSPACE_BUTTON
+        keys.forEach { composeRule.onNodeWithTag(it).performScrollTo().assertIsDisplayed() }
 
         controller.pause().stop().destroy()
     }

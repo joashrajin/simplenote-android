@@ -93,6 +93,9 @@ object PasscodeScreenTags {
     fun digitTag(digit: String): String = "passcode_digit_$digit"
 }
 
+/** In anything narrower, half of the width is less than the keypad needs. */
+private val MinTwoColumnWidth = 472.dp
+
 @Composable
 fun PasscodeScreen(
     state: PasscodeUiState,
@@ -126,7 +129,8 @@ fun PasscodeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            val isCompactLandscape = maxHeight < 520.dp && maxWidth > maxHeight
+            val isCompactLandscape =
+                maxHeight < 520.dp && maxWidth > maxHeight && maxWidth >= MinTwoColumnWidth
             val scrollState = rememberScrollState()
 
             if (isCompactLandscape) {

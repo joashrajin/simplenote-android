@@ -12,10 +12,13 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Patterns
+import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
 import android.view.View.OnFocusChangeListener
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
@@ -56,12 +59,15 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         const val PASSWORD_LENGTH_LOGIN: Int = 4
         const val PASSWORD_LENGTH_MINIMUM: Int = 8
         const val AUTOFILL_HINT_NEW_PASSWORD: String = "newPassword"
+        private const val STATE_EMAIL_FIELD_REVEALED: String = "STATE_EMAIL_FIELD_REVEALED"
     }
     private var button: AppCompatButton? = null
     private var simperium: Simperium? = null
     private var missingEmailMessage: TextView? = null
+    private var changeEmailButton: Button? = null
     private var inputEmail: TextInputLayout? = null
     private var inputPassword: TextInputLayout? = null
+    private var isEmailFieldRevealed: Boolean = false
     protected var isLogin: Boolean = false
 
     // Holds the Simperium listener so a result that lands after a configuration change reaches this instance.
@@ -95,15 +101,18 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         supportActionBar?.setDisplayShowHomeEnabled(true)
 
+        isEmailFieldRevealed = savedInstanceState?.getBoolean(STATE_EMAIL_FIELD_REVEALED, false) ?: false
         missingEmailMessage = findViewById(R.id.login_with_password_email_message)
+        changeEmailButton = findViewById(R.id.login_with_password_change_email)
         inputEmail = findViewById<View>(R.id.input_email) as TextInputLayout
         if (inputEmail?.editText != null) {
             if (this.intent.extras != null && this.intent.hasExtra("android.intent.extra.EMAIL")) {
-                inputEmail?.editText?.setText(this.intent.getStringExtra("android.intent.extra.EMAIL"))
+                inputEmail?.editText?.setText(this.intent.getStringExtra("android.intent.extra.EMAIL")?.trim())
             }
 
             inputEmail?.editText?.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable) {
+                    inputEmail?.error = null
                     setButtonState()
                 }
 
@@ -114,23 +123,58 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 }
             })
             inputEmail?.editText?.onFocusChangeListener =
-                OnFocusChangeListener { view, hasFocus ->
+                OnFocusChangeListener { _, hasFocus ->
                     inputEmail?.let {
-                        if (!hasFocus &&
-                            !isValidEmail(getEditTextString(it))) {
-                            inputEmail?.setError(getString(R.string.simperium_error_email))
+                        val trimmedEmail = getTrimmedEmail()
+                        if (!hasFocus && trimmedEmail.isNotEmpty() && !isValidEmail(trimmedEmail)) {
+                            it.error = getString(R.string.simperium_error_email)
                         } else {
-                            inputEmail?.setError("")
+                            it.error = null
                         }
                     }
                 }
+            inputEmail?.editText?.setOnEditorActionListener { _, actionId, event ->
+                val isEnterKey = actionId == EditorInfo.IME_NULL &&
+                    event?.action == KeyEvent.ACTION_DOWN &&
+                    event.keyCode == KeyEvent.KEYCODE_ENTER
+                when {
+                    actionId == EditorInfo.IME_ACTION_NEXT || isEnterKey -> {
+                        val trimmedEmail = getTrimmedEmail()
+                        if (trimmedEmail.isNotEmpty() && !isValidEmail(trimmedEmail)) {
+                            inputEmail?.error = getString(R.string.simperium_error_email)
+                        } else {
+                            inputEmail?.error = null
+                        }
+                        inputPassword?.editText?.requestFocus()
+                        true
+                    }
+                    actionId == EditorInfo.IME_ACTION_DONE -> {
+                        val trimmedEmail = getTrimmedEmail()
+                        when {
+                            trimmedEmail.isNotEmpty() && !isValidEmail(trimmedEmail) -> {
+                                inputEmail?.error = getString(R.string.simperium_error_email)
+                            }
+                            isValidEmail(trimmedEmail) && isValidPasswordLength(isLogin) -> {
+                                inputEmail?.error = null
+                                submitCredentials()
+                            }
+                            else -> {
+                                inputPassword?.editText?.requestFocus()
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
         }
 
         intent?.let {
-            val email: String? = intent.getStringExtra("android.intent.extra.EMAIL")
+            val email = intent.getStringExtra("android.intent.extra.EMAIL")?.trim().orEmpty()
             val hideEmailField = it.getBooleanExtra(PREF_HIDE_EMAIL_FIELD, false)
-            if (missingEmailMessage != null && hideEmailField && isValidEmail(email ?: "")) {
+            if (missingEmailMessage != null && hideEmailField && !isEmailFieldRevealed && isValidEmail(email)) {
                 missingEmailMessage?.visibility = View.VISIBLE
+                changeEmailButton?.visibility = View.VISIBLE
                 inputEmail?.visibility = View.GONE
 
                 val colorLink = getColorStr(R.color.text_link)
@@ -143,6 +187,9 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                     HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
             }
+        }
+        changeEmailButton?.setOnClickListener {
+            revealEmailField()
         }
 
         this.inputPassword = findViewById<View>(R.id.input_password) as TextInputLayout
@@ -158,6 +205,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
             inputPassword?.editText?.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable) {
+                    inputPassword?.error = null
                     setButtonState()
                 }
 
@@ -168,13 +216,41 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 }
             })
             inputPassword?.editText?.onFocusChangeListener =
-                OnFocusChangeListener { view, hasFocus ->
+                OnFocusChangeListener { _, hasFocus ->
                     if (hasFocus) {
-                        inputPassword?.setError("")
+                        inputPassword?.error = null
                     } else if (!isValidPasswordLength(isLogin)) {
-                        inputPassword?.setError(getString(R.string.simperium_error_password))
+                        inputPassword?.error = getString(R.string.simperium_error_password)
                     }
                 }
+            inputPassword?.editText?.setOnEditorActionListener { _, actionId, event ->
+                val isSubmitAction = actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_GO ||
+                    (
+                        actionId == EditorInfo.IME_NULL &&
+                            event?.action == KeyEvent.ACTION_DOWN &&
+                            event.keyCode == KeyEvent.KEYCODE_ENTER
+                        )
+                if (!isSubmitAction) {
+                    return@setOnEditorActionListener false
+                }
+                val trimmedEmail = getTrimmedEmail()
+                val emailValid = isValidEmail(trimmedEmail)
+                val passwordValid = isValidPasswordLength(isLogin)
+                if (emailValid && passwordValid) {
+                    inputEmail?.error = null
+                    inputPassword?.error = null
+                    submitCredentials()
+                } else {
+                    if (!emailValid && trimmedEmail.isNotEmpty()) {
+                        inputEmail?.error = getString(R.string.simperium_error_email)
+                    }
+                    if (!passwordValid) {
+                        inputPassword?.error = getString(R.string.simperium_error_password)
+                    }
+                }
+                true
+            }
         }
 
         this.button = findViewById<View>(R.id.button) as AppCompatButton
@@ -182,15 +258,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             if (this.isLogin) R.string.simperium_button_login else R.string.simperium_button_signup
         )
         button?.setOnClickListener {
-            if (NetworkUtil.isNetworkAvailable(this)) {
-                if (isLogin) {
-                    startLogin()
-                } else {
-                    startSignup()
-                }
-            } else {
-                showDialogError(getString(R.string.simperium_dialog_message_network))
-            }
+            submitCredentials()
         }
         val colorLink = Integer.toHexString(ContextCompat.getColor(this, R.color.text_link) and 16777215)
         val footer = findViewById<View>(R.id.text_footer) as TextView
@@ -207,7 +275,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 val url: String =
                     if (isLogin) getString(
                         R.string.simperium_footer_login_url,
-                        URLEncoder.encode(getEditTextString(it), "UTF-8")
+                        URLEncoder.encode(getTrimmedEmail(), "UTF-8")
                     ) else getString(R.string.simperium_footer_signup_url)
                 BrowserUtils.launchBrowserOrShowError(this, url)
             }
@@ -316,6 +384,36 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putString("STATE_EMAIL", this.getEditTextString(inputEmail!!))
         outState.putString("STATE_PASSWORD", this.getEditTextString(inputPassword!!))
+        outState.putBoolean(STATE_EMAIL_FIELD_REVEALED, isEmailFieldRevealed)
+    }
+
+    private fun revealEmailField() {
+        isEmailFieldRevealed = true
+        missingEmailMessage?.visibility = View.GONE
+        changeEmailButton?.visibility = View.GONE
+        inputEmail?.visibility = View.VISIBLE
+        val trimmedEmail = getTrimmedEmail()
+        inputEmail?.editText?.let { editText ->
+            if (editText.text.toString() != trimmedEmail) {
+                editText.setText(trimmedEmail)
+            }
+            editText.setSelection(editText.text?.length ?: 0)
+            editText.requestFocus()
+            val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            inputMethodManager?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun submitCredentials() {
+        if (NetworkUtil.isNetworkAvailable(this)) {
+            if (isLogin) {
+                startLogin()
+            } else {
+                startSignup()
+            }
+        } else {
+            showDialogError(getString(R.string.simperium_dialog_message_network))
+        }
     }
 
     private fun clearPassword() {
@@ -329,12 +427,14 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         return if (inputLayout.editText != null) inputLayout.editText!!.text.toString() else ""
     }
 
+    private fun getTrimmedEmail(): String = getEditTextString(inputEmail).trim()
+
     protected fun hideDialogProgress() {
         SimplenoteProgressDialogFragment.dismiss(supportFragmentManager)
     }
 
     private fun isValidEmail(text: String): Boolean {
-        return Patterns.EMAIL_ADDRESS.matcher(text).matches()
+        return Patterns.EMAIL_ADDRESS.matcher(text.trim()).matches()
     }
 
     private fun isValidPassword(email: String, password: String): Boolean {
@@ -356,9 +456,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     private fun setButtonState() {
         button!!.isEnabled =
             (inputEmail!!.editText != null) && (inputPassword!!.editText != null) && this.isValidEmail(
-                this.getEditTextString(
-                    inputEmail!!
-                )
+                getTrimmedEmail()
             ) && this.isValidPasswordLength(this.isLogin)
     }
 
@@ -384,7 +482,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 intent.putExtra("EXTRA_IS_LOGIN", true)
                 intent.putExtra(
                     "android.intent.extra.EMAIL",
-                    getEditTextString(inputEmail)
+                    getTrimmedEmail()
                 )
                 intent.putExtra(
                     "EXTRA_PASSWORD",
@@ -400,7 +498,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         try {
             val url: String = getString(
                 R.string.simperium_dialog_button_reset_url,
-                URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
+                URLEncoder.encode(getTrimmedEmail(), "UTF-8")
             )
             if (BrowserUtils.isBrowserInstalled(this)) {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -447,7 +545,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     }
 
     private fun startLogin() {
-        val email = this.getEditTextString(inputEmail!!)
+        val email = getTrimmedEmail()
         val password = this.getEditTextString(inputPassword!!)
         if (this.isValidPasswordLogin()) {
             SimplenoteProgressDialogFragment.show(
@@ -461,7 +559,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     }
 
     private fun startSignup() {
-        val email = this.getEditTextString(inputEmail)
+        val email = getTrimmedEmail()
         val password = this.getEditTextString(inputPassword)
         if (this.isValidPassword(email, password)) {
             SimplenoteProgressDialogFragment.show(
@@ -474,7 +572,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
     }
 
-    protected fun getEmail(): String = getEditTextString(inputEmail)
+    protected fun getEmail(): String = getTrimmedEmail()
 
     private fun sendVerificationEmail() {
         if (!NetworkUtil.isNetworkAvailable(this)) {

@@ -7,6 +7,7 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -18,6 +19,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.authentication.magiclink.MagicLinkConfirmationFragment
 import com.google.android.material.textfield.TextInputLayout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -128,8 +130,100 @@ class MagicLinkableFragmentTest {
         assertNull(fragment.currentEmailField())
     }
 
+    @Test
+    fun whitespacePaddedEmailEnablesActionButton() {
+        val harness = createViewHarness()
+
+        harness.email.setText(" user@example.com ")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(harness.button.isEnabled)
+        assertNull(harness.emailLayout.error)
+    }
+
+    @Test
+    fun invalidEmailShowsInlineErrorOnFocusLossAndClearsImmediatelyOnEdit() {
+        val harness = createViewHarness()
+        val expectedError = harness.context.getString(R.string.simperium_error_email)
+
+        harness.email.setText("user@")
+        harness.email.onFocusChangeListener.onFocusChange(harness.email, false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(harness.button.isEnabled)
+        assertEquals(expectedError, harness.emailLayout.error)
+
+        harness.email.setText("user@example.com")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(harness.emailLayout.error)
+        assertTrue(harness.button.isEnabled)
+    }
+
+    @Test
+    fun blankEmailDoesNotShowInlineErrorOnFocusLoss() {
+        val harness = createViewHarness()
+
+        harness.email.setText("   ")
+        harness.email.onFocusChangeListener.onFocusChange(harness.email, false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(harness.emailLayout.error)
+    }
+
+    @Test
+    fun keyboardDoneSubmitsValidTrimmedEmailAndShowsErrorOnInvalidNonEmptyEmail() {
+        val harness = createViewHarness()
+        val expectedError = harness.context.getString(R.string.simperium_error_email)
+
+        harness.email.setText("user@")
+        harness.email.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, harness.fragment.clickedCount)
+        assertEquals(expectedError, harness.emailLayout.error)
+
+        harness.email.setText(" user@example.com ")
+        harness.email.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, harness.fragment.clickedCount)
+        assertNull(harness.emailLayout.error)
+    }
+
+    private fun createViewHarness(): ViewHarness {
+        val context = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.Theme_Simplestyle,
+        )
+        val email = EditText(context)
+        val emailLayout = TextInputLayout(context).apply {
+            id = R.id.input_email
+            isErrorEnabled = true
+            addView(email)
+        }
+        val button = Button(context).apply { id = R.id.button }
+        val root = FrameLayout(context).apply {
+            addView(emailLayout)
+            addView(button)
+        }
+        val fragment = TestMagicLinkableFragment().apply { nextView = root }
+        fragment.onCreateView(LayoutInflater.from(context), null, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        return ViewHarness(context, emailLayout, email, button, fragment)
+    }
+
+    private data class ViewHarness(
+        val context: ContextThemeWrapper,
+        val emailLayout: TextInputLayout,
+        val email: EditText,
+        val button: Button,
+        val fragment: TestMagicLinkableFragment,
+    )
+
     private class TestMagicLinkableFragment : MagicLinkableFragment() {
         var nextView: View? = null
+        var clickedCount: Int = 0
 
         override fun inflateLayout(
             inflater: LayoutInflater,
@@ -139,7 +233,9 @@ class MagicLinkableFragmentTest {
 
         override fun actionButtonText() = "Continue"
 
-        override fun onActionButtonClicked(view: View, emailEditText: EditText) = Unit
+        override fun onActionButtonClicked(view: View, emailEditText: EditText) {
+            clickedCount += 1
+        }
 
         fun showLoginConfirmation(email: String) = showConfirmationScreen(email, false)
 

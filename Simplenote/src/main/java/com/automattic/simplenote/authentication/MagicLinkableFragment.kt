@@ -4,9 +4,11 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Patterns
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import androidx.fragment.app.DialogFragment
@@ -22,6 +24,7 @@ import com.google.android.material.textfield.TextInputLayout
  */
 abstract class MagicLinkableFragment : Fragment() {
 
+    private var emailInputLayout: TextInputLayout? = null
     private var emailField: EditText? = null
 
     abstract fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View?
@@ -39,17 +42,21 @@ abstract class MagicLinkableFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        emailInputLayout = null
         emailField = null
     }
 
     private fun initSignupButton(view: View) {
-        emailField = (view.findViewById<View>(R.id.input_email) as TextInputLayout).editText
+        emailInputLayout = view.findViewById(R.id.input_email)
+        emailField = emailInputLayout?.editText
         val signupButton = view.findViewById<Button>(R.id.button)
         signupButton.text = actionButtonText()
 
         emailField?.let {
             setButtonState(signupButton, it.text)
             listenToEmailChanges(it, signupButton)
+            listenToEmailFocusChanges(it)
+            listenToEmailEditorAction(it, signupButton)
             listenToActionButtonClick(signupButton, it)
         }
     }
@@ -59,18 +66,56 @@ abstract class MagicLinkableFragment : Fragment() {
     }
 
     private fun isValidEmail(text: CharSequence): Boolean {
-        return Patterns.EMAIL_ADDRESS.matcher(text).matches()
+        return Patterns.EMAIL_ADDRESS.matcher(text.trim()).matches()
     }
 
     private fun listenToEmailChanges(emailEditText: EditText, signupButton: Button) {
         emailEditText.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable) {
+                emailInputLayout?.error = null
                 setButtonState(signupButton, s)
             }
 
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
         })
+    }
+
+    private fun listenToEmailFocusChanges(emailEditText: EditText) {
+        emailEditText.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                val trimmedEmail = emailEditText.text.toString().trim()
+                emailInputLayout?.error = if (trimmedEmail.isNotEmpty() && !isValidEmail(trimmedEmail)) {
+                    emailInputLayout?.context?.getString(R.string.simperium_error_email)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private fun listenToEmailEditorAction(emailEditText: EditText, actionButton: Button) {
+        emailEditText.setOnEditorActionListener { _, actionId, event ->
+            val isSubmitAction = actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_SEND ||
+                (
+                    actionId == EditorInfo.IME_NULL &&
+                        event?.action == KeyEvent.ACTION_DOWN &&
+                        event.keyCode == KeyEvent.KEYCODE_ENTER
+                    )
+            if (!isSubmitAction) {
+                return@setOnEditorActionListener false
+            }
+            val trimmedEmail = emailEditText.text.toString().trim()
+            if (isValidEmail(trimmedEmail)) {
+                emailInputLayout?.error = null
+                onActionButtonClicked(actionButton, emailEditText)
+            } else if (trimmedEmail.isNotEmpty()) {
+                emailInputLayout?.error = emailInputLayout?.context?.getString(R.string.simperium_error_email)
+            }
+            true
+        }
     }
 
     private fun listenToActionButtonClick(actionButton: Button, emailEditText: EditText) {

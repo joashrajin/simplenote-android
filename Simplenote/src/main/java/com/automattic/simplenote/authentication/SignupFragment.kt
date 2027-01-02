@@ -33,7 +33,7 @@ class SignupFragment : MagicLinkableFragment() {
     override fun onActionButtonClicked(view: View, emailEditText: EditText) {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
             showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
-            val email = emailEditText.text.toString()
+            val email = emailEditText.text.toString().trim()
             LoginLinkRequests.record(requireContext(), email)
             signupUser(email)
         } else {
@@ -63,7 +63,8 @@ class SignupFragment : MagicLinkableFragment() {
     }
 
     private fun signupUser(email: String) {
-        viewModel.signup(email, buildCall(email))
+        val normalizedEmail = email.trim()
+        viewModel.signup(normalizedEmail, buildCall(normalizedEmail))
     }
 
     internal fun buildCall(email: String): Request = buildSignupRequest(email)
@@ -92,10 +93,11 @@ class SignupFragment : MagicLinkableFragment() {
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
 
         internal fun buildSignupRequest(email: String): Request {
+            val normalizedEmail = email.trim()
             val body = AccountNetworkUtils.buildJsonRequestBody(
-                mapOf("username" to email)
+                mapOf("username" to normalizedEmail)
             ) {
-                "Cannot construct json with supplied email: $email"
+                "Cannot construct json with supplied email: $normalizedEmail"
             }
             return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
         }

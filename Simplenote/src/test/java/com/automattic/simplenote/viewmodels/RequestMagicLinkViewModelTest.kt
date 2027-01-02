@@ -8,13 +8,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.Test
-import org.mockito.Mockito
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Rule
+import org.junit.Test
+import org.mockito.Mockito
 
 const val email = "test@email.com"
 
@@ -100,6 +99,22 @@ class RequestMagicLinkViewModelTest {
 
         assertNotSame(firstRequest, secondRequest)
         assertEquals(listOf(email, email), repository.requests)
+    }
+
+    @Test
+    fun requestLoginTrimsSurroundingWhitespace() = runTest {
+        Mockito.`when`(
+            repository.requestLogin(email)
+        ).thenReturn(MagicLinkResponseResult.MagicLinkRequestSuccess(code = 200))
+
+        val states = mutableListOf<MagicLinkRequestUiState>()
+        viewModel.magicLinkRequestUiState.observeForever {
+            states.add(it)
+        }
+        viewModel.requestLogin("  $email  ")
+
+        assertEquals(MagicLinkRequestUiState.Success(username = email), states.last())
+        Mockito.verify(repository).requestLogin(email)
     }
 
     private class GatedMagicLinkRepository : MagicLinkRepository {

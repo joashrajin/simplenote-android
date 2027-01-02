@@ -59,11 +59,30 @@ class NewCredentialsActivityResetLinkTest {
         assertCopiedLink(activity, "/reset")
     }
 
-    private fun launchLogin(): NewCredentialsActivity {
+    @Test
+    fun forgotPasswordLinkTrimsSurroundingWhitespaceFromEmail() {
+        val activity = launchLogin("  $EMAIL  ")
+
+        activity.findViewById<View>(R.id.text_footer).performClick()
+
+        assertCopiedLink(activity, "/forgot")
+    }
+
+    @Test
+    fun resetLinkTrimsSurroundingWhitespaceFromEmail() {
+        val activity = launchLogin("  $EMAIL  ")
+
+        ReflectionHelpers.callInstanceMethod<Any?>(activity, "showCompromisedPasswordDialog")
+        clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+
+        assertCopiedLink(activity, "/reset")
+    }
+
+    private fun launchLogin(email: String = EMAIL): NewCredentialsActivity {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
         val activity = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup().get()
-        activity.findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(EMAIL)
+        activity.findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(email)
         return activity
     }
 

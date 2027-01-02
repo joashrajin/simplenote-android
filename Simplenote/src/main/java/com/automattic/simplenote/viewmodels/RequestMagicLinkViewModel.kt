@@ -35,15 +35,16 @@ class RequestMagicLinkViewModel @Inject constructor(
             }
         }
 
+        val normalizedUsername = username.trim()
         return viewModelScope.launch(ioDispatcher) {
-            _magicLinkRequestUiState.postValue(MagicLinkRequestUiState.Loading(
-                messageRes = R.string.magic_link_request_login_loading_message)
-            )
+            _magicLinkRequestUiState.postValue(MagicLinkRequestUiState.Loading(messageRes = R.string.magic_link_request_login_loading_message))
             try {
-                when (val response = magicLinkRepository.requestLogin(username)) {
+                when (val response = magicLinkRepository.requestLogin(normalizedUsername)) {
                     is MagicLinkResponseResult.MagicLinkRequestSuccess -> {
                         Log.d(TAG, "Request magic link login success: ${response.code}")
-                        _magicLinkRequestUiState.postValue(MagicLinkRequestUiState.Success(username = username))
+                        _magicLinkRequestUiState.postValue(
+                            MagicLinkRequestUiState.Success(username = normalizedUsername)
+                        )
                     }
                     is MagicLinkResponseResult.MagicLinkError -> {
                         Log.e(TAG, "Request magic link login error: ${response.code}")
@@ -77,8 +78,8 @@ class RequestMagicLinkViewModel @Inject constructor(
 }
 
 sealed class MagicLinkRequestUiState {
-    data class Loading(@StringRes val messageRes: Int): MagicLinkRequestUiState()
-    data class Error(val code: Int? = null, @StringRes val messageRes: Int): MagicLinkRequestUiState()
+    data class Loading(@StringRes val messageRes: Int) : MagicLinkRequestUiState()
+    data class Error(val code: Int? = null, @StringRes val messageRes: Int) : MagicLinkRequestUiState()
     data class Success(val username: String) : MagicLinkRequestUiState()
     object Waiting : MagicLinkRequestUiState()
 }

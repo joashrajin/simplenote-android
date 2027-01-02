@@ -163,7 +163,7 @@ class SignInFragment : MagicLinkableFragment() {
 
     override fun onActionButtonClicked(view: View, emailEditText: EditText) {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
-            val email = emailEditText.text.toString()
+            val email = emailEditText.text.toString().trim()
             LoginLinkRequests.record(requireContext(), email)
             viewModel.requestLogin(email)
         } else {
@@ -174,8 +174,9 @@ class SignInFragment : MagicLinkableFragment() {
     private fun launchManualLogin(username: String?) {
         val intent = Intent(requireActivity(), NewCredentialsActivity::class.java)
         intent.putExtra("EXTRA_IS_LOGIN", true)
-        if (!username.isNullOrBlank()) {
-            intent.putExtra(Intent.EXTRA_EMAIL, username)
+        val trimmedUsername = username?.trim()
+        if (!trimmedUsername.isNullOrBlank()) {
+            intent.putExtra(Intent.EXTRA_EMAIL, trimmedUsername)
             intent.putExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, true)
         }
         manualLoginLauncher.launch(intent)
@@ -200,8 +201,9 @@ class SignInFragment : MagicLinkableFragment() {
             activity?.let { act ->
                 val intent = Intent(act, NewCredentialsActivity::class.java)
                 intent.putExtra("EXTRA_IS_LOGIN", true)
-                if (!username.isNullOrBlank()) {
-                    intent.putExtra(Intent.EXTRA_EMAIL, username)
+                val trimmedUsername = username?.trim()
+                if (!trimmedUsername.isNullOrBlank()) {
+                    intent.putExtra(Intent.EXTRA_EMAIL, trimmedUsername)
                     intent.putExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, true)
                 }
                 activity.startActivity(intent)

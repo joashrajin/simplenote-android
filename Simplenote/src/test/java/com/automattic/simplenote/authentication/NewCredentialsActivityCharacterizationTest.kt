@@ -13,6 +13,8 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.MenuItem
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatButton
@@ -183,9 +185,31 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(isLogin = true, email = "me@example.com", hideEmail = true)
 
         val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
+        val changeButton = activity.findViewById<Button>(R.id.login_with_password_change_email)
         assertEquals(View.VISIBLE, message.visibility)
+        assertEquals(View.VISIBLE, changeButton.visibility)
         assertEquals(View.GONE, emailLayout(activity).visibility)
         assertEquals("Enter the password for the account me@example.com", message.text.toString())
+    }
+
+    @Test
+    fun hideEmailFieldWithWhitespacePaddedEmailShowsTrimmedPromptAndChangeButtonRevealsEditableEmail() {
+        val activity = launch(isLogin = true, email = "  me@example.com  ", hideEmail = true)
+
+        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
+        val changeButton = activity.findViewById<Button>(R.id.login_with_password_change_email)
+        assertEquals(View.VISIBLE, message.visibility)
+        assertEquals(View.VISIBLE, changeButton.visibility)
+        assertEquals(View.GONE, emailLayout(activity).visibility)
+        assertEquals("Enter the password for the account me@example.com", message.text.toString())
+
+        changeButton.performClick()
+
+        assertEquals(View.GONE, message.visibility)
+        assertEquals(View.GONE, changeButton.visibility)
+        assertEquals(View.VISIBLE, emailLayout(activity).visibility)
+        assertEquals("me@example.com", emailLayout(activity).editText!!.text.toString())
+        assertTrue(emailLayout(activity).editText!!.isFocused)
     }
 
     @Test
@@ -193,7 +217,9 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(isLogin = true, email = "not-an-email", hideEmail = true)
 
         val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
+        val changeButton = activity.findViewById<Button>(R.id.login_with_password_change_email)
         assertEquals(View.GONE, message.visibility)
+        assertEquals(View.GONE, changeButton.visibility)
         assertEquals(View.VISIBLE, emailLayout(activity).visibility)
     }
 
@@ -305,6 +331,58 @@ class NewCredentialsActivityCharacterizationTest {
         editText.onFocusChangeListener.onFocusChange(editText, true)
 
         assertNull(emailLayout(activity).error)
+    }
+
+    @Test
+    fun emailTextChangeClearsInlineErrorImmediatelyAndWhitespaceEmailEnablesButton() {
+        val activity = launch(isLogin = true, email = "user@", password = "hunter22")
+        val editText = emailLayout(activity).editText!!
+        editText.onFocusChangeListener.onFocusChange(editText, false)
+        assertEquals(activity.getString(R.string.simperium_error_email), emailLayout(activity).error)
+
+        editText.setText(" user@example.com ")
+
+        assertNull(emailLayout(activity).error)
+        assertTrue(button(activity).isEnabled)
+    }
+
+    @Test
+    fun loginSubmitTrimsEmailButPreservesLeadingAndTrailingSpacesInPassword() {
+        setNetworkAvailable(true)
+        val activity = launch(isLogin = true, email = "  me@example.com  ", password = "  hunter22  ")
+
+        assertTrue(button(activity).isEnabled)
+        button(activity).performClick()
+
+        verify(simperium).authorizeUser(eq("me@example.com"), eq("  hunter22  "), any())
+    }
+
+    @Test
+    fun keyboardNextMovesFocusToPasswordAndKeyboardDoneSubmitsValidLogin() {
+        setNetworkAvailable(true)
+        val activity = launch(isLogin = true, email = "  me@example.com  ", password = "hunter22")
+        val emailEditText = emailLayout(activity).editText!!
+        val passwordEditText = passwordLayout(activity).editText!!
+
+        assertEquals(EditorInfo.IME_ACTION_NEXT, emailEditText.imeOptions)
+        assertEquals(EditorInfo.IME_ACTION_DONE, passwordEditText.imeOptions)
+
+        emailEditText.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+        assertTrue(passwordEditText.isFocused)
+
+        passwordEditText.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        verify(simperium).authorizeUser(eq("me@example.com"), eq("hunter22"), any())
+    }
+
+    @Test
+    fun keyboardDoneOnPasswordWithInvalidEmailShowsInlineEmailErrorWithoutSubmitting() {
+        setNetworkAvailable(true)
+        val activity = launch(isLogin = true, email = "user@", password = "hunter22")
+
+        passwordLayout(activity).editText!!.onEditorAction(EditorInfo.IME_ACTION_DONE)
+
+        assertEquals(activity.getString(R.string.simperium_error_email), emailLayout(activity).error)
+        verify(simperium, never()).authorizeUser(any(), any(), any())
     }
 
     @Test

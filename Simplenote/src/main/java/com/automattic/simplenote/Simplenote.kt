@@ -125,6 +125,9 @@ class Simplenote : Application(), HeartbeatListener {
         if (::syncStatusRepository.isInitialized) {
             (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
         }
+        if (bucketsAreInitialized()) {
+            mBuckets.close()
+        }
         analyticsTracker?.let(AnalyticsTracker::unregisterTracker)
         analyticsTracker = null
         super.onTerminate()
@@ -217,6 +220,9 @@ class Simplenote : Application(), HeartbeatListener {
             if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
 
             isInBackground = true
+            if (bucketsAreInitialized()) {
+                mBuckets.flushSyncTimes()
+            }
             val hide = databaseMaintenance.onHidden()
 
             // Give the buckets some time to finish sync, then stop them

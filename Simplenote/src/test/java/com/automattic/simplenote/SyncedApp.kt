@@ -71,6 +71,7 @@ class SyncedApp(
     /** Where the buckets are stored. */
     val database: SQLiteDatabase get() = client.database
     private val repository: SimperiumAccountRepository
+    private val appBuckets: SimperiumBuckets
     val buckets: Map<String, Bucket<out BucketObject>>
     val noteSyncTimes: SyncTimes<Note>
 
@@ -91,7 +92,7 @@ class SyncedApp(
         }
         val simperium = Simperium.newClient("app", "key", guarded)
         val writes = backgroundWrites.takeIf { isGuarded }
-        val appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, writes)
+        appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, writes)
         noteSyncTimes = appBuckets.noteSyncTimes
         buckets = listOf(appBuckets.notes, appBuckets.tags, appBuckets.preferences, appBuckets.account)
             .associateBy { it.name }
@@ -158,6 +159,10 @@ class SyncedApp(
 
     fun reconnect() = sockets.connect()
 
+    fun awaitSyncTimesLoad() = appBuckets.awaitSyncTimesLoad()
+
+    fun flushSyncTimesAndAwait() = appBuckets.flushSyncTimesAndAwait()
+
     fun resendUnanswered() = backgroundWrites.resendUnanswered()
 
     /** Keeps Simperium's pool from starting what it is handed. Each permit released frees one of its threads. */
@@ -185,6 +190,7 @@ class SyncedApp(
         }
         sockets.disconnect()
         ReflectionHelpers.getField<ExecutorService>(client, "mExecutor").shutdownNow()
+        appBuckets.close()
     }
 
     /** Creates or changes an entity in every bucket, while the server doesn't answer changes. */

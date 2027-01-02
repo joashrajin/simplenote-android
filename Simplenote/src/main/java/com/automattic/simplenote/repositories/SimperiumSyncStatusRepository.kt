@@ -216,6 +216,8 @@ class SimperiumSyncStatusRepository internal constructor(
 
         override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) = readSyncTimes()
 
+        override fun onLoaded() = readSyncTimes()
+
         override fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) = readSyncTimes()
     }
 

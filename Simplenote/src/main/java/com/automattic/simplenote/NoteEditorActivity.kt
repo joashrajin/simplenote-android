@@ -973,10 +973,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mFindController?.onStaticMatchesCleared()
     }
 
-    fun setSearchMatchBarVisible(isVisible: Boolean) {
-        mFindController?.setBarVisible(isVisible)
-    }
-
     /** The location of the current search match, or 0 when the search offsets held no match. */
     fun getCurrentSearchMatchIndexLocation(): Int {
         return mFindController?.getCurrentStaticMatchByteOffset() ?: 0

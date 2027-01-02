@@ -16,12 +16,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.text.style.TextAppearanceSpan
 import android.text.style.URLSpan
 import android.text.util.Linkify
 import android.util.SparseIntArray
@@ -606,11 +608,28 @@ class NoteEditorFragment :
             private val mActivity: Activity = requireActivity()
 
             override fun bindView(view: View?, context: Context?, cursor: Cursor?) {
-                (view as TextView).text = convertToString(cursor)
+                val textView = view as TextView
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                if (rawTitle.isBlank()) {
+                    val untitledContext = context ?: mActivity
+                    val untitled = SpannableString(untitledContext.getString(R.string.new_note_list))
+                    untitled.setSpan(
+                        TextAppearanceSpan(untitledContext, R.style.UntitledNoteAppearance),
+                        0,
+                        untitled.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    textView.text = untitled
+                } else {
+                    textView.text = rawTitle
+                }
             }
 
-            override fun convertToString(cursor: Cursor?): CharSequence? {
-                return cursor!!.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME))
+            override fun convertToString(cursor: Cursor?): CharSequence {
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                return rawTitle.ifBlank {
+                    (context ?: mActivity).getString(R.string.new_note_list)
+                }
             }
 
             override fun newView(context: Context?, cursor: Cursor?, parent: ViewGroup?): View? {
@@ -626,7 +645,11 @@ class NoteEditorFragment :
                 val sortOrder = SortOrder.fromPreference(
                     PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(
+                    filter.toString(),
+                    sortOrder,
+                    mNote?.simperiumKey,
+                )
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
@@ -2848,10 +2871,6 @@ class NoteEditorFragment :
 
     fun setNote(noteID: String?) {
         setNote(noteID, null)
-    }
-
-    private fun getNoteContentString(): String {
-        return mContentEditText?.text?.toString() ?: ""
     }
 
     /**

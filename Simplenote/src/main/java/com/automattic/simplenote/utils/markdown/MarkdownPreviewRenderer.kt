@@ -23,16 +23,28 @@ import kotlinx.coroutines.withContext
  * job cancellation, and stale-result guards across phone and tablet previews.
  */
 class MarkdownPreviewRenderer(
-    private val formatContent: (css: String, text: String) -> String =
+    private val formatContent: (css: String, text: String, fontSize: Int) -> String =
         NoteMarkdownFragment::getMarkdownFormattedContent,
 ) {
+    private data class MarkdownRenderInput(
+        val css: String,
+        val text: String,
+        val fontSize: Int,
+    )
+
     private var renderJob: Job? = null
-    private var lastRenderedInput: Pair<String, String>? = null
-    private var inFlightInput: Pair<String, String>? = null
+    private var lastRenderedInput: MarkdownRenderInput? = null
+    private var inFlightInput: MarkdownRenderInput? = null
+
+    val lastRenderedText: String?
+        get() = lastRenderedInput?.text
 
     fun hasRendered(): Boolean = lastRenderedInput != null
 
     fun hasRenderedOrActiveJob(): Boolean = lastRenderedInput != null || renderJob?.isActive == true
+
+    fun hasFontSizeChanged(fontSize: Int): Boolean =
+        lastRenderedInput?.let { it.fontSize != fontSize } ?: false
 
     fun cancelInFlight() {
         renderJob?.cancel()
@@ -51,6 +63,7 @@ class MarkdownPreviewRenderer(
         webView: WebView,
         css: String,
         text: String,
+        fontSize: Int = NoteMarkdownFragment.DEFAULT_FONT_SIZE_SP,
         isVisible: () -> Boolean,
         isCurrentWebView: (WebView) -> Boolean,
         onSkippedWhileHidden: () -> Unit = {},
@@ -61,6 +74,7 @@ class MarkdownPreviewRenderer(
             dispatcher = dispatcher,
             css = css,
             text = text,
+            fontSize = fontSize,
             isVisible = isVisible,
             isTargetValid = { isCurrentWebView(webView) },
             onSkippedWhileHidden = onSkippedWhileHidden,
@@ -76,6 +90,7 @@ class MarkdownPreviewRenderer(
         dispatcher: CoroutineDispatcher,
         css: String,
         text: String,
+        fontSize: Int = NoteMarkdownFragment.DEFAULT_FONT_SIZE_SP,
         isVisible: () -> Boolean,
         isTargetValid: () -> Boolean,
         onSkippedWhileHidden: () -> Unit = {},
@@ -87,7 +102,7 @@ class MarkdownPreviewRenderer(
             return
         }
 
-        val input = css to text
+        val input = MarkdownRenderInput(css, text, fontSize)
         if (input == lastRenderedInput && renderJob?.isActive != true) {
             return
         }
@@ -99,7 +114,7 @@ class MarkdownPreviewRenderer(
         inFlightInput = input
         renderJob = scope.launch {
             val formattedContent = withContext(dispatcher) {
-                formatContent(css, text)
+                formatContent(css, text, fontSize)
             }
             if (!isActive || inFlightInput != input) {
                 return@launch
@@ -147,6 +162,7 @@ fun WebView.configureMarkdownPreview(
     onPageLoaded: () -> Unit = {},
 ) {
     turnOffLocalAccess()
+    syncTextZoom(activity.resources.configuration.fontScale)
     webViewClient = object : PreviewWebViewClient(activity) {
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)

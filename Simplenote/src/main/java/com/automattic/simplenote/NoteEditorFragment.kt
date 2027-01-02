@@ -16,12 +16,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.text.style.TextAppearanceSpan
 import android.text.style.URLSpan
 import android.text.util.Linkify
 import android.util.SparseIntArray
@@ -71,6 +73,7 @@ import com.automattic.simplenote.compose.LongLineNote
 import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteSaves
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
@@ -113,6 +116,7 @@ import com.automattic.simplenote.utils.markdown.MarkdownPreviewRenderer
 import com.automattic.simplenote.utils.markdown.bindMissingWebViewButton
 import com.automattic.simplenote.utils.markdown.configureMarkdownPreview
 import com.automattic.simplenote.utils.markdown.loadMarkdownPreviewCss
+import com.automattic.simplenote.utils.markdown.syncTextZoom
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
@@ -490,7 +494,14 @@ class NoteEditorFragment :
 
             mPublishRestoreValue?.let {
                 note.isPublished = it
-                note.save()
+                // Into the newest copy, as this one may be older than a pin from the list. Before Retry reads it.
+                holdingSaveLocks {
+                    try {
+                        mNotesBucket.getNewestOf(note).apply { isPublished = it }.save()
+                    } catch (_: BucketObjectMissingException) {
+                        // Gone, so there is nothing to put back.
+                    }
+                }
             }
 
             updatePublishedState(false)
@@ -592,11 +603,28 @@ class NoteEditorFragment :
             private val mActivity: Activity = requireActivity()
 
             override fun bindView(view: View?, context: Context?, cursor: Cursor?) {
-                (view as TextView).text = convertToString(cursor)
+                val textView = view as TextView
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                if (rawTitle.isBlank()) {
+                    val untitledContext = context ?: mActivity
+                    val untitled = SpannableString(untitledContext.getString(R.string.new_note_list))
+                    untitled.setSpan(
+                        TextAppearanceSpan(untitledContext, R.style.UntitledNoteAppearance),
+                        0,
+                        untitled.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    textView.text = untitled
+                } else {
+                    textView.text = rawTitle
+                }
             }
 
-            override fun convertToString(cursor: Cursor?): CharSequence? {
-                return cursor!!.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME))
+            override fun convertToString(cursor: Cursor?): CharSequence {
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                return rawTitle.ifBlank {
+                    (context ?: mActivity).getString(R.string.new_note_list)
+                }
             }
 
             override fun newView(context: Context?, cursor: Cursor?, parent: ViewGroup?): View? {
@@ -612,7 +640,11 @@ class NoteEditorFragment :
                 val sortOrder = SortOrder.fromPreference(
                     PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(
+                    filter.toString(),
+                    sortOrder,
+                    mNote?.simperiumKey,
+                )
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
@@ -826,6 +858,7 @@ class NoteEditorFragment :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        mMarkdown?.syncTextZoom(newConfig.fontScale)
 
         // If the user changes configuration and is still traversing keywords, we need to keep the scroll to the last
         // keyword checked
@@ -1080,6 +1113,11 @@ class NoteEditorFragment :
             if (mKeyboardState.shouldShowKeyboardOnResume(contentEditText.hasFocus())) {
                 showSoftKeyboard()
             }
+        }
+
+        mMarkdown?.syncTextZoom(resources.configuration.fontScale)
+        if (mIsMarkdownEnabled && isTabletMarkdownVisible()) {
+            loadMarkdownData()
         }
     }
 
@@ -2042,6 +2080,7 @@ class NoteEditorFragment :
         val markdown = mMarkdown ?: return
         val css = mCss ?: return
         val contentEditText = mContentEditText ?: return
+        val fontSize = NoteMarkdownFragment.clampFontSize(PrefUtils.getFontSize(requireContext()))
 
         mMarkdownPreviewRenderer.render(
             scope = viewLifecycleOwner.lifecycleScope,
@@ -2049,6 +2088,7 @@ class NoteEditorFragment :
             webView = markdown,
             css = css,
             text = contentEditText.previewTextContent,
+            fontSize = fontSize,
             isVisible = { view != null && isTabletMarkdownVisible() },
             isCurrentWebView = { it === mMarkdown },
             onBeforeLoad = {
@@ -2796,10 +2836,6 @@ class NoteEditorFragment :
         setNote(noteID, null)
     }
 
-    private fun getNoteContentString(): String {
-        return mContentEditText?.text?.toString() ?: ""
-    }
-
     /**
      * Share bottom sheet callbacks
      */
@@ -3099,6 +3135,9 @@ class NoteEditorFragment :
         )
     }
 
+    // NoteSaves too, so that a pin or the trash from the list can't land between this save's read and its store.
+    private inline fun <T> holdingSaveLocks(save: () -> T): T = synchronized(mSaveLock) { synchronized(NoteSaves, save) }
+
     @MainThread
     private fun saveNote() {
         saveNote(newMarkdownEnabled = null)
@@ -3117,7 +3156,7 @@ class NoteEditorFragment :
      * Stores [copy] unless the editor has moved on since: a newer copy, text or note is saved by itself. Runs on the
      * main thread or in the background, so it touches no views. Returns whether it changed the note's stored text.
      */
-    private fun storeCopy(copy: SaveCopy): Boolean = synchronized(mSaveLock) {
+    private fun storeCopy(copy: SaveCopy): Boolean = holdingSaveLocks {
         val held = mNote
         if (copy.version != mSaveVersion || held == null || copy.noteKey != held.simperiumKey) {
             return false

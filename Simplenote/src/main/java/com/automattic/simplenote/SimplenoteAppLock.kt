@@ -3,9 +3,11 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.view.Window
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import org.wordpress.passcodelock.DefaultAppLock
 import org.wordpress.passcodelock.PasscodeUnlockActivity
@@ -46,15 +48,22 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
     }
 
     override fun onActivityResumed(activity: Activity) {
+        if (activity !is AboutActivity) {
+            DisplayUtils.disableScreenshotsIfLocked(activity)
+        }
         if (activity is BaseNoteWidgetConfigureActivity && isPasswordLocked() && !isAlreadyLocked) {
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             activity.startActivity(intent)
             isAlreadyLocked = true
             markUnlockPending()
+            cover(activity)
         } else {
             super.onActivityResumed(activity)
         }
     }
+
+    override fun otherWindows(activity: Activity): List<Window> =
+        listOfNotNull((activity as? BaseNoteWidgetConfigureActivity)?.dialogWindow)
 
     override fun canSignOutToResetPasscode(): Boolean = true
 

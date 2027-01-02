@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.automattic.simplenote.R
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.UiState
@@ -105,6 +107,7 @@ fun RemoveCollaboratorDialog(
     collaborator: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(securePolicy = SecureFlagPolicy.Inherit),
 ) {
     SimplenoteConfirmDialog(
         titleRes = R.string.remove_collaborator,
@@ -113,6 +116,7 @@ fun RemoveCollaboratorDialog(
         dismissRes = R.string.cancel,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        properties = properties,
     )
 }
 

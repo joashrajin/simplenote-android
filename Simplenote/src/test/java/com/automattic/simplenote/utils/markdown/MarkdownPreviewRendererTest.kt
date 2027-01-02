@@ -19,9 +19,9 @@ class MarkdownPreviewRendererTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var formatCalls = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text ->
+        val renderer = MarkdownPreviewRenderer { css, text, fontSize ->
             formatCalls++
-            "$css:$text"
+            "$css:$text:$fontSize"
         }
 
         renderer.render(
@@ -29,6 +29,7 @@ class MarkdownPreviewRendererTest {
             dispatcher = dispatcher,
             css = "<style/>",
             text = "# Hello",
+            fontSize = 16,
             isVisible = { true },
             isTargetValid = { true },
             onHtmlReady = { loadedHtml.add(it) },
@@ -36,15 +37,19 @@ class MarkdownPreviewRendererTest {
         runCurrent()
 
         assertEquals(1, formatCalls)
-        assertEquals(listOf("<style/>:# Hello"), loadedHtml)
+        assertEquals(listOf("<style/>:# Hello:16"), loadedHtml)
         assertTrue(renderer.hasRenderedOrActiveJob())
+        assertEquals("# Hello", renderer.lastRenderedText)
+        assertFalse(renderer.hasFontSizeChanged(16))
+        assertTrue(renderer.hasFontSizeChanged(20))
 
-        // Same (css, text) does not re-parse or reload.
+        // Same (css, text, fontSize) does not re-parse or reload.
         renderer.render(
             scope = this,
             dispatcher = dispatcher,
             css = "<style/>",
             text = "# Hello",
+            fontSize = 16,
             isVisible = { true },
             isTargetValid = { true },
             onHtmlReady = { loadedHtml.add(it) },
@@ -54,12 +59,13 @@ class MarkdownPreviewRendererTest {
         assertEquals(1, formatCalls)
         assertEquals(1, loadedHtml.size)
 
-        // Different CSS triggers a re-render even with identical text.
+        // Different CSS triggers a re-render even with identical text and fontSize.
         renderer.render(
             scope = this,
             dispatcher = dispatcher,
             css = "<style>dark</style>",
             text = "# Hello",
+            fontSize = 16,
             isVisible = { true },
             isTargetValid = { true },
             onHtmlReady = { loadedHtml.add(it) },
@@ -67,7 +73,27 @@ class MarkdownPreviewRendererTest {
         runCurrent()
 
         assertEquals(2, formatCalls)
-        assertEquals(listOf("<style/>:# Hello", "<style>dark</style>:# Hello"), loadedHtml)
+        assertEquals(listOf("<style/>:# Hello:16", "<style>dark</style>:# Hello:16"), loadedHtml)
+
+        // Different fontSize triggers a re-render even with identical CSS and text.
+        renderer.render(
+            scope = this,
+            dispatcher = dispatcher,
+            css = "<style>dark</style>",
+            text = "# Hello",
+            fontSize = 20,
+            isVisible = { true },
+            isTargetValid = { true },
+            onHtmlReady = { loadedHtml.add(it) },
+        )
+        runCurrent()
+
+        assertEquals(3, formatCalls)
+        assertEquals(
+            listOf("<style/>:# Hello:16", "<style>dark</style>:# Hello:16", "<style>dark</style>:# Hello:20"),
+            loadedHtml,
+        )
+        assertFalse(renderer.hasFontSizeChanged(20))
     }
 
     @Test
@@ -76,7 +102,7 @@ class MarkdownPreviewRendererTest {
         val dispatcher = HeldDispatcher()
         var formatCalls = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text ->
+        val renderer = MarkdownPreviewRenderer { css, text, _ ->
             formatCalls++
             "$css:$text"
         }
@@ -116,7 +142,7 @@ class MarkdownPreviewRendererTest {
     fun rapidUpdatesCancelEarlierJobsAndDeliverOnlyFinalHtml() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text -> "$css:$text" }
+        val renderer = MarkdownPreviewRenderer { css, text, _ -> "$css:$text" }
 
         renderer.render(
             scope = this,
@@ -155,7 +181,7 @@ class MarkdownPreviewRendererTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var formatCalls = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text ->
+        val renderer = MarkdownPreviewRenderer { css, text, _ ->
             formatCalls++
             "$css:$text"
         }
@@ -210,7 +236,7 @@ class MarkdownPreviewRendererTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var formatCalls = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text ->
+        val renderer = MarkdownPreviewRenderer { css, text, _ ->
             formatCalls++
             "$css:$text"
         }
@@ -254,7 +280,7 @@ class MarkdownPreviewRendererTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var skippedCount = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text -> "$css:$text" }
+        val renderer = MarkdownPreviewRenderer { css, text, _ -> "$css:$text" }
 
         renderer.render(
             scope = this,
@@ -291,7 +317,7 @@ class MarkdownPreviewRendererTest {
         var targetValid = true
         var skippedCount = 0
         val loadedHtml = mutableListOf<String>()
-        val renderer = MarkdownPreviewRenderer { css, text -> "$css:$text" }
+        val renderer = MarkdownPreviewRenderer { css, text, _ -> "$css:$text" }
 
         // Hidden mid-parse.
         renderer.render(

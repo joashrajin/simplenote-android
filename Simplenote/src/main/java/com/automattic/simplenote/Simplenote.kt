@@ -91,7 +91,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Before any screen is attached: a night mode set later, in a screen's onCreate, is only patched into that
         // screen's resources, and loading the process's first WebView undoes the patch.
         ThemeUtils.applyNightMode(this)
-        // Before any screen, so no export can be running.
+        // Before any screen, so no export or import can be running.
         NotesExport.deleteLeftovers(cacheDir)
 
         val appLock = SimplenoteAppLock(this)
@@ -212,11 +212,9 @@ class Simplenote : Application(), HeartbeatListener {
         // ComponentCallbacks
         @Deprecated("Deprecated in Java")
         override fun onTrimMemory(level: Int) {
+            // Other levels say nothing about whether the app is shown: one follows the hiding of a UI, too.
             @Suppress("DEPRECATION")
-            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-                isInBackground = false
-                return
-            }
+            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
 
             isInBackground = true
             val hide = databaseMaintenance.onHidden()

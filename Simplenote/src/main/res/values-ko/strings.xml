@@ -39,7 +39,6 @@ Language: ko_KR
     <string name="invalid_collaborator">유효한 이메일 주소를 입력하세요.</string>
     <string name="accept">수락</string>
     <string name="email_address">이메일 주소</string>
-    <string name="remove_collaborator_message">이 공동 작업자를 제거하시겠어요?</string>
     <string name="remove">제거</string>
     <string name="collaborators">공동 작업자</string>
     <string name="remove_collaborator">공동 작업자 제거</string>
@@ -54,7 +53,6 @@ Language: ko_KR
     <string name="simperium_account_verification">계정 확인 필요</string>
     <string name="import_setting">데이터 가져오기</string>
     <string name="import_unknown">알 수 없는 형식</string>
-    <string name="import_message_success">데이터 로드됨</string>
     <string name="import_error_parse">파일 구문을 분석할 수 없음</string>
     <string name="import_error_file">파일을 읽을 수 없음</string>
     <string name="requesting_message">요청 중…</string>
@@ -195,13 +193,11 @@ Language: ko_KR
     <string name="note_list_widget_dark">메모 목록(어둡게)</string>
     <string name="retry">다시 시도</string>
     <string name="link_copied">링크가 복사되었습니다!</string>
-    <string name="of">/</string>
     <string name="next">다음</string>
     <string name="previous">이전</string>
     <string name="more_options">더 보기 옵션</string>
     <string name="list_show">목록 보이기</string>
     <string name="list_hide">목록 숨기기</string>
-    <string name="toggle_pin">핀을 맨 위로 이동</string>
     <string name="search_tags_hint">태그 검색</string>
     <string name="search_tags">태그 검색</string>
     <string name="copy_link">링크 복사</string>

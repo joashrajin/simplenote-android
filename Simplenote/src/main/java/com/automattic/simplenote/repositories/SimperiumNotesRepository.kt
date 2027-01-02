@@ -9,6 +9,7 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteSaves
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getStored
@@ -29,18 +30,17 @@ import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.GhostMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -92,12 +92,23 @@ class SimperiumNotesRepository @Inject constructor(
     private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> =
         execute(searchQueryBuilder.build(notesBucket, request), signal)
 
-    private fun execute(query: Query<Note>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
+    private fun execute(
+        query: Query<Note>,
+        signal: CancellationSignal,
+        excludeNoteKey: String? = null,
+    ): Bucket.ObjectCursor<Note> {
         val statements = searchDatabase.statements()
+        val keyToExclude = excludeNoteKey?.takeIf { it.isNotEmpty() }
         return if (statements == null) {
-            query.execute()
+            val rawCursor = query.execute()
+            if (keyToExclude == null) rawCursor else ExcludingKeyCursor(rawCursor, keyToExclude)
         } else {
-            NoteRows(statements.allRows(query, signal), notesBucket, statements)
+            val rawCursor = if (keyToExclude == null) {
+                statements.allRows(query, signal)
+            } else {
+                statements.allRows(query, signal, keyToExclude)
+            }
+            NoteRows(rawCursor, notesBucket, statements)
         }
     }
 
@@ -164,7 +175,7 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
-    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+    private suspend fun <T> cancellingQuery(block: suspend (CancellationSignal) -> T): T = coroutineScope {
         val signal = CancellationSignal()
         val result = async(ioDispatcher) {
             try {
@@ -232,7 +243,11 @@ class SimperiumNotesRepository @Inject constructor(
         Note.allDeleted(notesBucket).count()
     }
 
-    override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
+    override suspend fun interlinkSuggestions(
+        titleFilter: String,
+        sort: SortOrder,
+        excludeNoteKey: String?,
+    ): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
             val result = withContext(ioDispatcher) {
@@ -244,7 +259,7 @@ class SimperiumNotesRepository @Inject constructor(
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
                 query.limit(INTERLINK_SUGGESTIONS_LIMIT)
-                val queryCursor = execute(query, CancellationSignal())
+                val queryCursor = execute(query, CancellationSignal(), excludeNoteKey)
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
@@ -259,22 +274,38 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun referencesTo(key: String): List<NoteReference> = withContext(ioDispatcher) {
-        // Read like the list's rows, which leaves out a note too long to read.
-        execute(Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key), CancellationSignal()).use { cursor ->
-            val references = mutableListOf<NoteReference>()
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject() ?: continue
-                references.add(
-                    NoteReference(
-                        key = note.simperiumKey,
-                        title = note.title,
-                        date = note.modificationDate,
-                        count = referenceCount(key, note.content),
+    override suspend fun referencesTo(key: String): List<NoteReference> {
+        if (key.isBlank()) {
+            return emptyList()
+        }
+
+        val link = SIMPLENOTE_LINK_PREFIX + key
+        return cancellingQuery { signal ->
+            // No scheme and an open end: letters typed against a bare link join the words at either end of it.
+            val phrase = fullTextPhrase(link.substringAfter("://") + "*")
+            val query = Note.all(notesBucket)
+                .where(Query.FullTextMatch(Note.CONTENT_PROPERTY, phrase))
+            // Read like the list's rows, which leaves out a note too long to read.
+            execute(query, signal).use { cursor ->
+                val references = mutableListOf<NoteReference>()
+                while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
+                    val note = cursor.getObject() ?: continue
+                    val count = referenceCount(link, note.content)
+                    if (count == 0) {
+                        continue
+                    }
+                    references.add(
+                        NoteReference(
+                            key = note.simperiumKey,
+                            title = note.title,
+                            date = note.modificationDate,
+                            count = count,
+                        )
                     )
-                )
+                }
+                references
             }
-            references
         }
     }
 
@@ -408,11 +439,12 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = write {
         keys.mapNotNull { key ->
-            getOrSkip(key)?.also { note ->
-                if (note.isDeleted != trashed) {
-                    note.isDeleted = trashed
-                    note.modificationDate = Calendar.getInstance()
-                    note.save()
+            changeNewest(key) { note ->
+                (note.isDeleted != trashed).also {
+                    if (it) {
+                        note.isDeleted = trashed
+                        note.modificationDate = Calendar.getInstance()
+                    }
                 }
             }
         }
@@ -441,11 +473,12 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = write {
         keys.mapNotNull { key ->
-            getOrSkip(key)?.also { note ->
-                if (note.isPinned != pinned) {
-                    note.isPinned = pinned
-                    note.modificationDate = Calendar.getInstance()
-                    note.save()
+            changeNewest(key) { note ->
+                (note.isPinned != pinned).also {
+                    if (it) {
+                        note.isPinned = pinned
+                        note.modificationDate = Calendar.getInstance()
+                    }
                 }
             }
         }
@@ -475,9 +508,9 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun setPublished(key: String, published: Boolean) = write {
-        getOrSkip(key)?.also { note ->
+        changeNewest(key) { note ->
             note.isPublished = published
-            note.save()
+            true
         }
     }
 
@@ -503,32 +536,49 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override fun noteChanges(): Flow<NoteChange> = callbackFlow {
-        val networkListener = Bucket.OnNetworkChangeListener<Note> { _, type, key ->
-            trySend(NoteChange.NetworkChanged(type, key))
-        }
-        val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            if (!note.isSaveWithNothingToSync) {
-                trySend(NoteChange.Saved(note.simperiumKey))
-            }
-        }
-        val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
-            trySend(NoteChange.Deleted(note.simperiumKey))
-        }
-        notesBucket.addOnNetworkChangeListener(networkListener)
-        notesBucket.addOnSaveObjectListener(saveListener)
-        notesBucket.addOnDeleteObjectListener(deleteListener)
-        awaitClose {
-            notesBucket.removeOnNetworkChangeListener(networkListener)
-            notesBucket.removeOnSaveObjectListener(saveListener)
-            notesBucket.removeOnDeleteObjectListener(deleteListener)
-        }
+    override fun noteChanges(): Flow<NoteChange> = notesBucket.changeFlow(
+        onSave = { note -> if (!note.isSaveWithNothingToSync) NoteChange.Saved(note.simperiumKey) else null },
+        onDelete = { note -> NoteChange.Deleted(note.simperiumKey) },
+        onNetworkChange = { type, key -> NoteChange.NetworkChanged(type, key) },
         // Keyed events must not be dropped under backpressure: legacy consumers act per
         // callback, so the stream buffers losslessly instead of conflating.
-    }.buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
+    ).buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
 
     // The newest save, stored or not: a flag written to an older copy would bring the older text back.
     private fun getOrSkip(key: String): Note? = notesBucket.getUnstored(key) ?: getStoredOrSkip(key)
+
+    /**
+     * Saves the newest copy of [key] after [change], unless that returns false. The save writes the whole note, so it
+     * starts over if this note was saved since it was read, or its synced copy changed while it was read. It doesn't
+     * see a change from another device that is only half stored, or one that comes after that.
+     */
+    private fun changeNewest(key: String, change: (Note) -> Boolean): Note? {
+        while (true) {
+            val saves = NoteSaves.watch(key)
+            try {
+                // A stored note has the version that was read before its row. A waiting save can have an older one.
+                val before = if (notesBucket.getUnstored(key) != null) syncedVersion(key) else null
+                val note = getOrSkip(key)
+                if (note == null || !change(note)) return note
+                // A change from another device is stored without a save.
+                if (syncedVersion(key) != (before ?: note.syncedVersion)) continue
+                synchronized(NoteSaves) {
+                    if (!saves.isSaved) {
+                        note.save()
+                        return note
+                    }
+                }
+            } finally {
+                NoteSaves.end(saves)
+            }
+        }
+    }
+
+    private fun syncedVersion(key: String): Int = try {
+        nullIfTooLong { notesBucket.getGhost(key)?.version } ?: 0
+    } catch (_: GhostMissingException) {
+        0
+    }
 
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also
@@ -558,8 +608,17 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun referenceCount(key: String, content: String): Int =
-        Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+    private fun fullTextPhrase(text: String): String = "\"${text.replace("\"", "\"\"")}\""
+
+    private fun referenceCount(link: String, content: String): Int {
+        var count = 0
+        var index = content.indexOf(link)
+        while (index >= 0) {
+            count++
+            index = content.indexOf(link, index + link.length)
+        }
+        return count
+    }
 
     companion object {
         internal const val INTERLINK_SUGGESTIONS_LIMIT = 50
@@ -587,4 +646,63 @@ private class NoteRows(
             statements.storedNote(simperiumKey)
         }
     }
+}
+
+private class ExcludingKeyCursor(
+    private val delegate: Bucket.ObjectCursor<Note>,
+    excludeKey: String,
+) : CursorWrapper(delegate), Bucket.ObjectCursor<Note> {
+    private val visiblePositions: IntArray
+    private var currentPosition = -1
+
+    init {
+        val kept = ArrayList<Int>(delegate.count)
+        for (i in 0 until delegate.count) {
+            if (delegate.moveToPosition(i) && delegate.simperiumKey != excludeKey) {
+                kept.add(i)
+            }
+        }
+        visiblePositions = kept.toIntArray()
+        delegate.moveToPosition(-1)
+    }
+
+    override fun getCount(): Int = visiblePositions.size
+
+    override fun getPosition(): Int = currentPosition
+
+    override fun moveToPosition(position: Int): Boolean {
+        val count = visiblePositions.size
+        if (position >= count) {
+            currentPosition = count
+            return false
+        }
+        if (position < 0) {
+            currentPosition = -1
+            return false
+        }
+        currentPosition = position
+        return delegate.moveToPosition(visiblePositions[position])
+    }
+
+    override fun move(offset: Int): Boolean = moveToPosition(currentPosition + offset)
+
+    override fun moveToFirst(): Boolean = moveToPosition(0)
+
+    override fun moveToLast(): Boolean = moveToPosition(visiblePositions.size - 1)
+
+    override fun moveToNext(): Boolean = moveToPosition(currentPosition + 1)
+
+    override fun moveToPrevious(): Boolean = moveToPosition(currentPosition - 1)
+
+    override fun isFirst(): Boolean = currentPosition == 0 && visiblePositions.isNotEmpty()
+
+    override fun isLast(): Boolean = currentPosition == visiblePositions.size - 1 && visiblePositions.isNotEmpty()
+
+    override fun isBeforeFirst(): Boolean = visiblePositions.isEmpty() || currentPosition == -1
+
+    override fun isAfterLast(): Boolean = visiblePositions.isEmpty() || currentPosition == visiblePositions.size
+
+    override fun getSimperiumKey(): String = delegate.simperiumKey
+
+    override fun getObject(): Note? = delegate.getObject()
 }

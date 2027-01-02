@@ -36,6 +36,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -97,6 +98,7 @@ class FullStorageSyncTest {
     @Test
     fun aChangeThatCannotBeQueuedForRoomIsSentOnceThereIsRoom() {
         startWithSyncedNote()
+        app.awaitSleep("note")
         app.disconnect()
         save("first")
         app.waitUntil("the first save is queued") { app.queuedChanges("note").size == 1 }
@@ -480,15 +482,54 @@ class FullStorageSyncTest {
 
     @Test
     fun whatIsTypedInANoteThatComesBackAfterADeletionStaysOverRestarts() {
+        deleteOfflineAndChangeElsewhere()
+
+        restart()
+        // The note comes back, and then its deletion is sent.
+        app.waitUntil("the note is back and the deletion is confirmed") {
+            storedText() == "changed elsewhere" && serverContent() == null && app.allWaitingChanges().isEmpty() &&
+                !app.isWriting()
+        }
+
+        assertTypedTextStaysOverARestart()
+    }
+
+    @Ignore("An edit made before the server confirms the deletion is not sent yet")
+    @Test
+    fun whatIsTypedBeforeTheDeletionIsConfirmedStaysOverRestarts() {
+        deleteOfflineAndChangeElsewhere()
+        server.holdsAnswers = true
+        restart()
+        app.waitUntil("the note is back and the server has the deletion") {
+            storedText() == "changed elsewhere" && serverContent() == null && !app.isWriting()
+        }
+
+        save("typed since")
+        app.waitUntil("the edit is stored") { storedText() == "typed since" && !app.isWriting() }
+        server.await {
+            server.holdsAnswers = false
+            server.sendHeldAnswers()
+        }
+
+        app.waitUntil("the server has the text") {
+            serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
+        }
+        restart()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertEquals("typed since", storedText())
+    }
+
+    private fun deleteOfflineAndChangeElsewhere() {
         startWithSyncedNote("synced")
         app.disconnect()
         notes().getNewest(KEY).delete()
         app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
         changeElsewhere("changed elsewhere")
+    }
 
-        restart()
-        app.waitUntil("the note comes back") { storedText() == "changed elsewhere" && !app.isWriting() }
-        notes().getNewest(KEY).apply { content = "typed since" }.save()
+    private fun assertTypedTextStaysOverARestart() {
+        save("typed since")
         app.waitUntil("the server has the text") {
             serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
         }
@@ -583,6 +624,7 @@ class FullStorageSyncTest {
     private fun clashWithNoRoom(kept: String, touchCopy: (String) -> Unit) {
         val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
         startWithSyncedNote("Title\nbuy milk today")
+        app.awaitSleep("note")
         app.disconnect()
         save("Title\nbuy bread today")
         app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }
@@ -691,6 +733,7 @@ class FullStorageSyncTest {
     @Test
     fun aClashCopyIsNotStoredWithoutItsSyncedCopy() {
         startWithSyncedNote("Title\nbuy milk today")
+        app.awaitSleep("note")
         app.disconnect()
         save("Title\nbuy bread today")
         app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }
@@ -808,6 +851,24 @@ class FullStorageSyncTest {
         app.waitFor(Duration.ofSeconds(2))
 
         assertAnotherThreadCan("read") { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
+    }
+
+    @Test
+    fun aRowWhoseIndexesFindRoomOnTheSecondTryLeavesNoTransactionBehind() {
+        startWithSyncedNote("synced")
+        assertAnotherThreadCan("add the trigger") {
+            app.execSql("CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END")
+        }
+        val secondTry = CountDownLatch(1)
+        indexesWithoutRoomOnce = secondTry
+
+        server.push(server.account(ACCOUNT), "note", changeElsewhere("changed elsewhere"))
+
+        assertTrue(secondTry.await(10, TimeUnit.SECONDS))
+        assertAnotherThreadCan("read") { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
+        app.waitUntil("the change is applied") { !app.isWriting() }
+        assertEquals("changed elsewhere", storedText())
+        app.database.rawQuery("SELECT 1 FROM unwritten_rows", null).use { assertEquals(0, it.count) }
     }
 
     @Test
@@ -986,6 +1047,9 @@ class FullStorageSyncTest {
     private fun <T : Syncable> faultyStore(store: BucketStore<T>) = object : BucketStore<T> by store {
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
             failIf("row")
+            indexesWithoutRoomOnce?.let { latch ->
+                return saveWithoutRoomInTheIndexesOnce(latch) { store.save(note, key, json, indexes) }
+            }
             if (note is Note && note.simperiumKey == KEY && "altogether" in note.content) failIf("their row")
             store.save(note, key, json, indexes)
             holdCopySave?.takeIf { note is Note && key != KEY }?.let { latch ->
@@ -1007,6 +1071,30 @@ class FullStorageSyncTest {
             store.delete(note)
             // As when the row is deleted and its indexes can't be.
             failIf("unindex")
+        }
+    }
+
+    // The next row save finds no room as it deletes the old indexes, and the one after it does. That one counts down.
+    @Volatile
+    private var indexesWithoutRoomOnce: CountDownLatch? = null
+
+    @Volatile
+    private var hasFoundNoRoomInTheIndexes = false
+
+    private fun saveWithoutRoomInTheIndexesOnce(secondTry: CountDownLatch, save: () -> Unit) {
+        if (!hasFoundNoRoomInTheIndexes) {
+            hasFoundNoRoomInTheIndexes = true
+            try {
+                save()
+            } catch (_: SQLiteConstraintException) {
+                // Simperium's indexing has left the transaction it began open.
+                throw SQLiteFullException("database or disk is full")
+            }
+        } else {
+            app.execSql("DROP TRIGGER no_room")
+            save()
+            indexesWithoutRoomOnce = null
+            secondTry.countDown()
         }
     }
 

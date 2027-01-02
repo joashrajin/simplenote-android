@@ -175,7 +175,7 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
-    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+    private suspend fun <T> cancellingQuery(block: suspend (CancellationSignal) -> T): T = coroutineScope {
         val signal = CancellationSignal()
         val result = async(ioDispatcher) {
             try {
@@ -274,22 +274,38 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun referencesTo(key: String): List<NoteReference> = withContext(ioDispatcher) {
-        // Read like the list's rows, which leaves out a note too long to read.
-        execute(Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key), CancellationSignal()).use { cursor ->
-            val references = mutableListOf<NoteReference>()
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject() ?: continue
-                references.add(
-                    NoteReference(
-                        key = note.simperiumKey,
-                        title = note.title,
-                        date = note.modificationDate,
-                        count = referenceCount(key, note.content),
+    override suspend fun referencesTo(key: String): List<NoteReference> {
+        if (key.isBlank()) {
+            return emptyList()
+        }
+
+        val link = SIMPLENOTE_LINK_PREFIX + key
+        return cancellingQuery { signal ->
+            // No scheme and an open end: letters typed against a bare link join the words at either end of it.
+            val phrase = fullTextPhrase(link.substringAfter("://") + "*")
+            val query = Note.all(notesBucket)
+                .where(Query.FullTextMatch(Note.CONTENT_PROPERTY, phrase))
+            // Read like the list's rows, which leaves out a note too long to read.
+            execute(query, signal).use { cursor ->
+                val references = mutableListOf<NoteReference>()
+                while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
+                    val note = cursor.getObject() ?: continue
+                    val count = referenceCount(link, note.content)
+                    if (count == 0) {
+                        continue
+                    }
+                    references.add(
+                        NoteReference(
+                            key = note.simperiumKey,
+                            title = note.title,
+                            date = note.modificationDate,
+                            count = count,
+                        )
                     )
-                )
+                }
+                references
             }
-            references
         }
     }
 
@@ -592,8 +608,17 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun referenceCount(key: String, content: String): Int =
-        Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+    private fun fullTextPhrase(text: String): String = "\"${text.replace("\"", "\"\"")}\""
+
+    private fun referenceCount(link: String, content: String): Int {
+        var count = 0
+        var index = content.indexOf(link)
+        while (index >= 0) {
+            count++
+            index = content.indexOf(link, index + link.length)
+        }
+        return count
+    }
 
     companion object {
         internal const val INTERLINK_SUGGESTIONS_LIMIT = 50

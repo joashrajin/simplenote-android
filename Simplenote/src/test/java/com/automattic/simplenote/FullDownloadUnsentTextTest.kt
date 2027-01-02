@@ -49,6 +49,10 @@ class FullDownloadUnsentTextTest {
     @Volatile
     private var beforeRowWrite: (Note) -> Unit = {}
 
+    /** Runs as the text of [KEY] is merged, on the thread that does. */
+    @Volatile
+    private var onMerge: () -> Unit = {}
+
     /** Runs before a change of a note is stored as queued. */
     @Volatile
     private var queueHook: () -> Unit = {}
@@ -794,6 +798,30 @@ class FullDownloadUnsentTextTest {
         assertEquals(1, count("SELECT COUNT(*) FROM note_ft WHERE key=? AND content LIKE '%changed elsewhere%'"))
     }
 
+    @Test
+    fun theDatabaseIsFreeWhileTextsAreMergedAndWhatIsWrittenThenIsMergedToo() {
+        val app = deviceWithEditChangedElsewhere()
+        var wasHeld: Boolean? = null
+        onMerge = {
+            onMerge = {}
+            val other = Thread {
+                app.execSql(
+                    "UPDATE objects SET data = replace(data, '\"tags\":[]', '\"tags\":[\"meanwhile\"]') " +
+                        "WHERE bucket = 'note' AND key = '$KEY'",
+                )
+            }
+            other.start()
+            other.join(3_000)
+            wasHeld = other.isAlive
+        }
+
+        app.downloadAgain()
+
+        assertEquals(false, wasHeld)
+        assertEquals("changed elsewhere\nline one\ntyped", app.text(KEY))
+        assertEquals(listOf("meanwhile"), app.notes.get(KEY).tags)
+    }
+
     /** The method of Bucket that a download or merge writes the row through, or null for a save made here. */
     private fun writer(): String? = writer(Throwable().stackTrace)
 
@@ -948,8 +976,27 @@ class FullDownloadUnsentTextTest {
         }
     }
 
-    private fun newApp() = SyncedApp(context, server, queueFault = ::watchedQueue, storeFault = { watched(it) })
-        .also { apps += it }
+    private fun newApp() = SyncedApp(
+        context,
+        server,
+        queueFault = ::watchedQueue,
+        storeFault = { watched(it) },
+        ghostFault = ::watchedGhosts,
+    ).also { apps += it }
+
+    private fun watchedGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
+        override fun getGhost(bucket: Bucket<*>?, key: String?): Ghost {
+            val ghost = ghosts.getGhost(bucket, key)
+            return if (key == KEY) Ghost(key, ghost.version, WatchedText(ghost.diffableValue.toString())) else ghost
+        }
+    }
+
+    private inner class WatchedText(json: String) : JSONObject(json) {
+        override fun optString(name: String): String {
+            if (Throwable().stackTrace.any { it.methodName.startsWith("merged") }) onMerge()
+            return super.optString(name)
+        }
+    }
 
     private fun watchedQueue(queue: Channel.Serializer): Channel.Serializer = object : Channel.Serializer by queue {
         override fun onQueueChange(change: Change) {

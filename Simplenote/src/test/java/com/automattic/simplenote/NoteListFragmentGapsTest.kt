@@ -281,8 +281,7 @@ class NoteListFragmentGapsTest {
         val (_, fragment) = launch()
 
         fragment.searchNotes("re", isSubmit = false)
-        shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
-        idle()
+        waitForSuggestions(fragment)
         deliver(fragment, listOf(first))
 
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
@@ -296,8 +295,7 @@ class NoteListFragmentGapsTest {
     fun clearingTheSearchHidesTheFilterChipStrip() {
         val (_, fragment) = launch()
         fragment.searchNotes("re", isSubmit = false)
-        shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
-        idle()
+        waitForSuggestions(fragment)
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
 
         fragment.clearSearch()
@@ -558,6 +556,16 @@ class NoteListFragmentGapsTest {
     private fun clipboardText(context: Context): String? {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         return clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+    }
+
+    // They are read on another thread once the delay after typing is over.
+    private fun waitForSuggestions(fragment: NoteListFragment) {
+        shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (searchChipStrip(fragment).visibility != View.VISIBLE && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+            idle()
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

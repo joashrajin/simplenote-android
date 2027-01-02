@@ -794,6 +794,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val entity = entity(channel, key)
         // A note without a row has been deleted since, or can't be read. What was dropped stays stored then.
         if (!isDeletion && !isDeletionWaiting && entity == null) return
+        if (!isDeletion && !isDeletionWaiting && isAcceptedAhead(asked)) return
 
         unsent.forEach {
             forget(it.change)
@@ -806,6 +807,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         } else if (unsent.isNotEmpty() || entity?.isModified == true) {
             channel.queueLocalChange(key)
         }
+    }
+
+    // The server has a change of ours at a version newer than the synced copy and the one asked for, so the edit would
+    // be sent twice. The answer for that version gets here too.
+    private fun isAcceptedAhead(asked: Rejected): Boolean {
+        val askedVersion = asked.request.substringAfterLast('.').toIntOrNull() ?: return false
+        val have = maxOf(askedVersion, ghostVersion(asked.bucketName, asked.key))
+        return ownChanges[asked.bucketName to asked.key]?.keys?.any { it > have } == true
     }
 
     // Of a note that is gone there is nothing to put back.

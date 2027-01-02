@@ -286,6 +286,8 @@ class FakeSimperiumServer : ConnectionProvider {
         heldChanges.clear()
     }
 
+    fun sendOldestHeldEntity() = await { heldEntities.removeAt(0).invoke() }
+
     fun sendHeldEntities() = await {
         holdsEntities = false
         heldEntities.forEach { it() }

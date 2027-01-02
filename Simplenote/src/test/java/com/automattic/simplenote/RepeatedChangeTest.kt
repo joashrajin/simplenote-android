@@ -633,6 +633,60 @@ class RepeatedChangeTest {
     }
 
     @Test
+    fun sendsAnAnsweredEditOnceWhenAnUnknownVersionAnswersFirst() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = false)
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsAnAnsweredEditOnceWhenAnOlderVersionAnswersFirst() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = true)
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsAnEditMadeBeforeTheAnswerToAnEarlierOneOnce() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = false) {
+            edit(START.mine() + "more\n")
+            settle()
+        }
+
+        assertSynced(5, THEIRS_TOO.mine() + "more\n")
+        assertStillSyncs()
+    }
+
+    /**
+     * An edit reaches the server after two changes that the app hasn't had, so the app can apply neither the second of
+     * those nor the answer to the edit, and asks for versions 3 and 4. Until version 4 is there, only the server has the
+     * edit.
+     */
+    private fun askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown: Boolean, meanwhile: () -> Unit = {}) {
+        startWithTheNote()
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        if (!isFirstKnown) server.await { server.account(ACCOUNT).versions.remove(Triple("note", KEY, 3)) }
+        server.holdsEntities = true
+        server.holdsAnswers = true
+        edit(START.mine())
+        waitForRequest("c:{")
+        meanwhile()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+        waitForRequest("e:$KEY.4")
+
+        server.sendOldestHeldEntity()
+        // Time for what the app does about that answer alone.
+        settle()
+        server.holdsEntities = false
+        server.sendHeldEntities()
+    }
+
+    @Test
     fun syncsALaterEditWhenItsOwnAnsweredChangeComesAgain() {
         startWithTheNote()
         edit(START.mine())

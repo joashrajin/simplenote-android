@@ -3,6 +3,7 @@ package com.simperium.android
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.annotation.VisibleForTesting
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.networking.Traffic
 import com.automattic.simplenote.networking.WatchedWebSocketManager
 import com.simperium.android.WebSocketManager.ConnectionProvider
@@ -52,8 +53,12 @@ class GuardedAndroidClient(
     )
 
     private inner class ResettableQueue : QueueSerializer(mDatabase) {
-        override fun restore(bucket: Bucket<*>): Channel.SerializedQueue = super.restore(bucket).also { restored ->
-            restoredKeys[bucket.name] = restored.pending.keys + restored.queued.map { it.key }
+        // What was stored and not queued is queued first, so that it is restored like any other change.
+        override fun restore(bucket: Bucket<*>): Channel.SerializedQueue {
+            if (bucket.name == Note.BUCKET_NAME) UnsentEdits(mDatabase).queue(bucket.name)
+            return super.restore(bucket).also { restored ->
+                restoredKeys[bucket.name] = restored.pending.keys + restored.queued.map { it.key }
+            }
         }
 
         // Simperium's own does nothing.

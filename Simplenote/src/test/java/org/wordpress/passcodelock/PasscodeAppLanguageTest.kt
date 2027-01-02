@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The passcode screens extend the platform Activity, which AppCompat's pre-13 app language does not reach. */
+/** Verifies AppCompat's pre-13 app language reaches the passcode screens via ThemedAppCompatActivity. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [32])
 class PasscodeAppLanguageTest {
@@ -28,16 +28,20 @@ class PasscodeAppLanguageTest {
     fun appLanguageReachesThePasscodeScreens() {
         AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("fr"))
 
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).create()
+        val activity = controller.get()
 
-        assertEquals("fr", activity.resources.configuration.locales.toLanguageTags())
+        assertEquals("fr", activity.resources.configuration.locales[0].toLanguageTag())
         assertEquals("Entrer ancien code d'accès", activity.getString(R.string.passcode_enter_old_passcode))
+        controller.destroy()
     }
 
     @Test
     fun withoutAnAppLanguageThePasscodeScreensFollowTheSystem() {
-        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).get()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).create()
+        val activity = controller.get()
 
         assertEquals("Enter your old passcode", activity.getString(R.string.passcode_enter_old_passcode))
+        controller.destroy()
     }
 }

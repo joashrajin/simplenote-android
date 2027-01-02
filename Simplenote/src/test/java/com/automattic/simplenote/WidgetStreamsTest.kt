@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.BroadcastReceiver
 import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.NoteSearchProjection
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
 import org.junit.Assert.assertEquals
@@ -44,6 +45,7 @@ class WidgetStreamsTest {
         assertNull(request.rawSearch)
         assertEquals(SortOrder.MODIFIED_DESC, request.sort)
         assertTrue(request.pinnedFirst)
+        assertEquals(NoteSearchProjection.FULL, request.projection)
     }
 
     @Test
@@ -64,5 +66,17 @@ class WidgetStreamsTest {
         assertEquals("groceries", request.rawSearch)
         assertEquals(SortOrder.MODIFIED_DESC, request.sort)
         assertTrue(request.pinnedFirst)
+        assertEquals(NoteSearchProjection.FULL, request.projection)
+    }
+
+    @Test
+    fun widgetPickerRequestUsesLightweightProjectionAndPreservesSearchAndSort() {
+        val request = WidgetStreams.widgetPickerRequest(PrefUtils.ALPHABETICAL_ASCENDING, "groceries")
+
+        assertEquals(NoteFilter.AllNotes, request.filter)
+        assertEquals("groceries", request.rawSearch)
+        assertEquals(SortOrder.CONTENT_ASC, request.sort)
+        assertTrue(request.pinnedFirst)
+        assertEquals(NoteSearchProjection.TITLE_AND_PREVIEW, request.projection)
     }
 }

@@ -113,12 +113,6 @@ class InNoteFindController(
 
     fun getActiveIndex(): Int = if (isPreviewMode) previewActiveIndex else activeIndex
 
-    fun getMatchCount(): Int = when {
-        query.isNotEmpty() && isPreviewMode -> previewTotalMatches
-        query.isNotEmpty() -> matches.size
-        else -> staticMatchOffsets?.size ?: 0
-    }
-
     fun getCurrentStaticMatchByteOffset(): Int = findCurrentStaticMatchByteOffset() ?: 0
 
     /** Null without matches of a note list search. */
@@ -152,18 +146,6 @@ class InNoteFindController(
             }
         }
         return true
-    }
-
-    fun setBarVisible(isVisible: Boolean) {
-        if (isVisible) {
-            if (query.isNotEmpty() || staticMatchOffsets?.isNotEmpty() == true) {
-                isOpen = true
-                findBar.visibility = View.VISIBLE
-            }
-        } else {
-            isOpen = false
-            findBar.visibility = View.GONE
-        }
     }
 
     fun onStaticMatchesCleared() {

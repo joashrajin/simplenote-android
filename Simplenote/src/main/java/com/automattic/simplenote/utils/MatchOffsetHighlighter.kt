@@ -257,6 +257,12 @@ class MatchOffsetHighlighter(
     @Volatile
     private var mLocationIndex: LocationIndex? = null
 
+    private class PendingRemoval(val spannable: Spannable, val spans: MutableList<Any>)
+
+    private val pendingRemovals = ArrayList<PendingRemoval>()
+    private var pendingRemoval: Runnable? = null
+    private var pendingRemovalHandler: Handler? = null
+
     val locationIndex: LocationIndex?
         get() = mLocationIndex
 
@@ -360,14 +366,52 @@ class MatchOffsetHighlighter(
     @Synchronized
     fun removeMatches() {
         stop()
-        val spannable = mSpannable
-        if (spannable != null) {
-            for (span in mMatchedSpans) {
-                spannable.removeSpan(span)
-            }
+        val spannable = mSpannable ?: return
+        val snapshot: ArrayList<Any>
+        synchronized(mMatchedSpans) {
+            if (mMatchedSpans.isEmpty()) return
+            snapshot = ArrayList(mMatchedSpans)
             mMatchedSpans.clear()
         }
+        pendingRemovals.add(PendingRemoval(spannable, snapshot))
+        pendingRemoval?.let { runnable ->
+            (pendingRemovalHandler ?: resolveRemovalHandler()).removeCallbacks(runnable)
+        }
+        pendingRemoval = null
+        pendingRemovalHandler = null
+        removeBatch()
     }
+
+    // From the end of the text backwards, so that SpannableStringBuilder has no later spans to renumber.
+    @Synchronized
+    private fun removeBatch() {
+        pendingRemoval = null
+        var remaining = SPAN_BATCH_SIZE
+        while (remaining > 0 && pendingRemovals.isNotEmpty()) {
+            val current = pendingRemovals.last()
+            val spans = current.spans
+            val count = minOf(remaining, spans.size)
+            repeat(count) {
+                current.spannable.removeSpan(spans.removeAt(spans.lastIndex))
+            }
+            remaining -= count
+            if (spans.isEmpty()) {
+                pendingRemovals.removeAt(pendingRemovals.lastIndex)
+            }
+        }
+        if (pendingRemovals.isNotEmpty()) {
+            val handler = pendingRemovalHandler ?: resolveRemovalHandler()
+            val next = Runnable { removeBatch() }
+            pendingRemoval = next
+            pendingRemovalHandler = handler
+            handler.post(next)
+        } else {
+            pendingRemovalHandler = null
+        }
+    }
+
+    private fun resolveRemovalHandler(): Handler =
+        mHandler ?: mTextView?.handler ?: Handler(Looper.getMainLooper())
 
     fun interface SpanFactory {
         fun buildSpans(): Array<Any>

@@ -11,16 +11,23 @@ import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AccountVerificationEmailHandler
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
-import com.google.android.material.textfield.TextInputLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
@@ -39,12 +46,16 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class NewCredentialsActivityRecoveryTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     @Test
     fun forgotPasswordFooterUrlContainsEncodedEmailWithoutArrayArtifact() {
         val activity = launchLogin(EMAIL_WITH_PLUS)
         registerFakeBrowser(activity)
 
-        activity.findViewById<TextView>(R.id.text_footer).performClick()
+        composeRule.onNodeWithTag(AuthTags.LINK).performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         val startedIntent = shadowOf(activity).nextStartedActivity
         assertNotNull(startedIntent)
@@ -96,14 +107,14 @@ class NewCredentialsActivityRecoveryTest {
     @Test
     fun loginResetDialogClearsPasswordOnlyWhenBrowserIsInstalled() {
         val activity = launchLogin(EMAIL)
-        val passwordInput = activity.findViewById<TextInputLayout>(R.id.input_password).editText!!
-        passwordInput.setText(PASSWORD)
+        val password = activity.form.password
+        password.setTextAndPlaceCursorAtEnd(PASSWORD)
 
         ReflectionHelpers.callInstanceMethod<Any?>(activity, "showDialogErrorLoginReset")
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(PASSWORD, passwordInput.text.toString())
+        assertEquals(PASSWORD, password.text.toString())
         assertNull(shadowOf(activity).nextStartedActivity)
         val fallbackDialog = ShadowDialog.getLatestDialog() as AlertDialog
         assertEquals(
@@ -116,21 +127,21 @@ class NewCredentialsActivityRecoveryTest {
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals("", passwordInput.text.toString())
+        assertEquals("", password.text.toString())
         assertNotNull(shadowOf(activity).nextStartedActivity)
     }
 
     @Test
     fun compromisedPasswordDialogClearsPasswordOnlyWhenBrowserIsInstalled() {
         val activity = launchLogin(EMAIL)
-        val passwordInput = activity.findViewById<TextInputLayout>(R.id.input_password).editText!!
-        passwordInput.setText(PASSWORD)
+        val password = activity.form.password
+        password.setTextAndPlaceCursorAtEnd(PASSWORD)
 
         ReflectionHelpers.callInstanceMethod<Any?>(activity, "showCompromisedPasswordDialog")
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(PASSWORD, passwordInput.text.toString())
+        assertEquals(PASSWORD, password.text.toString())
         assertNull(shadowOf(activity).nextStartedActivity)
         val fallbackDialog = ShadowDialog.getLatestDialog() as AlertDialog
         assertEquals(
@@ -143,7 +154,7 @@ class NewCredentialsActivityRecoveryTest {
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals("", passwordInput.text.toString())
+        assertEquals("", password.text.toString())
         assertNotNull(shadowOf(activity).nextStartedActivity)
     }
 
@@ -153,11 +164,9 @@ class NewCredentialsActivityRecoveryTest {
             .putExtra("EXTRA_IS_LOGIN", true)
             .putExtra(Intent.EXTRA_EMAIL, EMAIL)
             .putExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, true)
-        val activity = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup().get()
-        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
+        Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
 
-        assertTrue(message.text.toString().contains(EMAIL))
-        assertFalse(message.text.toString().contains("<font"))
+        composeRule.onNodeWithTag(AuthTags.ACCOUNT_MESSAGE).assertTextContains(EMAIL, substring = true)
     }
 
     @Test
@@ -241,7 +250,7 @@ class NewCredentialsActivityRecoveryTest {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
         val controller = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
-        controller.get().findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(EMAIL)
+        controller.get().form.email.setTextAndPlaceCursorAtEnd(EMAIL)
         setNetworkAvailable(controller.get(), true)
         var capturedHandler: AccountVerificationEmailHandler? = null
 
@@ -271,7 +280,7 @@ class NewCredentialsActivityRecoveryTest {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
         val activity = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup().get()
-        activity.findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(email)
+        activity.form.email.setTextAndPlaceCursorAtEnd(email)
         return activity
     }
 

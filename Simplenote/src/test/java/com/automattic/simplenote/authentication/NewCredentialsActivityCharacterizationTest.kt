@@ -11,20 +11,29 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Looper
-import android.view.MenuItem
-import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.AppCompatButton
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AccountVerificationEmailHandler
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
-import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
 import com.simperium.SimperiumNotInitializedException
 import com.simperium.client.AuthException
@@ -40,6 +49,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedStatic
@@ -47,7 +57,6 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
-import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -63,10 +72,10 @@ import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
 /**
- * Characterizes NewCredentialsActivity: the intent-driven setup (login vs signup, prefilled email and
- * password, hidden email field), the button enablement rules, the focus validation errors, the
- * login/signup submit paths against a mocked Simperium, the Simperium auth listener failure mapping,
- * the success handler, and every error dialog it can show.
+ * Characterizes NewCredentialsActivity: the intent-driven setup (login vs signup, prefilled email and password, hidden
+ * email field), the button enablement rules, the login/signup submit paths against a mocked Simperium, the Simperium
+ * auth listener failure mapping, the success handler, and every error dialog it can show. How the fields are marked is
+ * in NewCredentialsScreenTest.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -89,6 +98,9 @@ class NewCredentialsActivityCharacterizationTest {
 
         fun save(outState: Bundle) = onSaveInstanceState(outState)
     }
+
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
 
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private val simperium = mock<Simperium>()
@@ -121,12 +133,11 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch()
 
         assertFalse(activity.loginMode)
-        assertEquals(activity.getString(R.string.simperium_button_signup), toolbarTitle(activity))
-        assertEquals(activity.getString(R.string.simperium_button_signup), button(activity).text.toString())
-        val displayOptions = activity.supportActionBar!!.displayOptions
-        assertTrue(displayOptions and androidx.appcompat.app.ActionBar.DISPLAY_HOME_AS_UP != 0)
-        assertEquals("", emailLayout(activity).editText!!.text.toString())
-        assertEquals("", passwordLayout(activity).editText!!.text.toString())
+        title(activity.getString(R.string.simperium_button_signup)).assertIsDisplayed()
+        button().assertTextEquals(activity.getString(R.string.simperium_button_signup))
+        backArrow(activity).assertIsDisplayed()
+        assertEquals("", activity.form.email.text.toString())
+        assertEquals("", activity.form.password.text.toString())
     }
 
     @Test
@@ -134,16 +145,16 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(isLogin = true, email = "a@b.com")
 
         assertTrue(activity.loginMode)
-        assertEquals(activity.getString(R.string.simperium_button_login), toolbarTitle(activity))
-        assertEquals(activity.getString(R.string.simperium_button_login), button(activity).text.toString())
-        assertEquals("Forgot password?", footer(activity).text.toString())
+        title(activity.getString(R.string.simperium_button_login)).assertIsDisplayed()
+        button().assertTextEquals(activity.getString(R.string.simperium_button_login))
+        footer().assertTextEquals("Forgot password?")
     }
 
     @Test
     fun signupFooterShowsTermsLink() {
-        val activity = launch()
+        launch()
 
-        assertEquals("By creating an account, you agree to our Terms and Conditions", footer(activity).text.toString())
+        footer().assertTextEquals("By creating an account, you agree to our Terms and Conditions")
     }
 
     @Test
@@ -152,16 +163,16 @@ class NewCredentialsActivityCharacterizationTest {
         assumeTrue(BuildConfig.DEBUG && BuildConfig.LOGIN_EMAIL.isNotEmpty())
         val activity = launch(isLogin = true)
 
-        assertEquals(BuildConfig.LOGIN_EMAIL, emailLayout(activity).editText!!.text.toString())
-        assertEquals(BuildConfig.LOGIN_PASSWORD, passwordLayout(activity).editText!!.text.toString())
+        assertEquals(BuildConfig.LOGIN_EMAIL, activity.form.email.text.toString())
+        assertEquals(BuildConfig.LOGIN_PASSWORD, activity.form.password.text.toString())
     }
 
     @Test
     fun emailAndPasswordExtrasPrefillTheFields() {
         val activity = launch(isLogin = true, email = "me@example.com", password = "hunter22")
 
-        assertEquals("me@example.com", emailLayout(activity).editText!!.text.toString())
-        assertEquals("hunter22", passwordLayout(activity).editText!!.text.toString())
+        assertEquals("me@example.com", activity.form.email.text.toString())
+        assertEquals("hunter22", activity.form.password.text.toString())
         assertEquals("me@example.com", activity.emailText())
     }
 
@@ -172,7 +183,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(isLogin = true, email = "me@example.com", password = "hunter22")
 
-        button(activity).performClick()
+        tapButton()
 
         verify(simperium, never()).authorizeUser(any(), any(), any())
         assertNotNull(progressDialog(activity))
@@ -182,28 +193,25 @@ class NewCredentialsActivityCharacterizationTest {
     fun hideEmailFieldWithValidEmailShowsPasswordPromptInsteadOfEmailInput() {
         val activity = launch(isLogin = true, email = "me@example.com", hideEmail = true)
 
-        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
-        assertEquals(View.VISIBLE, message.visibility)
-        assertEquals(View.GONE, emailLayout(activity).visibility)
-        assertEquals("Enter the password for the account me@example.com", message.text.toString())
+        accountMessage().assertTextEquals("Enter the password for the account me@example.com")
+        emailField().assertDoesNotExist()
+        assertEquals("me@example.com", activity.emailText())
     }
 
     @Test
     fun hideEmailFieldWithInvalidEmailKeepsEmailInput() {
-        val activity = launch(isLogin = true, email = "not-an-email", hideEmail = true)
+        launch(isLogin = true, email = "not-an-email", hideEmail = true)
 
-        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
-        assertEquals(View.GONE, message.visibility)
-        assertEquals(View.VISIBLE, emailLayout(activity).visibility)
+        accountMessage().assertDoesNotExist()
+        emailField().assertIsDisplayed()
     }
 
     @Test
     fun validEmailWithoutHideFlagKeepsEmailInputAndHidesPasswordPrompt() {
-        val activity = launch(isLogin = true, email = "me@example.com")
+        launch(isLogin = true, email = "me@example.com")
 
-        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
-        assertEquals(View.GONE, message.visibility)
-        assertEquals(View.VISIBLE, emailLayout(activity).visibility)
+        accountMessage().assertDoesNotExist()
+        emailField().assertIsDisplayed()
     }
 
     @Test
@@ -217,14 +225,14 @@ class NewCredentialsActivityCharacterizationTest {
         controller.create(saved)
         val activity = controller.get()
 
-        assertEquals("saved@example.com", emailLayout(activity).editText!!.text.toString())
-        assertEquals("savedpass", passwordLayout(activity).editText!!.text.toString())
+        assertEquals("saved@example.com", activity.form.email.text.toString())
+        assertEquals("savedpass", activity.form.password.text.toString())
     }
 
     @Test
     fun onSaveInstanceStateWritesCurrentEmailAndPassword() {
         val activity = launch(email = "me@example.com", password = "hunter22")
-        emailLayout(activity).editText!!.setText("changed@example.com")
+        activity.form.email.setTextAndPlaceCursorAtEnd("changed@example.com")
         val outState = Bundle()
 
         activity.save(outState)
@@ -248,88 +256,72 @@ class NewCredentialsActivityCharacterizationTest {
 
     // endregion
 
-    // region button state and validation
+    // region button state
 
     @Test
     fun buttonIsDisabledUntilEmailIsValidAndPasswordMeetsSignupMinimum() {
         val activity = launch(email = "me@example.com")
 
-        assertFalse(button(activity).isEnabled)
-        passwordLayout(activity).editText!!.setText("1234567")
-        assertFalse(button(activity).isEnabled)
-        passwordLayout(activity).editText!!.setText("12345678")
-        assertTrue(button(activity).isEnabled)
-        emailLayout(activity).editText!!.setText("nope")
-        assertFalse(button(activity).isEnabled)
+        button().assertIsNotEnabled()
+        activity.form.password.setTextAndPlaceCursorAtEnd("1234567")
+        button().assertIsNotEnabled()
+        activity.form.password.setTextAndPlaceCursorAtEnd("12345678")
+        button().assertIsEnabled()
+        activity.form.email.setTextAndPlaceCursorAtEnd("nope")
+        button().assertIsNotEnabled()
     }
 
     @Test
     fun loginModeOnlyNeedsFourPasswordCharacters() {
         val activity = launch(isLogin = true, email = "me@example.com", password = "123")
 
-        assertFalse(button(activity).isEnabled)
-        passwordLayout(activity).editText!!.setText("1234")
-        assertTrue(button(activity).isEnabled)
+        button().assertIsNotEnabled()
+        activity.form.password.setTextAndPlaceCursorAtEnd("1234")
+        button().assertIsEnabled()
+    }
+
+    // endregion
+
+    // region trimming
+
+    @Test
+    fun spacesAroundTheAddressAreNotSentAndThoseInThePasswordAreKept() {
+        setNetworkAvailable(true)
+        val activity = launch(isLogin = true, email = "  me@example.com ", password = "  hunter22  ")
+
+        assertEquals("me@example.com", activity.form.email.text.toString())
+        activity.form.email.setTextAndPlaceCursorAtEnd(" other@example.com  ")
+        tapButton()
+
+        verify(simperium).authorizeUser(eq("other@example.com"), eq("  hunter22  "), any())
     }
 
     @Test
-    fun emailFocusLossWithInvalidEmailShowsError() {
-        val activity = launch(email = "bad")
-        val editText = emailLayout(activity).editText!!
+    fun aKnownAccountWithSpacesAroundItIsNamedWithoutThem() {
+        launch(isLogin = true, email = "  me@example.com  ", hideEmail = true)
 
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-
-        assertEquals(activity.getString(R.string.simperium_error_email), emailLayout(activity).error)
+        accountMessage().assertTextEquals("Enter the password for the account me@example.com")
     }
 
     @Test
-    fun emailFocusLossWithValidEmailClearsError() {
-        val activity = launch(email = "bad")
-        val editText = emailLayout(activity).editText!!
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-        assertNotNull(emailLayout(activity).error)
+    fun theFooterLinkAndTheVerificationEmailGetTheAddressWithoutSpaces() {
+        installBrowser()
+        val activity = launch(isLogin = true)
+        activity.form.email.setTextAndPlaceCursorAtEnd("  first+notes@example.com ")
 
-        editText.setText("good@example.com")
-        editText.onFocusChangeListener.onFocusChange(editText, false)
+        tapFooter()
+        val link = shadowOf(activity).nextStartedActivity.dataString!!
+        assertTrue(link, link.endsWith("email=first%2Bnotes%40example.com"))
 
-        assertNull(emailLayout(activity).error)
-    }
+        mockStatic(AccountNetworkUtils::class.java).use { network ->
+            setNetworkAvailable(true)
+            activity.showUnverifiedAccountDialog()
+            clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
 
-    @Test
-    fun emailFocusGainClearsError() {
-        val activity = launch(email = "bad")
-        val editText = emailLayout(activity).editText!!
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-        assertNotNull(emailLayout(activity).error)
-
-        editText.onFocusChangeListener.onFocusChange(editText, true)
-
-        assertNull(emailLayout(activity).error)
-    }
-
-    @Test
-    fun passwordFocusLossWithShortPasswordShowsError() {
-        val activity = launch(password = "short")
-        val editText = passwordLayout(activity).editText!!
-
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-
-        assertEquals(activity.getString(R.string.simperium_error_password), passwordLayout(activity).error)
-    }
-
-    @Test
-    fun passwordFocusGainClearsErrorAndValidLossLeavesItCleared() {
-        val activity = launch(password = "short")
-        val editText = passwordLayout(activity).editText!!
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-        assertNotNull(passwordLayout(activity).error)
-
-        editText.onFocusChangeListener.onFocusChange(editText, true)
-        assertNull(passwordLayout(activity).error)
-
-        editText.setText("longenough")
-        editText.onFocusChangeListener.onFocusChange(editText, false)
-        assertNull(passwordLayout(activity).error)
+            network.verify {
+                AccountNetworkUtils.makeSendVerificationEmailRequest(eq("first+notes@example.com"), any())
+            }
+        }
     }
 
     // endregion
@@ -341,7 +333,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(false)
         val activity = launch(isLogin = true, email = "me@example.com", password = "hunter22")
 
-        button(activity).performClick()
+        tapButton()
 
         assertEquals(activity.getString(R.string.simperium_dialog_message_network), dialogMessage())
         assertEquals(activity.getString(R.string.simperium_dialog_title_error), dialogTitle())
@@ -353,7 +345,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(isLogin = true, email = "me@example.com", password = "hunter22")
 
-        button(activity).performClick()
+        tapButton()
 
         verify(simperium).authorizeUser(eq("me@example.com"), eq("hunter22"), any())
         verify(simperium, never()).createUser(any(), any(), any())
@@ -363,9 +355,10 @@ class NewCredentialsActivityCharacterizationTest {
     @Test
     fun loginSubmitWithShortPasswordShowsMinimumLengthDialogWithoutCallingSimperium() {
         setNetworkAvailable(true)
-        val activity = launch(isLogin = true, email = "me@example.com", password = "123")
+        // The button is disabled for such a password; a login that starts by itself still checks it.
+        val activity = launch(isLogin = true, email = "me@example.com", password = "123", automate = true)
 
-        button(activity).performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700))
 
         assertEquals(
             activity.getString(R.string.simperium_dialog_message_password_login, 4),
@@ -379,7 +372,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(email = "me@example.com", password = "hunter22")
 
-        button(activity).performClick()
+        tapButton()
 
         verify(simperium).createUser(eq("me@example.com"), eq("hunter22"), any())
         assertNotNull(progressDialog(activity))
@@ -390,7 +383,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(email = "me@example.com", password = "me@example.com")
 
-        button(activity).performClick()
+        tapButton()
 
         assertEquals(activity.getString(R.string.simperium_dialog_message_password, 8), dialogMessage())
         verify(simperium, never()).createUser(any(), any(), any())
@@ -401,7 +394,7 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(email = "me@example.com", password = "abcd\tefgh")
 
-        button(activity).performClick()
+        tapButton()
 
         assertEquals(activity.getString(R.string.simperium_dialog_message_password, 8), dialogMessage())
         verify(simperium, never()).createUser(any(), any(), any())
@@ -519,21 +512,12 @@ class NewCredentialsActivityCharacterizationTest {
     // region options and dialogs
 
     @Test
-    fun homeMenuItemGoesBackAndIsConsumed() {
+    fun theBackArrowLeavesTheScreen() {
         val activity = launch()
-        val item = mock<MenuItem> { on { itemId } doReturn android.R.id.home }
 
-        assertTrue(activity.onOptionsItemSelected(item))
+        backArrow(activity).performClick()
+
         assertTrue(activity.isFinishing)
-    }
-
-    @Test
-    fun otherMenuItemsFallThroughToSuper() {
-        val activity = launch()
-        val item = mock<MenuItem> { on { itemId } doReturn 12345 }
-
-        assertFalse(activity.onOptionsItemSelected(item))
-        assertFalse(activity.isFinishing)
     }
 
     @Test
@@ -585,7 +569,7 @@ class NewCredentialsActivityCharacterizationTest {
         clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
 
         assertEquals(activity.getString(R.string.simperium_dialog_title_error_browser), dialogTitle())
-        assertEquals("hunter22", passwordLayout(activity).editText!!.text.toString())
+        assertEquals("hunter22", activity.form.password.text.toString())
     }
 
     @Test
@@ -650,7 +634,7 @@ class NewCredentialsActivityCharacterizationTest {
         installBrowser()
         val activity = launch()
 
-        footer(activity).performClick()
+        tapFooter()
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
@@ -661,7 +645,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun footerClickWithoutBrowserShowsBrowserDialogAndCopyUrlPutsUrlOnClipboard() {
         val activity = launch()
 
-        footer(activity).performClick()
+        tapFooter()
 
         assertEquals(activity.getString(R.string.simperium_dialog_title_error_browser), dialogTitle())
         assertEquals(activity.getString(R.string.simperium_error_browser), dialogMessage())
@@ -680,7 +664,7 @@ class NewCredentialsActivityCharacterizationTest {
     @Test
     fun browserDialogOkayDismissesWithoutCopying() {
         val activity = launch()
-        footer(activity).performClick()
+        tapFooter()
         val dialog = latestDialog()
 
         clickDialogButton(dialog, DialogInterface.BUTTON_POSITIVE)
@@ -694,7 +678,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun hideDialogProgressDismissesProgressFragmentAndIsIdempotent() {
         setNetworkAvailable(true)
         val activity = launch(email = "me@example.com", password = "hunter22")
-        button(activity).performClick()
+        tapButton()
         assertNotNull(progressDialog(activity))
 
         activity.hideProgress()
@@ -714,7 +698,7 @@ class NewCredentialsActivityCharacterizationTest {
         } else {
             launch(email = "me@example.com", password = password)
         }
-        button(activity).performClick()
+        tapButton()
         val captor = argumentCaptor<AuthResponseListener>()
         if (login) {
             verify(simperium).authorizeUser(any(), any(), captor.capture())
@@ -766,16 +750,29 @@ class NewCredentialsActivityCharacterizationTest {
         return controller.setup().get()
     }
 
-    private fun toolbarTitle(activity: TestActivity) =
-        activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar).title.toString()
+    private fun title(text: String) = composeRule.onNode(hasText(text) and !hasClickAction())
 
-    private fun button(activity: TestActivity) = activity.findViewById<AppCompatButton>(R.id.button)
+    private fun backArrow(activity: TestActivity) = composeRule.onNodeWithContentDescription(
+        activity.getString(androidx.appcompat.R.string.abc_action_bar_up_description),
+    )
 
-    private fun footer(activity: TestActivity) = activity.findViewById<TextView>(R.id.text_footer)
+    private fun button() = composeRule.onNodeWithTag(AuthTags.ACTION)
 
-    private fun emailLayout(activity: TestActivity) = activity.findViewById<TextInputLayout>(R.id.input_email)
+    private fun footer() = composeRule.onNodeWithTag(AuthTags.LINK)
 
-    private fun passwordLayout(activity: TestActivity) = activity.findViewById<TextInputLayout>(R.id.input_password)
+    private fun emailField() = composeRule.onNodeWithTag(AuthTags.EMAIL)
+
+    private fun accountMessage() = composeRule.onNodeWithTag(AuthTags.ACCOUNT_MESSAGE)
+
+    private fun tapButton() {
+        button().performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
+
+    private fun tapFooter() {
+        footer().performScrollTo().performClick()
+        composeRule.waitForIdle()
+    }
 
     private fun progressDialog(activity: TestActivity) =
         activity.supportFragmentManager.also { it.executePendingTransactions() }

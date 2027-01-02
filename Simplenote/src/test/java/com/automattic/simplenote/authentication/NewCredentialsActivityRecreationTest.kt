@@ -3,13 +3,15 @@ package com.automattic.simplenote.authentication
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
+import android.view.autofill.AutofillManager
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.AccountStreams
-import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.NewCredentialsViewModel
-import com.google.android.material.textfield.TextInputLayout
 import com.simperium.client.AuthProvider
 import com.simperium.client.AuthResponseListener
 import com.simperium.client.User
@@ -19,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +38,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
 /**
@@ -95,13 +100,74 @@ class NewCredentialsActivityRecreationTest {
         assertEquals(Activity.RESULT_OK, shadowOf(controller.get()).resultCode)
     }
 
+    // The old views saved some of this for themselves. The screen now saves all of it.
+    @Test
+    fun theFieldsAndHowTheyAreShownComeBackAfterTheProcessIsGone() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
+            .putExtra("EXTRA_IS_LOGIN", true)
+            .putExtra(Intent.EXTRA_EMAIL, EMAIL)
+            .putExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, true)
+        val first = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
+        first.get().form.apply {
+            isEmailRevealed = true
+            email.edit {
+                replace(0, length, "other@example")
+                selection = TextRange(2)
+            }
+            password.edit {
+                replace(0, length, "abc")
+                selection = TextRange(1, 2)
+            }
+            isEmailMarked = true
+            isPasswordMarked = true
+            isPasswordShown = true
+        }
+        val state = Bundle()
+        first.saveInstanceState(state).pause().stop().destroy()
+
+        val form = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup(state).get().form
+
+        assertEquals("other@example", form.email.text.toString())
+        assertEquals(TextRange(2), form.email.selection)
+        assertEquals("abc", form.password.text.toString())
+        assertEquals(TextRange(1, 2), form.password.selection)
+        assertTrue(form.isEmailRevealed)
+        assertTrue(form.isEmailMarked)
+        assertTrue(form.isPasswordMarked)
+        assertTrue(form.isPasswordShown)
+    }
+
+    // Compose ends the autofill session, with its offer to save, once no field is left on screen. Recreating the
+    // screen to turn it would do that before anything was sent.
+    @Test
+    @Config(shadows = [CommitCountingAutofillManager::class])
+    fun turningTheScreenDoesNotOfferToSaveThePassword() {
+        CommitCountingAutofillManager.commits = 0
+        val controller = launchLogin()
+        shadowOf(Looper.getMainLooper()).idle()
+        val shown = controller.get()
+
+        RuntimeEnvironment.setQualifiers("+land")
+        controller.configurationChange()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, CommitCountingAutofillManager.commits)
+        assertSame(shown, controller.get())
+        assertEquals(PASSWORD, shown.form.password.text.toString())
+
+        // Leaving the screen still ends the session.
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(CommitCountingAutofillManager.commits > 0)
+    }
+
     private fun launchLogin(): ActivityController<NewCredentialsActivity> {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
         val controller = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
         val activity = controller.get()
-        activity.findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(EMAIL)
-        activity.findViewById<TextInputLayout>(R.id.input_password).editText!!.setText(PASSWORD)
+        activity.form.email.setTextAndPlaceCursorAtEnd(EMAIL)
+        activity.form.password.setTextAndPlaceCursorAtEnd(PASSWORD)
         return controller
     }
 
@@ -125,5 +191,17 @@ class NewCredentialsActivityRecreationTest {
         const val PASSWORD = "correct-horse-battery"
         const val USER_ID = "user-id"
         const val TOKEN = "token"
+    }
+}
+
+@Implements(AutofillManager::class)
+class CommitCountingAutofillManager {
+    @Implementation
+    fun commit() {
+        commits++
+    }
+
+    companion object {
+        var commits = 0
     }
 }

@@ -7,11 +7,15 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
-import android.view.View
 import androidx.appcompat.app.AlertDialog
-import com.automattic.simplenote.R
-import com.google.android.material.textfield.TextInputLayout
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.automattic.simplenote.compose.AuthTags
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -26,11 +30,15 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class NewCredentialsActivityResetLinkTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     @Test
     fun forgotPasswordLinkCarriesTheTypedEmail() {
         val activity = launchLogin()
 
-        activity.findViewById<View>(R.id.text_footer).performClick()
+        composeRule.onNodeWithTag(AuthTags.LINK).performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         assertCopiedLink(activity, "/forgot")
     }
@@ -63,7 +71,7 @@ class NewCredentialsActivityResetLinkTest {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
         val activity = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup().get()
-        activity.findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(EMAIL)
+        activity.form.email.setTextAndPlaceCursorAtEnd(EMAIL)
         return activity
     }
 

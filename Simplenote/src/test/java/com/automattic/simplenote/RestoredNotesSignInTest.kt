@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -17,7 +18,6 @@ import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
-import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -251,8 +251,7 @@ class RestoredNotesSignInTest {
         val intent = Intent(context, NewCredentialsActivity::class.java).putExtra("EXTRA_IS_LOGIN", true)
         val screen = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
         screens += screen
-        screen.get().findViewById<TextInputLayout>(R.id.input_password)
-            .editText!!.setText(password)
+        screen.get().form.password.setTextAndPlaceCursorAtEnd(password)
         ReflectionHelpers.callInstanceMethod<Unit>(
             screen.get(),
             "handleResponseSuccess",

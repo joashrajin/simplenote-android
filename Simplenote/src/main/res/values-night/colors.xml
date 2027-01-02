@@ -45,7 +45,9 @@
     <color name="background_button_primary">@color/simplenote_blue_20</color>
     <color name="background_button_secondary">@color/wordpress_blue_20</color>
     <color name="text_button_disabled">@color/gray_50</color>
-    <color name="text_button_primary">@color/gray_100</color>
+    <!-- Lint sees no use of this, but it is the text colour of Sign Up on the first screen, whose layout is the
+         sync library's. Without it the button takes the library's colour. -->
+    <color name="text_button_primary" tools:ignore="UnusedResources">@color/gray_100</color>
     <color name="text_button_secondary">@color/gray_100</color>
     <color name="text_button_tertiary">@color/simplenote_blue_10</color>
     <color name="text_link">@color/simplenote_blue_20</color>

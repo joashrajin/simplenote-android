@@ -96,6 +96,10 @@ internal object AuthTags {
     const val CODE_LOG_IN = "confirmation_code_button"
     const val CODE_RESEND = "resend_code_button"
     const val CODE_PASSWORD = "login_with_password_button"
+    const val PASSWORD = "input_password"
+    const val PASSWORD_TOGGLE = "password_toggle"
+    const val ACCOUNT_MESSAGE = "login_with_password_email_message"
+    const val ACCOUNT_CHANGE = "login_with_password_change_email"
 }
 
 private const val LINK_START = "\u0001"
@@ -239,12 +243,25 @@ internal fun Modifier.enterGoesDown(
     focusManager: FocusManager,
     keyboard: SoftwareKeyboardController?,
     canGoDown: () -> Boolean = { true },
+): Modifier = onEnterKey {
+    if (!canGoDown() || !focusManager.moveFocusDown()) {
+        keyboard?.hide()
+    }
+}
+
+internal fun FocusManager.moveFocusDown(): Boolean = moveFocus(FocusDirection.Down)
+
+/**
+ * Enter on a hardware keyboard does [action], once the key is let go, and what has the focus never sees it. A field
+ * with a button inside says with [isForField] when the key is its own rather than the button's.
+ */
+internal fun Modifier.onEnterKey(
+    isForField: () -> Boolean = { true },
+    action: () -> Unit,
 ): Modifier = onPreviewKeyEvent { event ->
-    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+    val isEnter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && isForField()
     if (isEnter && event.type == KeyEventType.KeyUp) {
-        if (!canGoDown() || !focusManager.moveFocus(FocusDirection.Down)) {
-            keyboard?.hide()
-        }
+        action()
     }
     isEnter
 }

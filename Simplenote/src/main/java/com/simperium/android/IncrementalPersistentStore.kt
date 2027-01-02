@@ -30,6 +30,8 @@ class IncrementalPersistentStore(
     private val now: () -> Long = System::currentTimeMillis,
 ) : PersistentStore(database) {
 
+    private val unsentEdits = UnsentEdits(database)
+
     override fun <T : Syncable> createStore(
         bucketName: String,
         schema: BucketSchema<T>,
@@ -95,8 +97,12 @@ class IncrementalPersistentStore(
             throw exception
         }
 
-        override fun save(note: T, key: String, json: String, indexes: List<BucketSchema.Index>) =
-            writing(key) { super.save(note, key, json, indexes) }
+        override fun save(note: T, key: String, json: String, indexes: List<BucketSchema.Index>) = writing(key) {
+            // An edit made here, which Simperium queues after this.
+            val edit = (note as? Note)?.takeIf { it.isFromWriteQueue }
+            if (edit != null) unsentEdits.mark(mBucketName, key, edit.savedFromVersion)
+            super.save(note, key, json, indexes)
+        }
 
         override fun delete(note: T) = writing(note.simperiumKey) { super.delete(note) }
 
@@ -108,6 +114,7 @@ class IncrementalPersistentStore(
                 database.delete(STALE_TABLE, "bucket = ?", arrayOf(mBucketName))
                 database.delete(RECHECK_TABLE, "bucket = ?", arrayOf(mBucketName))
             }
+            unsentEdits.clear(mBucketName)
             super.reset()
         }
 

@@ -1235,6 +1235,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 ownChanges.remove(bucket?.name.orEmpty() to key)
                 forgetRejected(bucket?.name.orEmpty(), key.orEmpty())
                 unwrittenRows?.remove(bucket?.name.orEmpty(), key.orEmpty())
+                unwrittenRows?.remove(DownloadedNotes.unsent(bucket?.name.orEmpty()), key.orEmpty())
             }
             writeUnlessLoggedOut {
                 val delete = { ghosts.deleteGhost(bucket, key) }
@@ -1263,6 +1264,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
         override fun resetBucket(bucket: Bucket<*>?) {
             unwrittenRows?.removeAll(bucket?.name.orEmpty())
+            unwrittenRows?.removeAll(DownloadedNotes.unsent(bucket?.name.orEmpty()))
             ghosts.resetBucket(bucket)
         }
 

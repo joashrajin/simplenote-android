@@ -655,7 +655,7 @@ class FullDownloadUnsentTextTest {
         assertEquals(setOf(KEY), restarted.onDevice().keys)
     }
 
-    // The merge is stored, and the process dies before its change is.
+    // The merge is stored, the process dies before its change is, and none was queued before.
     @Test
     fun aMergedTextThatWasNotQueuedIsKeptThroughTheNextDownload() {
         val app = deviceWithEditChangedElsewhere()
@@ -668,6 +668,7 @@ class FullDownloadUnsentTextTest {
         app.notes.setChangeVersion(TOO_OLD)
         app.reconnect()
         assertTrue(reached.await(10, TimeUnit.SECONDS))
+        app.execSql("DELETE FROM queue WHERE bucket = 'note'")
         app.kill()
         queueHook = {}
         editElsewhere("changed once more\nline one")

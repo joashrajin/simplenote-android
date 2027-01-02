@@ -57,7 +57,7 @@ internal class DownloadedNotes(
     fun clear() = replaced.clear()
 
     /** The change for [key] that [Stored.isEdited] asked for is queued. */
-    fun queued(notes: Bucket<Note>, key: String) = marks.remove(unsent(notes), key)
+    fun queued(notes: Bucket<Note>, key: String) = marks.remove(unsent(notes.name), key)
 
     /**
      * Null if the row is at the version of [ghost] by now. An older one than the synced copy's is of a server that has
@@ -90,7 +90,8 @@ internal class DownloadedNotes(
                     ghosts.saveGhost(notes, ghost)
                     save(notes, stored)
                     marks.remove(notes.name, key)
-                    if (isEdited) marks[unsent(notes), key] = ghost.version else marks.remove(unsent(notes), key)
+                    val mark = unsent(notes.name)
+                    if (isEdited) marks[mark, key] = ghost.version else marks.remove(mark, key)
                     was?.let { replaced[key] = Replaced(ghost.version, it) }
                     Stored(key, row != null, isEdited, copy)
                 }
@@ -166,7 +167,7 @@ internal class DownloadedNotes(
         here: Here,
     ): Merged? {
         val key = ghost.simperiumKey
-        if (!here.isEdited && marks[unsent(notes), key] == null) return null
+        if (!here.isEdited && marks[unsent(notes.name), key] == null) return null
 
         val before = synced ?: Ghost(key)
         // A row that is behind its synced copy lacks what another device wrote, which a merge would take for removed.
@@ -220,8 +221,6 @@ internal class DownloadedNotes(
         return Merged(note.copyOnto(onto, properties), copy)
     }
 
-    private val Ghost.content: String get() = diffableValue.optString(Note.CONTENT_PROPERTY)
-
     // The same for the same clash.
     private fun copyKey(key: String, before: Ghost, note: Note): String =
         UUID.nameUUIDFromBytes("$key/${before.content}/${note.content}".toByteArray()).toString().replace("-", "")
@@ -259,9 +258,6 @@ internal class DownloadedNotes(
     private fun build(notes: Bucket<Note>, key: String, data: String): Note =
         notes.schema.buildWithDefaults(key, JSONObject(data)).also { it.bucket = notes }
 
-    // The mark of a row with an edit that isn't queued yet, which a process that dies now would leave.
-    private fun unsent(notes: Bucket<Note>) = "${notes.name}/unsent"
-
     private fun <T> inOneCommit(write: () -> T): T {
         database.beginTransaction()
         try {
@@ -277,5 +273,10 @@ internal class DownloadedNotes(
     // Simperium's indexing can have left a level of its own open.
     private fun endTransactions() {
         while (database.inTransaction()) database.endTransaction()
+    }
+
+    companion object {
+        /** The mark of a row with an edit that isn't queued yet, which a process that dies now would leave. */
+        fun unsent(bucketName: String) = "$bucketName/unsent"
     }
 }

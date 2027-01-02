@@ -19,5 +19,7 @@
     <!-- colorOnSurface (gray_80) at the 38% alpha the M2 outlined text field stroke resolves. -->
     <color name="sn_outline">#612c3338</color>
     <color name="sn_outline_variant">@color/divider_light</color>
+    <color name="sn_error">@color/red_60</color>
+    <color name="sn_on_error">@android:color/white</color>
 
 </resources>

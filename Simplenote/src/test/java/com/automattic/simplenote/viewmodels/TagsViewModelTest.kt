@@ -3,12 +3,15 @@ package com.automattic.simplenote.viewmodels
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteTagger
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
+import com.automattic.simplenote.repositories.SimperiumTagsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.simperium.client.Bucket
+import com.simperium.client.Query
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -27,9 +32,9 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-
 
 @ExperimentalCoroutinesApi
 class TagsViewModelTest {
@@ -375,5 +380,91 @@ class TagsViewModelTest {
         assertEquals(viewModel.uiState.value?.tagItems, updatedTags)
         assertEquals(viewModel.uiState.value?.searchUpdate, false)
         assertNull(viewModel.uiState.value?.searchQuery)
+    }
+
+    @Test
+    fun updatesTagCountsAccuratelyAfterRemoteNoteBurstAndDirectTagBurst() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val realTagsBucket = org.mockito.kotlin.mock<Bucket<Tag>>()
+        val realNotesBucket = org.mockito.kotlin.mock<Bucket<Note>>()
+        val networkListeners = mutableListOf<Bucket.OnNetworkChangeListener<Tag>>()
+        val saveListeners = mutableListOf<Bucket.OnSaveObjectListener<Tag>>()
+        whenever(realTagsBucket.query()).thenAnswer { Query<Tag>(realTagsBucket) }
+        whenever(realNotesBucket.query()).thenAnswer { Query<Note>(realNotesBucket) }
+        whenever(realTagsBucket.addOnNetworkChangeListener(any())).thenAnswer { invocation ->
+            networkListeners.add(invocation.getArgument(0))
+        }
+        whenever(realTagsBucket.addOnSaveObjectListener(any())).thenAnswer { invocation ->
+            saveListeners.add(invocation.getArgument(0))
+        }
+        whenever(realTagsBucket.notifyOnNetworkChangeListeners(any())).thenAnswer { invocation ->
+            val type = invocation.getArgument<Bucket.ChangeType>(0)
+            networkListeners.toList().forEach { it.onNetworkChange(realTagsBucket, type, null) }
+        }
+
+        val currentNotes = mutableListOf<Note>()
+        val currentTags = mutableListOf(Tag("alpha"))
+        whenever(realTagsBucket.searchObjects(any())).thenAnswer {
+            val snapshot = currentTags.toList()
+            val cursor = org.mockito.kotlin.mock<Bucket.ObjectCursor<Tag>>()
+            var index = -1
+            whenever(cursor.count).thenReturn(snapshot.size)
+            whenever(cursor.moveToNext()).thenAnswer { ++index < snapshot.size }
+            whenever(cursor.getObject()).thenAnswer { snapshot[index] }
+            cursor
+        }
+        whenever(realNotesBucket.searchObjects(any())).thenAnswer {
+            val snapshot = currentNotes.toList()
+            val cursor = org.mockito.kotlin.mock<Bucket.ObjectCursor<Note>>()
+            var index = -1
+            whenever(cursor.moveToNext()).thenAnswer { ++index < snapshot.size }
+            whenever(cursor.getObject()).thenAnswer { snapshot[index] }
+            cursor
+        }
+
+        val repository = SimperiumTagsRepository(realTagsBucket, realNotesBucket, dispatcher)
+        val useCase = GetTagsUseCase(repository, SimperiumCollaboratorsRepository(realNotesBucket, dispatcher))
+        val vm = TagsViewModel(repository, useCase)
+        val noteTagger = NoteTagger(realTagsBucket)
+
+        vm.start()
+        vm.startListeningTagChanges()
+        runCurrent()
+        assertEquals(listOf("alpha" to 0), vm.uiState.value?.tagItems?.map { it.tag.name to it.noteCount })
+        verify(realTagsBucket, times(1)).searchObjects(any())
+
+        // Burst of 100 remote tagged note inserts routed through NoteTagger.
+        repeat(100) { index ->
+            val note = Note("note-$index").apply { tags = listOf("alpha") }
+            currentNotes.add(note)
+            whenever(realNotesBucket.getObject("note-$index")).thenReturn(note)
+            noteTagger.onNetworkChange(realNotesBucket, Bucket.ChangeType.INSERT, "note-$index")
+            advanceTimeBy(1)
+        }
+        runCurrent()
+        verify(realTagsBucket, times(1)).searchObjects(any())
+
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(listOf("alpha" to 100), vm.uiState.value?.tagItems?.map { it.tag.name to it.noteCount })
+        verify(realTagsBucket, times(2)).searchObjects(any())
+
+        // Burst of direct tagsBucket saves.
+        currentTags.add(Tag("beta"))
+        repeat(20) { index ->
+            saveListeners.toList().forEach { it.onSaveObject(realTagsBucket, Tag("beta-$index")) }
+            advanceTimeBy(2)
+        }
+        runCurrent()
+        verify(realTagsBucket, times(2)).searchObjects(any())
+
+        advanceTimeBy(SimperiumTagsRepository.DEFAULT_CHANGE_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(
+            listOf("alpha" to 100, "beta" to 0),
+            vm.uiState.value?.tagItems?.map { it.tag.name to it.noteCount },
+        )
+        verify(realTagsBucket, times(3)).searchObjects(any())
+        vm.stopListeningTagChanges()
     }
 }

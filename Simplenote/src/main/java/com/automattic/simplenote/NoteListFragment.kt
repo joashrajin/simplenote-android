@@ -40,6 +40,7 @@ import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.automattic.simplenote.utils.AccessibilityUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
@@ -393,7 +394,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
         }
-        MaterialAlertDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_dialog_title)
             .setMessage(message)
             .setNegativeButton(R.string.cancel, null)
@@ -406,12 +407,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val openNote = activatedNoteId
         val removesOpenNote = openNote != null && openNote in noteIds
         val noteToOpen = if (removesOpenNote) beginLocalRemoval(noteIds) else null
-        val wasSelecting = actionMode != null
         actionMode?.finish()
-        // Ending a selection empties the two-pane editor.
-        if (wasSelecting && !removesOpenNote) {
-            finishLocalRemoval(openNote)
-        }
         mViewModel.permanentlyDeleteNotes(noteIds) { kept ->
             if (!isDetached && isAdded) {
                 // The pane emptied before the delete; leave a note the user opened meanwhile.
@@ -655,12 +651,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         mViewModel.clearSelection()
         if (activity != null) {
             setActivateOnItemClick(DisplayUtils.isTwoPane(activity))
-            if (pendingSelectedNoteId == null && activity is NotesActivity) {
+            if (activity is NotesActivity && !hasValidOpenNote(activity)) {
                 activity.showDetailPlaceholder()
             }
         } else {
             submitAdapterRows()
         }
+    }
+
+    private fun hasValidOpenNote(activity: NotesActivity): Boolean {
+        if (pendingSelectedNoteId != null) {
+            return true
+        }
+        val activated = activatedNoteId ?: return false
+        return activity.currentNoteKey() == activated || currentItems.any { it.simperiumKey == activated }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -714,7 +718,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val emptyLayout = view.findViewById<LinearLayout>(android.R.id.empty)
         emptyView = emptyLayout
         emptyLayout.visibility = View.GONE
-        emptyViewButton = emptyLayout.findViewById(R.id.button)
+        emptyViewButton = emptyLayout.findViewById<RobotoRegularTextView>(R.id.button).also { button ->
+            AccessibilityUtils.setButtonRole(button)
+        }
         emptyViewImage = emptyLayout.findViewById(R.id.image)
         emptyViewText = emptyLayout.findViewById(R.id.text)
         setEmptyListImage(R.drawable.ic_notes_24dp)
@@ -1103,12 +1109,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         list?.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
-    private fun isRowActivated(simperiumKey: String): Boolean {
-        if (actionMode != null) {
-            return selectedKeys.contains(simperiumKey)
-        }
-        return activateOnItemClickEnabled && simperiumKey == activatedNoteId
-    }
+    private fun isRowSelected(simperiumKey: String): Boolean =
+        actionMode != null && selectedKeys.contains(simperiumKey)
+
+    private fun isRowTwoPaneActive(simperiumKey: String): Boolean =
+        actionMode == null && activateOnItemClickEnabled && simperiumKey == activatedNoteId
 
     private fun submitAdapterRows() {
         if (!::mNotesAdapter.isInitialized) {
@@ -1125,12 +1130,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
+        val isMultiSelect = actionMode != null
         val rows = currentItems.map { item ->
+            val isSelected = isRowSelected(item.simperiumKey)
+            val isTwoPaneActive = isRowTwoPaneActive(item.simperiumKey)
             NoteListRow(
                 item = item,
                 displayConfig = config,
-                isActivated = isRowActivated(item.simperiumKey),
+                isActivated = isSelected || isTwoPaneActive,
                 isPendingSync = markedNoteKeys.contains(item.simperiumKey),
+                isInMultiSelectMode = isMultiSelect,
+                isSelected = isSelected,
+                isTwoPaneActive = isTwoPaneActive,
             )
         }
 

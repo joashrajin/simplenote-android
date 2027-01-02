@@ -106,8 +106,14 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Auto-format the same files
 ./gradlew spotlessApply
 
-# Unit tests and Roborazzi screenshot verification in one pass (matches CI)
+# Unit tests and Roborazzi screenshot verification in one pass (full unsharded suite, matches Buildkite)
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
+
+# Single CI unit test shard (excludes *ScreenshotTest; shard index 0..3)
+./gradlew --stacktrace :Simplenote:verifyRoborazziDebug -PtestSuite=unit -PtestShardIndex=0 -PtestShardCount=4
+
+# Roborazzi screenshot verification only (15 *ScreenshotTest classes, matches CI screenshot-tests job)
+./gradlew --stacktrace :Simplenote:verifyRoborazziDebug -PtestSuite=screenshots
 
 # Unit tests (all modules)
 ./gradlew --stacktrace testDebugUnitTest
@@ -135,7 +141,7 @@ bundle exec rubocop --force-exclusion
 
 - **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): checks the lines a commit adds (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines, so older problems in a file don't block a change. It runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if RuboCop can't run.
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
-- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `spotlessCheck`, `lintDebug lintRelease`, `assembleDebug :baselineprofile:assemble`, `:Simplenote:minifyReleaseWithR8`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` across 4 parallel `unit-tests` shards (`-PtestSuite=unit -PtestShardIndex=<0..3> -PtestShardCount=4`), `:Simplenote:verifyRoborazziDebug -PtestSuite=screenshots` in a dedicated `screenshot-tests` job, `spotlessCheck`, `lintDebug lintRelease`, `assembleDebug :baselineprofile:assemble`, `:Simplenote:minifyReleaseWithR8`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
 ### Waiting in Robolectric Tests
 

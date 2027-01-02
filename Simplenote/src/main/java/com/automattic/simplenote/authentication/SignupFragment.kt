@@ -4,12 +4,9 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.TextView
-import androidx.core.content.ContextCompat
-import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.SignupScreen
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
@@ -22,23 +19,28 @@ import okhttp3.Request
 class SignupFragment : MagicLinkableFragment() {
     private val viewModel: SignupViewModel by viewModels()
 
-    override fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        val view = inflater.inflate(R.layout.fragment_signup, container, false)
-        initFooter(view.findViewById(com.simperium.R.id.text_footer))
-        return view
-    }
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
+        composeView(inflater) {
+            SignupScreen(
+                email = emailState,
+                onSignUp = ::onSignUpClicked,
+                onTermsClick = ::openTerms,
+            )
+        }
 
-    override fun actionButtonText(): String = getString(R.string.simperium_button_signup)
-
-    override fun onActionButtonClicked(view: View, emailEditText: EditText) {
+    private fun onSignUpClicked(email: String) {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
             showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
-            val email = emailEditText.text.toString()
             LoginLinkRequests.record(requireContext(), email)
             signupUser(email)
         } else {
             showDialogError(getString(R.string.simperium_dialog_message_network))
         }
+    }
+
+    private fun openTerms() {
+        val url = getString(com.simperium.R.string.simperium_footer_signup_url)
+        BrowserUtils.launchBrowserOrShowError(requireContext(), url)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -67,26 +69,6 @@ class SignupFragment : MagicLinkableFragment() {
     }
 
     internal fun buildCall(email: String): Request = buildSignupRequest(email)
-
-    private fun initFooter(footer: TextView) {
-        val colorLink = Integer.toHexString(
-            ContextCompat.getColor(requireActivity(), com.simperium.R.color.text_link) and 0xffffff
-        )
-        footer.text = HtmlCompat.fromHtml(
-            String.format(
-                resources.getString(com.simperium.R.string.simperium_footer_signup),
-                "<span style=\"color:#",
-                colorLink,
-                "\">",
-                "</span>"
-            ),
-            HtmlCompat.FROM_HTML_MODE_LEGACY
-        )
-        footer.setOnClickListener {
-            val url = getString(com.simperium.R.string.simperium_footer_signup_url)
-            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-        }
-    }
 
     companion object {
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"

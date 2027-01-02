@@ -7,18 +7,15 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.compose.SignInScreen
+import com.automattic.simplenote.compose.emailAddress
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.RestoredNotes
@@ -81,50 +78,7 @@ class SignInFragment : MagicLinkableFragment() {
         authState = savedInstanceState?.getString(STATE_AUTH_STATE)
     }
 
-    override fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        val view = inflater.inflate(R.layout.fragment_login, container, false)
-
-        val loginWithWordpress: Button? = view.findViewById(R.id.button_login_with_wordpress)
-        loginWithWordpress?.setOnClickListener {
-            val oauthRequest = WordPressUtils.createAuthorizationRequest()
-            authState = oauthRequest.state
-
-            authService = AuthorizationService(loginWithWordpress.context)
-            authService?.getAuthorizationRequestIntent(oauthRequest.request)?.let {
-                resultLauncher.launch(it)
-            }
-
-            AnalyticsTracker.track(
-                Stat.WPCC_BUTTON_PRESSED,
-                AnalyticsTracker.CATEGORY_USER,
-                "wpcc_button_press_signin_activity"
-            )
-        }
-        val manualLoginTextView = view.findViewById<TextView>(R.id.sign_in_login_manually)
-        context?.let {
-            val colorLink = Integer.toHexString(ContextCompat.getColor(it, R.color.text_link) and 16777215)
-            manualLoginTextView.text = HtmlCompat.fromHtml(
-                String.format(
-                    getString(R.string.signin_login_with_email_manually),
-                    "<span style=\"color:#", colorLink, "\">", "</span>"
-                ),
-                HtmlCompat.FROM_HTML_MODE_LEGACY
-            )
-        }
-        manualLoginTextView.setOnClickListener {
-            val email = getEmailEditText()
-            launchManualLogin(email?.text?.toString())
-        }
-        if (RestoredNotes.isAwaitingSignIn(view.context)) {
-            view.findViewById<TextView>(R.id.restored_notes_notice).apply {
-                text = RestoredNotes.signInNotice(context)
-                visibility = View.VISIBLE
-            }
-        }
-        return view
-    }
-
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         viewModel.magicLinkRequestUiState.observe(this.viewLifecycleOwner) { state ->
             when (state) {
                 is MagicLinkRequestUiState.Loading -> {
@@ -135,8 +89,7 @@ class SignInFragment : MagicLinkableFragment() {
                     viewModel.resetState()
                     hideDialogProgress()
                     if (state.code == 429) {
-                        val email = getEmailEditText()
-                        launchManualLogin(email?.text?.toString())
+                        launchManualLogin(emailState.emailAddress())
                     }
                     Toast.makeText(context, getString(state.messageRes), Toast.LENGTH_LONG).show()
                 }
@@ -156,14 +109,22 @@ class SignInFragment : MagicLinkableFragment() {
                 }
             }
         }
-        return super.onCreateView(inflater, container, savedInstanceState)
+        val restoredNotesNotice = inflater.context
+            .takeIf { RestoredNotes.isAwaitingSignIn(it) }
+            ?.let { RestoredNotes.signInNotice(it) }
+        return composeView(inflater) {
+            SignInScreen(
+                email = emailState,
+                restoredNotesNotice = restoredNotesNotice,
+                onLogIn = ::onLogInClicked,
+                onLogInManually = ::launchManualLogin,
+                onLogInWithWordPress = ::logInWithWordPress,
+            )
+        }
     }
 
-    override fun actionButtonText(): String = getString(R.string.magic_link_login)
-
-    override fun onActionButtonClicked(view: View, emailEditText: EditText) {
+    private fun onLogInClicked(email: String) {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
-            val email = emailEditText.text.toString()
             LoginLinkRequests.record(requireContext(), email)
             viewModel.requestLogin(email)
         } else {
@@ -171,10 +132,25 @@ class SignInFragment : MagicLinkableFragment() {
         }
     }
 
-    private fun launchManualLogin(username: String?) {
+    private fun logInWithWordPress() {
+        val oauthRequest = WordPressUtils.createAuthorizationRequest()
+        authState = oauthRequest.state
+
+        val service = AuthorizationService(requireContext())
+        authService = service
+        resultLauncher.launch(service.getAuthorizationRequestIntent(oauthRequest.request))
+
+        AnalyticsTracker.track(
+            Stat.WPCC_BUTTON_PRESSED,
+            AnalyticsTracker.CATEGORY_USER,
+            "wpcc_button_press_signin_activity"
+        )
+    }
+
+    private fun launchManualLogin(username: String) {
         val intent = Intent(requireActivity(), NewCredentialsActivity::class.java)
         intent.putExtra("EXTRA_IS_LOGIN", true)
-        if (!username.isNullOrBlank()) {
+        if (username.isNotBlank()) {
             intent.putExtra(Intent.EXTRA_EMAIL, username)
             intent.putExtra(NewCredentialsActivity.PREF_HIDE_EMAIL_FIELD, true)
         }

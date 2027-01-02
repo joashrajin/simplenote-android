@@ -87,6 +87,7 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
+import com.automattic.simplenote.utils.AccessibilityUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.AuthUtils
@@ -1456,8 +1457,11 @@ class NotesActivity :
 
             val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
                 .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+            tagsHeader.actionView!!.findViewById<View>(R.id.edit).apply {
+                AccessibilityUtils.setButtonRole(this)
+                setOnClickListener {
+                    startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+                }
             }
 
             if (mTagsAdapter!!.getCountCustom() > 0) {

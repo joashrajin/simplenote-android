@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication.magiclink
 
 import android.os.Bundle
-import android.os.CountDownTimer
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
@@ -23,6 +21,7 @@ import com.automattic.simplenote.authentication.SignInFragment
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
@@ -31,7 +30,6 @@ import com.automattic.simplenote.viewmodels.RequestMagicLinkViewModel
 import com.google.android.material.textfield.TextInputLayout
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
-import kotlin.math.ceil
 
 @AndroidEntryPoint
 class MagicLinkConfirmationFragment : Fragment() {
@@ -43,17 +41,17 @@ class MagicLinkConfirmationFragment : Fragment() {
     private var actionCodeButton: Button? = null
     private var resendCodeButton: Button? = null
     private var loginWithPassword: TextView? = null
-    private var resendCooldownTimer: CountDownTimer? = null
-    private var cooldownEndElapsedRealtime: Long = 0L
+    private val resendCooldownController = ResendCooldownController(
+        defaultLabelRes = R.string.magic_link_resend_code,
+        cooldownLabelRes = R.string.magic_link_resend_code_cooldown,
+        buttonProvider = { resendCodeButton },
+    )
 
     private val completeMagicLinkViewModel: CompleteMagicLinkViewModel by viewModels()
     private val requestMagicLinkViewModel: RequestMagicLinkViewModel by viewModels()
 
     companion object {
         const val PARAM_USERNAME = "param_username"
-        private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
-        internal const val RESEND_COOLDOWN_MS = 60_000L
-        private const val COUNTDOWN_INTERVAL_MS = 1_000L
 
         fun newInstance(username: String): Fragment {
             val magicLinkFragment = MagicLinkConfirmationFragment()
@@ -66,7 +64,7 @@ class MagicLinkConfirmationFragment : Fragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val view = inflater.inflate(R.layout.fragment_magic_link_code, container, false)
-        cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
+        resendCooldownController.restoreState(savedInstanceState)
         initUi(view)
         completeMagicLinkViewModel.magicLinkUiState.observe(viewLifecycleOwner, ::handleState)
         requestMagicLinkViewModel.magicLinkRequestUiState.observe(viewLifecycleOwner, ::handleResendState)
@@ -75,12 +73,11 @@ class MagicLinkConfirmationFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
+        resendCooldownController.saveState(outState)
     }
 
     override fun onDestroyView() {
-        resendCooldownTimer?.cancel()
-        resendCooldownTimer = null
+        resendCooldownController.cancel()
         codeInputLayout = null
         codeEditText = null
         actionCodeButton = null
@@ -132,12 +129,12 @@ class MagicLinkConfirmationFragment : Fragment() {
                 hideDialogProgress()
                 codeInputLayout?.error = null
                 Toast.makeText(context, getString(R.string.magic_link_resend_code_success), Toast.LENGTH_LONG).show()
-                startResendCooldown(RESEND_COOLDOWN_MS)
+                resendCooldownController.start()
             }
             is MagicLinkRequestUiState.Error -> {
                 requestMagicLinkViewModel.resetState()
                 hideDialogProgress()
-                if (!isCooldownActive()) {
+                if (!resendCooldownController.isActive()) {
                     resendCodeButton?.isEnabled = true
                 }
                 Toast.makeText(context, getString(state.messageRes), Toast.LENGTH_LONG).show()
@@ -197,7 +194,7 @@ class MagicLinkConfirmationFragment : Fragment() {
             }
         })
         resendCodeButton?.setOnClickListener {
-            if (isCooldownActive()) {
+            if (resendCooldownController.isActive()) {
                 return@setOnClickListener
             }
             val username = arguments?.getString(PARAM_USERNAME)
@@ -210,41 +207,12 @@ class MagicLinkConfirmationFragment : Fragment() {
                 }
             }
         }
-        val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
-        if (remainingCooldownMs > 0L) {
-            startResendCooldown(remainingCooldownMs)
-        }
+        resendCooldownController.resumeIfActive()
         loginWithPassword = view.findViewById(R.id.login_with_password_button)
         loginWithPassword?.setOnClickListener { _ ->
             val username: String? = arguments?.getString(PARAM_USERNAME)
             SignInFragment.showLoginWithPassword(activity, username)
         }
-    }
-
-    private fun isCooldownActive(): Boolean = cooldownEndElapsedRealtime > SystemClock.elapsedRealtime()
-
-    private fun startResendCooldown(durationMs: Long) {
-        resendCooldownTimer?.cancel()
-        cooldownEndElapsedRealtime = SystemClock.elapsedRealtime() + durationMs
-        resendCodeButton?.isEnabled = false
-        updateCooldownButtonLabel(durationMs)
-        resendCooldownTimer = object : CountDownTimer(durationMs, COUNTDOWN_INTERVAL_MS) {
-            override fun onTick(millisUntilFinished: Long) {
-                updateCooldownButtonLabel(millisUntilFinished)
-            }
-
-            override fun onFinish() {
-                cooldownEndElapsedRealtime = 0L
-                resendCooldownTimer = null
-                resendCodeButton?.isEnabled = true
-                resendCodeButton?.setText(R.string.magic_link_resend_code)
-            }
-        }.start()
-    }
-
-    private fun updateCooldownButtonLabel(millisRemaining: Long) {
-        val secondsRemaining = ceil(millisRemaining / 1_000.0).toInt().coerceAtLeast(1)
-        resendCodeButton?.text = getString(R.string.magic_link_resend_code_cooldown, secondsRemaining)
     }
 
     private fun showProgressDialog(label: String) {

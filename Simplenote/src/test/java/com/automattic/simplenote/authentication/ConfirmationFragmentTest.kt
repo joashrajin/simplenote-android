@@ -23,6 +23,7 @@ import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
@@ -252,7 +253,7 @@ class ConfirmationFragmentTest {
             }
 
             shadowOf(Looper.getMainLooper())
-                .idleFor(ConfirmationFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+                .idleFor(ResendCooldownController.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
 
             scenario.onActivity { activity ->
                 val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()

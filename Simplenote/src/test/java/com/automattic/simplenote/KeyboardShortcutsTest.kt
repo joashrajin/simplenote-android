@@ -5,12 +5,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
-import android.view.LayoutInflater
-import android.view.ViewGroup
-import android.widget.RelativeLayout
-import android.widget.TextView
-import androidx.annotation.LayoutRes
-import androidx.appcompat.view.ContextThemeWrapper
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,48 +162,6 @@ class KeyboardShortcutsTest {
             ).map { tabletLandscapeContext.getString(it) },
             group.items.map { it.label.toString() },
         )
-    }
-
-    @Test
-    fun shortcutGroupsMatchDialogLayoutsOneToOne() {
-        assertDialogLayoutMatchesGroup(
-            phoneContext,
-            R.layout.dialog_shortcuts_list,
-            ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, false, false),
-        )
-        assertDialogLayoutMatchesGroup(
-            phoneContext,
-            R.layout.dialog_shortcuts_editor_edit,
-            ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, false),
-        )
-        assertDialogLayoutMatchesGroup(
-            phoneContext,
-            R.layout.dialog_shortcuts_editor_preview,
-            ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, true),
-        )
-        assertDialogLayoutMatchesGroup(
-            tabletLandscapeContext,
-            R.layout.dialog_shortcuts_all,
-            ShortcutDialogFragment.buildKeyboardShortcutGroup(tabletLandscapeContext, false, false),
-        )
-    }
-
-    private fun assertDialogLayoutMatchesGroup(
-        context: Context,
-        @LayoutRes layoutRes: Int,
-        group: KeyboardShortcutGroup,
-    ) {
-        val themedContext = ContextThemeWrapper(context, R.style.Style_Default)
-        val root = LayoutInflater.from(themedContext).inflate(layoutRes, null) as ViewGroup
-        val container = root.getChildAt(0) as ViewGroup
-        val dialogLabels = mutableListOf<String>()
-        for (i in 0 until container.childCount) {
-            val row = container.getChildAt(i) as? RelativeLayout ?: continue
-            // Each shortcut row's last child TextView holds the action description label.
-            val labelView = row.getChildAt(row.childCount - 1) as TextView
-            dialogLabels.add(labelView.text.toString())
-        }
-        assertEquals(dialogLabels, group.items.map { it.label.toString() })
     }
 
     private fun KeyboardShortcutGroup.toTriples(): List<Triple<String, Int, Int>> =

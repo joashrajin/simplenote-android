@@ -17,6 +17,7 @@ import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AccountVerificationEmailHandler
+import com.automattic.simplenote.utils.ResendCooldownController
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -183,7 +184,7 @@ class ReviewAccountVerifyEmailFragmentTest {
             )
 
             shadowOf(Looper.getMainLooper())
-                .idleFor(ReviewAccountVerifyEmailFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+                .idleFor(ResendCooldownController.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
 
             assertTrue(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
             assertEquals(

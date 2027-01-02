@@ -1,85 +1,63 @@
 package com.automattic.simplenote.authentication
 
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
-import android.util.Patterns
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.text.TextRange
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import com.automattic.simplenote.R
 import com.automattic.simplenote.authentication.magiclink.MagicLinkConfirmationFragment
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputLayout
+
+/** The view of a screen on the way to an account, in the app's theme. */
+internal fun authComposeView(inflater: LayoutInflater, content: @Composable () -> Unit): View =
+    ComposeView(inflater.context).apply {
+        // The id keeps what the composition saves through rotation and process death.
+        id = R.id.auth_content
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent { SimplenoteTheme(content) }
+    }
 
 /**
  * Base class used to share logic between sign up and login, specifically related to magic links.
  */
 abstract class MagicLinkableFragment : Fragment() {
 
-    private var emailField: EditText? = null
+    /** The email field's text and cursor. The fragment keeps them, so they are there before the screen is drawn. */
+    protected val emailState = TextFieldState()
 
-    abstract fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View?
-
-    abstract fun actionButtonText(): String
-
-    abstract fun onActionButtonClicked(view: View, emailEditText: EditText)
-
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        super.onCreateView(inflater, container, savedInstanceState)
-        val view = inflateLayout(inflater, container, savedInstanceState)
-        view?.let { initSignupButton(it) }
-        return view
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
-        emailField = null
-    }
-
-    private fun initSignupButton(view: View) {
-        emailField = (view.findViewById<View>(R.id.input_email) as TextInputLayout).editText
-        val signupButton = view.findViewById<Button>(R.id.button)
-        signupButton.text = actionButtonText()
-
-        emailField?.let {
-            setButtonState(signupButton, it.text)
-            listenToEmailChanges(it, signupButton)
-            listenToActionButtonClick(signupButton, it)
-        }
-    }
-
-    private fun setButtonState(signupButton: Button, email: CharSequence) {
-        signupButton.isEnabled = isValidEmail(email)
-    }
-
-    private fun isValidEmail(text: CharSequence): Boolean {
-        return Patterns.EMAIL_ADDRESS.matcher(text).matches()
-    }
-
-    private fun listenToEmailChanges(emailEditText: EditText, signupButton: Button) {
-        emailEditText.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable) {
-                setButtonState(signupButton, s)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        savedInstanceState?.getString(STATE_EMAIL)?.let { email ->
+            val (start, end) = savedInstanceState.getIntArray(STATE_EMAIL_SELECTION) ?: intArrayOf(0, 0)
+            emailState.edit {
+                replace(0, length, email)
+                selection = TextRange(start, end)
             }
-
-            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
-        })
+        }
     }
 
-    private fun listenToActionButtonClick(actionButton: Button, emailEditText: EditText) {
-        actionButton.setOnClickListener {
-            onActionButtonClicked(it, emailEditText)
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_EMAIL, emailState.text.toString())
+        outState.putIntArray(STATE_EMAIL_SELECTION, intArrayOf(emailState.selection.start, emailState.selection.end))
+        super.onSaveInstanceState(outState)
     }
 
     protected fun showConfirmationScreen(email: String, isSignUp: Boolean) {
+        // Closes the keyboard, and Back then returns without focus, as it did before. Up to Android 8.1, clearing
+        // focus hands it straight back unless nothing in this screen can take it.
+        (view as? ViewGroup)?.run {
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            clearFocus()
+        }
         if (isSignUp) {
             val confirmationFragment = ConfirmationFragment.newInstance(email, isSignUp)
             parentFragmentManager.beginTransaction()
@@ -122,8 +100,8 @@ abstract class MagicLinkableFragment : Fragment() {
             .show()
     }
 
-    /**
-     * Exposes the field used to store the email
-     */
-    protected fun getEmailEditText() = emailField
+    private companion object {
+        private const val STATE_EMAIL = "STATE_EMAIL"
+        private const val STATE_EMAIL_SELECTION = "STATE_EMAIL_SELECTION"
+    }
 }

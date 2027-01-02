@@ -9,6 +9,7 @@ import com.simperium.Simperium
 import com.simperium.android.GuardedAndroidClient
 import com.simperium.android.QueueSerializer
 import com.simperium.android.WebSocketManager
+import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
@@ -30,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 
 /**
@@ -45,14 +47,19 @@ class SyncedApp(
     /** Go between the guard and the stores, to fail their writes. */
     storeFault: (BucketStore<*>) -> BucketStore<*> = { it },
     ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
+    /** Goes between Simperium and everything that watches or guards its sockets. */
+    socketHook: (ConnectionProvider) -> ConnectionProvider = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
         GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
-            backgroundWrites.guardSockets(server)
+            socketHook(backgroundWrites.guardSockets(it))
         }
     } else {
-        GuardedAndroidClient(context, { it }) { server }
+        GuardedAndroidClient(context, { it }) { socketHook(it) }
+    }.also {
+        it.sockets = server
+        it.traffic = { server.traffic }
     }
     private lateinit var sockets: WebSocketManager
 
@@ -153,6 +160,21 @@ class SyncedApp(
 
     fun resendUnanswered() = backgroundWrites.resendUnanswered()
 
+    /** Keeps Simperium's pool from starting what it is handed. Each permit released frees one of its threads. */
+    fun holdPool(): Semaphore {
+        val threads = Semaphore(0)
+        repeat(pool.corePoolSize) {
+            pool.execute {
+                try {
+                    threads.acquire()
+                } catch (_: InterruptedException) {
+                    // [kill] ends the pool.
+                }
+            }
+        }
+        return threads
+    }
+
     /** Ends the threads. What they had stored stays. */
     fun kill() {
         for (processor in buckets.keys.map(::processor)) {
@@ -211,9 +233,12 @@ class SyncedApp(
      * that was answered again five seconds later.
      */
     fun awaitSleep(bucket: String) {
-        val thread = ReflectionHelpers.getField<Thread>(processor(bucket), "mThread")
+        val processor = processor(bucket)
         val deadline = System.currentTimeMillis() + 10_000
-        while (thread.state != Thread.State.WAITING && System.currentTimeMillis() < deadline) Thread.sleep(1)
+        // Simperium can still be about to start the thread.
+        fun isAsleep() =
+            ReflectionHelpers.getField<Thread?>(processor, "mThread")?.state == Thread.State.WAITING
+        while (!isAsleep() && System.currentTimeMillis() < deadline) Thread.sleep(1)
     }
 
     /** Does what each bucket's thread does with the changes that wait to be sent. */
@@ -234,9 +259,11 @@ class SyncedApp(
     fun receivedChanges(bucket: String): List<JSONObject> =
         copy(ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue")) { it.toList() }
 
+    /** Simperium's own pool, on which the stores are written. */
+    val pool: ThreadPoolExecutor get() = ReflectionHelpers.getField(client, "mExecutor")
+
     /** Whether a store is being written, or is about to be with what has arrived. */
     fun isWriting(): Boolean {
-        val pool = ReflectionHelpers.getField<ThreadPoolExecutor>(client, "mExecutor")
         return pool.activeCount > 0 || pool.queue.isNotEmpty() ||
             buckets.keys.any { whileNotProcessing(it) { receivedChanges(it).isNotEmpty() } }
     }

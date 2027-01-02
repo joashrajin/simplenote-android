@@ -14,6 +14,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
+import com.simperium.android.DatabaseMaintenance
 import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.User
@@ -319,6 +320,7 @@ class SimplenoteCharacterizationTest {
         shadowOf(context).clearRegisteredReceivers()
         val app = createApp()
         app.mBuckets = mock<SimperiumBuckets> { on { notes } doReturn mock<Bucket<Note>>() }
+        app.databaseMaintenance = mock<DatabaseMaintenance>()
         shadowOf(context).clearBroadcastIntents()
         return app
     }

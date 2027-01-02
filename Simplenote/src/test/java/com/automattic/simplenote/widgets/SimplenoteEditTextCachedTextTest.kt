@@ -12,8 +12,11 @@ import android.text.style.ScaleXSpan
 import android.util.TypedValue
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -56,7 +59,7 @@ class SimplenoteEditTextCachedTextTest {
     @Test
     fun movingTheLinesBelowDoesNotRecordThemAgain() {
         val (_, editor) = attachedEditor("plain line", "item")
-        editor.processChecklists()
+        convertWithEveryIcon(editor)
         linesDrawnElsewhere(editor)
         val before = height(editor)
 
@@ -71,7 +74,7 @@ class SimplenoteEditTextCachedTextTest {
     @Test
     fun theStretchedCharacterCanComeFromAboveTheFirstChange() {
         val (_, editor) = attachedEditor("plain line", "...")
-        editor.processChecklists()
+        convertWithEveryIcon(editor)
         linesDrawnElsewhere(editor)
         val before = height(editor)
 
@@ -157,7 +160,7 @@ class SimplenoteEditTextCachedTextTest {
     private fun assertNoBlockIsLeftBehind(item: String, plain: String = "plain line") {
         val (scroll, editor) = attachedEditor(plain, item)
 
-        editor.processChecklists()
+        convertWithEveryIcon(editor)
         assertEquals("Every checklist has its icon before the window runs", LINES / 2, icons(editor))
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
 
@@ -178,6 +181,17 @@ class SimplenoteEditTextCachedTextTest {
 
         val text = requireNotNull(editor.text)
         assertEquals(0, text.getSpans(0, text.length, CharacterStyle::class.java).count { it.underlying is ScaleXSpan })
+    }
+
+    /** The conversion only gives the window its icons, so the ones it is to take away are added here. */
+    private fun convertWithEveryIcon(editor: SimplenoteEditText) {
+        editor.processChecklists()
+        val text = requireNotNull(editor.text)
+        val size = DisplayUtils.getChecklistIconSize(editor.context, false)
+        ChecklistIconWindow(editor.context).apply(text, text.length) {
+            requireNotNull(ContextCompat.getDrawable(editor.context, R.drawable.ic_checkbox_editor_unchecked_24dp))
+                .apply { setBounds(0, 0, size, size) }
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

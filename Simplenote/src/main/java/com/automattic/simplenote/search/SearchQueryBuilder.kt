@@ -27,7 +27,7 @@ class SearchQueryBuilder @Inject constructor() {
         val searchString = extractTagConditions(query, request)
         if (!searchString.isNullOrBlank()) {
             query.where(Query.FullTextMatch(SearchTokenizer(searchString)))
-            if (hasRows) {
+            if (hasRows && request.projection == NoteSearchProjection.FULL) {
                 query.include(Query.FullTextOffsets(MATCH_OFFSETS_INDEX_NAME))
                 query.include(Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME))
                 query.include(Query.FullTextSnippet(Note.MATCHED_CONTENT_INDEX_NAME, Note.CONTENT_PROPERTY))
@@ -35,7 +35,10 @@ class SearchQueryBuilder @Inject constructor() {
         }
 
         if (hasRows) {
-            query.include(*METADATA_COLUMNS)
+            when (request.projection) {
+                NoteSearchProjection.FULL -> query.include(*METADATA_COLUMNS)
+                NoteSearchProjection.TITLE_AND_PREVIEW -> query.include(*PICKER_COLUMNS)
+            }
         }
 
         if (request.pinnedFirst) {
@@ -92,6 +95,10 @@ class SearchQueryBuilder @Inject constructor() {
             Note.PUBLISHED_INDEX_NAME,
             Note.MARKDOWN_INDEX_NAME,
             Note.PREVIEW_INDEX_NAME,
+        )
+        private val PICKER_COLUMNS = arrayOf(
+            Note.TITLE_INDEX_NAME,
+            Note.CONTENT_PREVIEW_INDEX_NAME,
         )
 
         /** The name in a "tag:" term that ends the search with no space after it. */

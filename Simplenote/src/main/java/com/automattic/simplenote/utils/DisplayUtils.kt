@@ -13,9 +13,13 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import com.automattic.simplenote.R
 import org.wordpress.passcodelock.AppLockManager
+import kotlin.math.roundToInt
 
 object DisplayUtils {
     private const val TWO_PANE_MIN_SMALLEST_WIDTH_DP = 600
+    const val TWO_PANE_LIST_MIN_WIDTH_DP = 260
+    const val TWO_PANE_LIST_MAX_WIDTH_DP = 380
+    private const val TWO_PANE_LIST_WIDTH_RATIO = 0.35f
 
     @JvmStatic
     fun isLandscape(context: Context?): Boolean {
@@ -97,6 +101,24 @@ object DisplayUtils {
         context.resources.configuration.smallestScreenWidthDp >= TWO_PANE_MIN_SMALLEST_WIDTH_DP ||
             isLargeScreen(context) && isLandscape(context)
 
+    @JvmStatic
+    fun calculateTwoPaneListWidthDp(windowWidthDp: Int): Int {
+        val proportionalWidth = (windowWidthDp * TWO_PANE_LIST_WIDTH_RATIO).roundToInt()
+        return proportionalWidth.coerceIn(TWO_PANE_LIST_MIN_WIDTH_DP, TWO_PANE_LIST_MAX_WIDTH_DP)
+    }
+
+    @JvmStatic
+    fun getTwoPaneListWidthPx(context: Context): Int {
+        val screenWidthDp = context.resources.configuration.screenWidthDp
+        val windowWidthDp = if (screenWidthDp > 0) {
+            screenWidthDp
+        } else {
+            val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+            (getDisplayPixelSize(context).x / density).roundToInt()
+        }
+        return dpToPx(context, calculateTwoPaneListWidthDp(windowWidthDp))
+    }
+
     /**
      * returns the height of the ActionBar if one is enabled - supports both the native ActionBar
      * and ActionBarSherlock - http://stackoverflow.com/a/15476793/1673548
@@ -136,7 +158,7 @@ object DisplayUtils {
     // Disable screenshots if app PIN lock is on
     @JvmStatic
     fun disableScreenshotsIfLocked(activity: Activity) {
-        disableScreenshotsIfLocked(activity.window)
+        activity.window?.let { disableScreenshotsIfLocked(it) }
     }
 
     fun disableScreenshotsIfLocked(window: Window) {

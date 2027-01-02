@@ -937,6 +937,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     }
 
     fun openInNoteFind() {
+        if (mNoteEditorFragment?.isTextTooLongToEdit == true && !isPreviewTabSelected()) {
+            return
+        }
+
         mFindController?.setPreviewMode(isPreviewTabSelected())
         mFindController?.open(focusInput = true)
     }
@@ -967,10 +971,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
      */
     fun onSearchMatchesCleared() {
         mFindController?.onStaticMatchesCleared()
-    }
-
-    fun setSearchMatchBarVisible(isVisible: Boolean) {
-        mFindController?.setBarVisible(isVisible)
     }
 
     /** The location of the current search match, or 0 when the search offsets held no match. */

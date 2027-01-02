@@ -100,6 +100,15 @@ internal class RevisionRequests {
             }
         }
 
+        /** Whether an open load still needs what [request] asks for. */
+        fun isForALoad(request: String): Boolean {
+            val (key, version) = request.split(':', limit = 3).last().let {
+                it.substringBeforeLast('.') to (it.substringAfterLast('.').toIntOrNull() ?: 0)
+            }
+
+            return asked.containsKey(request) && openLoads().any { it.isMissing(key, version) }
+        }
+
         /**
          * Runs [deliver] for [answer], unless it answers what a load asked for, no open load is missing that version,
          * and Simperium didn't ask for it either.
@@ -116,9 +125,8 @@ internal class RevisionRequests {
             val (key, version) = request.split(':', limit = 3).last().let {
                 it.substringBeforeLast('.') to (it.substringAfterLast('.').toIntOrNull() ?: 0)
             }
-            val isForALoad = openLoads().any { it.isMissing(key, version) }
 
-            if (isForALoad || countOwnAnswer(request)) {
+            if (isForALoad(request) || countOwnAnswer(request)) {
                 deliver()
 
                 // A version that the server doesn't have is one that no load gets told of.

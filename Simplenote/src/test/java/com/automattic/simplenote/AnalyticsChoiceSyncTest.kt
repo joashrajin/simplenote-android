@@ -440,6 +440,9 @@ class AnalyticsChoiceSyncTest {
     }
 
     private fun awaitAcknowledged(account: String, enabled: Boolean) {
+        // A change thread can sleep through being given a change. The real server's reply to a heartbeat wakes it.
+        RobolectricTestSync.awaitQuiet()
+        server.await { server.socket.receive("h:1") }
         app.waitUntil("the server has the choice") { onServer(account) == enabled }
         app.waitUntil("nothing waits for the server") { !kept.contains(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED) }
         assertEquals(enabled, repository.analyticsEnabledSnapshot())

@@ -210,6 +210,20 @@ class NoteWriteQueueTest {
         assertTrue(stored.isPinned)
     }
 
+    // The editor's listener can run first, and puts in the text of the save that waits.
+    @Test
+    fun aWaitingSaveIsNotTakenForStoredOnceTheEditorsTextIsInTheNote() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        val note = bucket.get(KEY)
+        note.content = "typed"
+        note.isTextFromEditor = true
+
+        (bucket.schema as Note.Schema).writeQueue!!.onBeforeUpdateObject(bucket, note)
+
+        assertEquals("typed", bucket.getUnstored(KEY)?.content)
+    }
+
     private fun remoteTag(tag: String): RemoteChange {
         val replaceTags = JSONObject().put("o", "r").put("v", JSONArray(listOf(tag)))
         return RemoteChange(
@@ -352,6 +366,38 @@ class NoteWriteQueueTest {
 
         verify(plainBucket).sync(note)
         verify(plainBucket).remove(note)
+    }
+
+    @Test
+    fun aSaveIsCountedWhenItIsMadeAndNotAgainWhenItIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        save("typed")
+        save("typed more")
+        assertEquals(2, bucket.savesToSync)
+
+        pool.runAll()
+        assertEquals(2, bucket.savesToSync)
+    }
+
+    @Test
+    fun aSaveWithNothingToSyncIsNotCounted() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        save("synced")
+
+        assertEquals(0, bucket.savesToSync)
+    }
+
+    @Test
+    fun emptyingTheBucketDoesNotLowerTheSaveCount() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        pool.runAll()
+
+        bucket.reset()
+
+        assertEquals(1, bucket.savesToSync)
     }
 
     private fun create(content: String) {

@@ -9,9 +9,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -76,40 +74,21 @@ class SimperiumCollaboratorsRepository @Inject constructor(
         }
     }
 
-    override suspend fun collaboratorsChanged(noteId: String): Flow<Boolean> = callbackFlow {
-        val callbackOnSaveObject = Bucket.OnSaveObjectListener<Note> { _, note ->
-            if (note.simperiumKey == noteId && !note.isSaveWithNothingToSync) {
-                trySend(true).isSuccess
-            }
-        }
-        val callbackOnDeleteObject = Bucket.OnDeleteObjectListener<Note> { _, note ->
-            if (note.simperiumKey == noteId) {
-                trySend(true).isSuccess
-            }
-        }
-        val callbackOnNetworkChange = Bucket.OnNetworkChangeListener<Note> { _, _, updatedNoteId ->
-            if (updatedNoteId != null && noteId == updatedNoteId) {
-                trySend(true).isSuccess
-            }
-        }
-
-        notesBucket.addOnSaveObjectListener(callbackOnSaveObject)
-        notesBucket.addOnDeleteObjectListener(callbackOnDeleteObject)
-        notesBucket.addOnNetworkChangeListener(callbackOnNetworkChange)
-
-        awaitClose {
-            notesBucket.removeOnSaveObjectListener(callbackOnSaveObject)
-            notesBucket.removeOnDeleteObjectListener(callbackOnDeleteObject)
-            notesBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
-        }
-    }.flowOn(ioDispatcher)
+    override suspend fun collaboratorsChanged(noteId: String): Flow<Boolean> = notesBucket.changeFlow(
+        onSave = { note -> if (note.simperiumKey == noteId && !note.isSaveWithNothingToSync) true else null },
+        onDelete = { note -> if (note.simperiumKey == noteId) true else null },
+        onNetworkChange = { _, updatedNoteId -> if (updatedNoteId != null && noteId == updatedNoteId) true else null },
+    ).flowOn(ioDispatcher)
 
     private suspend fun getNote(noteId: String) = withContext(ioDispatcher) {
         return@withContext try {
             val note = notesBucket.getNewest(noteId)
-            when (note.isDeleted) {
-                true -> Either.Left(CollaboratorsActionResult.NoteInTrash)
-                false -> Either.Right(note)
+            when {
+                // As one deleted on another device whose row a late save wrote again. A tag added to that row would
+                // send it as a new note, shared with that person.
+                note.isWithoutSyncedCopy -> Either.Left(CollaboratorsActionResult.NoteDeleted)
+                note.isDeleted -> Either.Left(CollaboratorsActionResult.NoteInTrash)
+                else -> Either.Right(note)
             }
         } catch (e: BucketObjectMissingException) {
             Either.Left(CollaboratorsActionResult.NoteDeleted)

@@ -100,6 +100,13 @@ class SettingsComposeScreenshotTest {
         capture("dialog_sort_order", state = EVERYTHING.copy(openDialog = SettingsDialog.SORT_ORDER))
 
     @Test
+    @Config(qualifiers = ScreenshotHarness.DEVICE)
+    fun unsyncedNotesDialogLight() = capture(
+        "dialog_unsynced_light_default",
+        state = EVERYTHING.copy(openDialog = SettingsDialog.UNSYNCED_NOTES),
+    )
+
+    @Test
     @Config(qualifiers = NIGHT_PHONE)
     fun unsyncedNotesDialog() = capture(
         "dialog_unsynced_dark_black",

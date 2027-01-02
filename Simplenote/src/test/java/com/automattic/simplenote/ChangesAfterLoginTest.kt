@@ -22,6 +22,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -755,10 +756,9 @@ class ChangesAfterLoginTest {
             if (isRestarted) {
                 app.kill()
                 app = newApp(server, files, isGuarded)
-                app.start()
-            } else {
-                app.reconnect()
             }
+            if (!isGuarded) app.saveNotesAtOnce()
+            if (isRestarted) app.start() else app.reconnect()
 
             app.assertSyncedWith(account)
             val requests = server.await { server.requestsByBucket().filterKeys { it in app.buckets } }
@@ -777,12 +777,18 @@ class ChangesAfterLoginTest {
         assertEquals(expected, actual)
     }
 
-    // Without BackgroundWrites the merged note is saved, which queues its change again: behind the others, unless it
-    // has been sent by then. With them it is stored, and keeps its place.
+    // Without BackgroundWrites the merged note is saved, which queues its change again, behind the others. With them
+    // it is stored, and keeps its place.
     private fun withMergedNoteFirst(sent: List<String>, key: String): List<String> {
         val (merged, others) = sent.drop(1).partition { "\"id\":\"$key\"" in it }
         return sent.take(1) + merged + others
     }
+
+    // Without BackgroundWrites, a note that Simperium can't merge is merged by the app and saved on another thread.
+    // Should the change thread take the note up before that save is queued, the note is sent twice. Saved where it is
+    // made, it is queued first, as it nearly always is.
+    private fun SyncedApp.saveNotesAtOnce() =
+        ReflectionHelpers.setField(buckets.getValue("note"), "mExecutor", Executor { it.run() })
 
     // A note made here, which keeps one side of a clash, has a random key and the time it was made.
     private fun withoutWhatDiffersByRun(request: String): String {

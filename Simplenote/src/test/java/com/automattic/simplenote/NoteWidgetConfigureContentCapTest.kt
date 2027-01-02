@@ -66,6 +66,8 @@ class NoteWidgetConfigureContentCapTest {
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
                 NoteQueryResult.Notes(cursorOf(), searchSnapshot = null)
+
+            override suspend fun getNote(key: String): Note? = picked
         }
     }
 
@@ -124,7 +126,9 @@ class NoteWidgetConfigureContentCapTest {
     private fun cursorOf(): Bucket.ObjectCursor<Note> = mock {
         on { count } doReturn 1
         on { moveToPosition(any()) } doReturn true
+        on { getColumnIndex(anyOrNull()) } doReturn 0
         on { getColumnIndexOrThrow(anyOrNull()) } doReturn 0
+        on { simperiumKey } doReturn note.simperiumKey
         on { getObject() } doAnswer { picked }
     }
 }

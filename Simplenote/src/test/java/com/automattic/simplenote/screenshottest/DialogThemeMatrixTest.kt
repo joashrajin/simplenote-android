@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,11 +90,15 @@ class DialogThemeMatrixTest {
         assertDialogSurface(AppStyle.MATRIX, R.style.ThemeOverlay_Simplestyle_Dialog, R.color.background_dark_black_24)
 
     @Test
-    fun lightDestructive() = assertDestructiveOverlay(R.color.sn_surface)
+    fun lightDestructive() = assertDestructiveOverlay(AppStyle.DEFAULT, R.color.sn_surface)
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
-    fun darkDestructive() = assertDestructiveOverlay(R.color.background_dark_24)
+    fun darkDestructive() = assertDestructiveOverlay(AppStyle.DEFAULT, R.color.background_dark_24)
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun darkSepiaDestructive() = assertDestructiveOverlay(AppStyle.SEPIA, R.color.background_dark_sepia_24)
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
@@ -103,22 +108,22 @@ class DialogThemeMatrixTest {
     }
 
     /**
-     * The Destructive overlay never rides materialAlertDialogTheme - PreferencesFragment passes
-     * it to the delete-account builder directly - so its cell pins the two contracts instead:
-     * buttonBarPositiveButtonStyle resolves to the DialogDestructive button style whose textColor
-     * is the red the legacy onShow painted (text_button_red, whose own red_50/red_20 mode fork
-     * replaces a night fork of either style; only the positive button goes red, Cancel keeps the
-     * base overlay's accent as legacy did), and the implicit parent still reaches the mode's base
-     * Dialog overlay, keeping the pinned surface attributes.
+     * The Destructive overlay never rides materialAlertDialogTheme - callers pass it to the
+     * builder, which applies it on top of that theme - so its cell pins the two contracts on the
+     * builder's own context: buttonBarPositiveButtonStyle resolves to the DialogDestructive button
+     * style whose textColor is the red the legacy onShow painted (text_button_red, whose own
+     * red_50/red_20 mode fork replaces a night fork of either style; only the positive button goes
+     * red, Cancel keeps the base overlay's accent as legacy did), and the style's own surface stays.
      */
-    private fun assertDestructiveOverlay(@ColorRes legacyDialogSurface: Int) {
+    private fun assertDestructiveOverlay(style: AppStyle, @ColorRes legacyDialogSurface: Int) {
         val app = ApplicationProvider.getApplicationContext<Context>()
         PreferenceManager.getDefaultSharedPreferences(app).edit()
-            .putInt(PrefUtils.PREF_STYLE_INDEX, AppStyle.DEFAULT.prefIndex)
+            .putInt(PrefUtils.PREF_STYLE_INDEX, style.prefIndex)
             .commit()
 
         val themed = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
-        val dialogContext = ContextThemeWrapper(themed, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        val dialogContext =
+            MaterialAlertDialogBuilder(themed, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive).context
 
         val positiveStyle = TypedValue()
         assertTrue(

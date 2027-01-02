@@ -52,9 +52,17 @@ interface NotesRepository {
     suspend fun lookUpNote(key: String): Note? = getNote(key)
 
     suspend fun trashedNoteCount(): Int
-    suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
+    suspend fun interlinkSuggestions(
+        titleFilter: String,
+        sort: SortOrder,
+        excludeNoteKey: String? = null,
+    ): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>
     suspend fun hasUnsyncedNotes(): Boolean
+
+    /** Whether a write is still under way, which may not have saved its notes yet. */
+    fun hasUnfinishedWrites(): Boolean = false
+
     suspend fun allNotesForExport(): List<Note>
 
     /** The notes for an export, read one at a time, or null when only [allNotesForExport] can give them. */

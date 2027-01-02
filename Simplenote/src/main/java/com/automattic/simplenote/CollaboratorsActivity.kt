@@ -9,6 +9,10 @@ import androidx.activity.viewModels
 import androidx.annotation.StringRes
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.automattic.simplenote.compose.AddCollaboratorDialog
 import com.automattic.simplenote.compose.CollaboratorsScreen
 import com.automattic.simplenote.compose.RemoveCollaboratorDialog
@@ -21,6 +25,7 @@ import com.automattic.simplenote.viewmodels.CollaboratorsViewModel
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.Event
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.UiState
 import dagger.hilt.android.AndroidEntryPoint
+import org.wordpress.passcodelock.AppLockManager
 
 /**
  * Compose screen hosting [CollaboratorsScreen] under [SimplenoteTheme].
@@ -37,6 +42,7 @@ import dagger.hilt.android.AndroidEntryPoint
 class CollaboratorsActivity : ThemedAppCompatActivity() {
     private val viewModel: CollaboratorsViewModel by viewModels()
     private val addCollaboratorViewModel: AddCollaboratorViewModel by viewModels()
+    private var isPasscodeLocked by mutableStateOf(false)
 
     companion object {
         const val NOTE_ID_ARG = "note_id"
@@ -53,11 +59,15 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
         setObservers()
         viewModel.loadCollaborators(noteId)
+        syncPasscodeLockState()
 
         setContent {
             SimplenoteTheme {
                 val addCollaboratorDialog by addCollaboratorViewModel.dialogState.collectAsState()
                 val collaboratorToRemove by viewModel.collaboratorToRemove.collectAsState()
+                val dialogProperties = DialogProperties(
+                    securePolicy = if (isPasscodeLocked) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff,
+                )
 
                 CollaboratorsScreen(viewModel)
 
@@ -68,6 +78,7 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
                         onTextChanged = addCollaboratorViewModel::onEmailChanged,
                         onAddCollaborator = { addCollaboratorViewModel.submit() },
                         onDismiss = addCollaboratorViewModel::dismissDialog,
+                        properties = dialogProperties,
                     )
                 }
 
@@ -79,6 +90,7 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
                             viewModel.confirmRemoveCollaborator()
                         },
                         onDismiss = viewModel::dismissRemoveCollaboratorDialog,
+                        properties = dialogProperties,
                     )
                 }
             }
@@ -87,8 +99,13 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncPasscodeLockState()
 
         viewModel.startListeningChanges()
+    }
+
+    private fun syncPasscodeLockState() {
+        isPasscodeLocked = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
     }
 
     override fun onPause() {

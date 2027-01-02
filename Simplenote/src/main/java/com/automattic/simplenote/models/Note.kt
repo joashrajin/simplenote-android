@@ -40,12 +40,20 @@ class Note : BucketObject {
     var isSaveWithNothingToSync = false
         private set
 
+    /** The version of the synced copy that the queue's copy was saved from. Its ghost can change once it is stored. */
+    internal var savedFromVersion = 0
+        private set
+
     /** Set when the bucket writes into this instance, which it doesn't if it can't merge a change into it. */
     internal var isMerged = false
 
     /** The server's copy that the bucket last gave this instance. */
     internal val syncedGhost: Ghost?
         get() = ghost
+
+    /** The version of the synced copy, or 0 without one. [getVersion] throws for a note made by its key alone. */
+    internal val syncedVersion: Int
+        get() = syncedGhost?.version ?: 0
 
     // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
     internal var mergeBase: Ghost? = null
@@ -182,12 +190,8 @@ class Note : BucketObject {
 
     var tags: List<String>
         get() {
-            var tags = getProperty(TAGS_PROPERTY) as JSONArray?
-
-            if (tags == null) {
-                tags = JSONArray()
-                setProperty(TAGS_PROPERTY, "")
-            }
+            // A missing list isn't stored: another thread can be reading a note that the write queue has.
+            val tags = getProperty(TAGS_PROPERTY) as JSONArray? ?: return ArrayList()
 
             val length = tags.length()
 
@@ -302,14 +306,8 @@ class Note : BucketObject {
         setProperty(TAGS_PROPERTY, tags)
     }
 
-    fun getSystemTags(): JSONArray {
-        var tags = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray?
-        if (tags == null) {
-            tags = JSONArray()
-            setProperty(SYSTEM_TAGS_PROPERTY, tags)
-        }
-        return tags
-    }
+    // A missing list isn't stored, as with tags.
+    fun getSystemTags(): JSONArray = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray? ?: JSONArray()
 
     fun enableMarkdown() {
         isMarkdownEnabled = true
@@ -339,7 +337,11 @@ class Note : BucketObject {
     override fun save() {
         val writeQueue = getWriteQueue()
 
-        if (writeQueue == null) super.save() else writeQueue.save(this)
+        // One step, so that a change of one property can't read the save and miss its mark.
+        synchronized(NoteSaves) {
+            if (writeQueue == null) super.save() else writeQueue.save(this)
+            NoteSaves.saved(simperiumKey)
+        }
     }
 
     /** Runs after the note's earlier saves: see [NoteWriteQueue]. */
@@ -380,8 +382,13 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Whether this was read from a row that has no synced copy. A copy of the note doesn't say. */
+    internal var isWithoutSyncedCopy = false
+        private set
+
     /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
     internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        isWithoutSyncedCopy = true
         setBucket(bucket)
         setGhost(Ghost(simperiumKey, 0, JSONObject()))
     }
@@ -390,8 +397,15 @@ class Note : BucketObject {
     internal fun copyForQueue(): Note {
         val copy = copy()
         copy.isSaveWithNothingToSync = !copy.isModified
+        copy.savedFromVersion = syncedVersion
         copy.mIsQueued = true
         return copy
+    }
+
+    /** A copy with [properties] on top of [ghost], for NoteWriteQueue, as only a note can set its synced copy. */
+    internal fun copyOnto(ghost: Ghost, properties: JSONObject): Note = copy().also {
+        it.properties = properties
+        it.setGhost(ghost)
     }
 
     // Numbers that were stored and read back can have another type, so both sides are read back.
@@ -473,7 +487,7 @@ class Note : BucketObject {
 
         // Ensure we don't add the same tag again
         if (!hasSystemTag(tag)) {
-            getSystemTags().put(tag)
+            setProperty(SYSTEM_TAGS_PROPERTY, getSystemTags().put(tag))
         }
     }
 

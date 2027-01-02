@@ -1,5 +1,8 @@
 package com.automattic.simplenote
 
+import android.os.Handler
+import android.os.Looper
+import com.automattic.simplenote.networking.Traffic
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
@@ -44,7 +47,11 @@ class FakeSimperiumServer : ConnectionProvider {
         lateinit var account: Account
 
         @Volatile
-        private var isClosed = false
+        var isClosed = false
+            private set
+
+        @Volatile
+        private var isDead = false
 
         override fun close() {
             isClosed = true
@@ -52,7 +59,12 @@ class FakeSimperiumServer : ConnectionProvider {
             onThread { listener.onDisconnect(null) }
         }
 
-        override fun send(message: String) = onThread {
+        override fun send(message: String) {
+            if (postsSends) Handler(Looper.getMainLooper()).post { arrive(message) } else arrive(message)
+        }
+
+        private fun arrive(message: String) = onThread {
+            if (isDead) return@onThread
             requests.add(message)
             if (holdsChanges && message.substringAfter(":").startsWith("c:")) {
                 heldChanges.add { answer(this, message) }
@@ -68,6 +80,11 @@ class FakeSimperiumServer : ConnectionProvider {
 
         fun open() = listener.onConnect(this)
 
+        /** As a connection that was lost without either end being told: nothing arrives, one way or the other. */
+        fun die() {
+            isDead = true
+        }
+
         fun disconnect() {
             isClosed = true
             listener.onDisconnect(null)
@@ -79,7 +96,9 @@ class FakeSimperiumServer : ConnectionProvider {
             if (!isClosed && this.account === account) reply("$channel:c:${JSONArray(listOf(change))}")
         }
 
-        fun receive(message: String) = listener.onMessage(message)
+        fun receive(message: String) {
+            if (!isDead) listener.onMessage(message)
+        }
 
         /** A message to [bucket]'s channel. */
         fun receive(bucket: String, message: String) =
@@ -91,6 +110,11 @@ class FakeSimperiumServer : ConnectionProvider {
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
     private val heldChanges = ArrayList<() -> Unit>()
+    private val heldEntities = ArrayList<() -> Unit>()
+
+    /** Keeps the answers to requests for a version of an entity until [sendHeldEntities]. */
+    @Volatile
+    var holdsEntities = false
 
     /** Keeps the client's changes from arriving until [sendHeldChanges], as with a device that is offline. */
     @Volatile
@@ -116,6 +140,34 @@ class FakeSimperiumServer : ConnectionProvider {
     /** Sends what one socket changes to the account's other sockets at once. */
     @Volatile
     var pushesChanges = false
+
+    /** Posts what is sent to the main thread before it leaves, as the real socket does. */
+    @Volatile
+    var postsSends = false
+
+    /** Sends a heartbeat back, as the real server does. */
+    @Volatile
+    var answersHeartbeats = false
+
+    /** What the app has transferred, or null as where Android doesn't count it. */
+    @Volatile
+    var traffic: Traffic? = Traffic(0, 0)
+
+    /** What the next connects fail with, instead of opening a socket. */
+    @Volatile
+    var connectFailure: Exception? = null
+
+    /** How many connects [connectFailure] has failed. */
+    @Volatile
+    var failedConnects = 0
+        private set
+
+    /** Keeps the next connects without an answer, as when nothing comes back from the server. */
+    @Volatile
+    var hangsConnects = false
+
+    /** The connects that [hangsConnects] kept. */
+    val hungConnects = CopyOnWriteArrayList<ConnectionListener>()
 
     private val sockets = CopyOnWriteArrayList<Socket>()
 
@@ -150,9 +202,27 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var onChannelStarted: (bucket: String) -> Unit = {}
 
+    /** Opens a socket, late, for the first connect that [hangsConnects] kept. */
+    fun openHungConnect() = await {
+        val hung = Socket(hungConnects.removeAt(0))
+        sockets.add(hung)
+        hung.open()
+        hung
+    }
+
     override fun connect(listener: ConnectionListener) = onThread {
         // A channel only notes that it has to start on connecting after it has asked for the socket.
         Thread.sleep(CONNECT_MILLIS)
+        connectFailure?.let {
+            listener.onError(it)
+            // Counted once Simperium has it, and a wait that goes with it has been posted.
+            failedConnects++
+            return@onThread
+        }
+        if (hangsConnects) {
+            hungConnects.add(listener)
+            return@onThread
+        }
         socket = Socket(listener)
         sockets.add(socket)
         socketCount++
@@ -216,6 +286,12 @@ class FakeSimperiumServer : ConnectionProvider {
         heldChanges.clear()
     }
 
+    fun sendHeldEntities() = await {
+        holdsEntities = false
+        heldEntities.forEach { it() }
+        heldEntities.clear()
+    }
+
     fun sendHeldAnswers() {
         val answers = heldAnswers.toList()
         heldAnswers.clear()
@@ -270,6 +346,8 @@ class FakeSimperiumServer : ConnectionProvider {
         val (channel, command) = message.split(":", limit = 2)
         val content = command.substringAfter(":", "")
 
+        if (channel == "h" && answersHeartbeats) socket.reply("h:${command.toInt() + 1}")
+
         // Heartbeats, and what a channel sends without being logged in.
         if (!command.startsWith("init:") && channel !in socket.buckets) {
             return
@@ -300,7 +378,10 @@ class FakeSimperiumServer : ConnectionProvider {
                 val key = content.substringBeforeLast(".")
                 val version = content.substringAfterLast(".").toInt()
                 val data = socket.account.versions[Triple(socket.buckets.getValue(channel), key, version)]
-                socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                val answer = {
+                    socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+                }
+                if (holdsEntities) heldEntities.add(answer) else answer()
             }
             "c" -> {
                 val bucket = socket.buckets.getValue(channel)

@@ -66,8 +66,9 @@ class DatabaseMaintenance internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val isRunning = AtomicBoolean()
 
-    // Only the main thread replaces it.
+    // Only the main thread touches them.
     private var currentHide: CancellationSignal? = null
+    private var wasShown = false
 
     /** Returns the signal of this time the app is hidden, which [run] takes. It is cancelled once that is over. */
     fun onHidden(): CancellationSignal {
@@ -76,13 +77,23 @@ class DatabaseMaintenance internal constructor(
     }
 
     fun onShown() {
+        wasShown = true
         currentHide?.cancel()
     }
 
-    /** Does what is due, unless [hide] is over or something is already being done. */
-    fun run(hide: CancellationSignal) {
+    /**
+     * As [onHidden], for the end of a sync in a process that only runs in the background, which is never hidden.
+     * Null once a screen was shown, as hiding it takes care of the database then.
+     */
+    fun onSyncedUnseen(): CancellationSignal? = if (wasShown) null else onHidden()
+
+    fun run(hide: CancellationSignal) = run(hide) {}
+
+    /** Does what is due, unless [hide] is over or something is already being done, and calls [onEnd] either way. */
+    fun run(hide: CancellationSignal, onEnd: () -> Unit) {
         // Before the flag, so that the run of an earlier hide can't keep out the run of this one.
         if (hide.isCanceled || !isRunning.compareAndSet(false, true)) {
+            onEnd()
             return
         }
         scope.launch {
@@ -90,6 +101,7 @@ class DatabaseMaintenance internal constructor(
                 runDueParts(hide)
             } finally {
                 isRunning.set(false)
+                onEnd()
             }
         }
     }
@@ -151,7 +163,7 @@ class DatabaseMaintenance internal constructor(
         }
     }
 
-    // Every start reindexes every note, which adds to the text index until SQLite merges it much later. More than one
+    // A reindex of every note adds to the text index until SQLite merges it much later. More than one
     // segment at this level means hundreds of texts were written again since it was last tidied.
     private fun isTextIndexPiledUp(database: SQLiteDatabase): Boolean = !isTextIndexTidied &&
         database.rawQuery("SELECT count(*) FROM $FULL_TEXT_TABLE_SEGMENTS WHERE level >= 2", null).use {
@@ -163,8 +175,14 @@ class DatabaseMaintenance internal constructor(
     private fun tidyTextIndex(database: SQLiteDatabase, hide: CancellationSignal) {
         val optimize = "INSERT INTO $FULL_TEXT_TABLE($FULL_TEXT_TABLE) VALUES('optimize')"
         database.rawQuery(optimize, null, hide).use { it.moveToFirst() }
-        isTextIndexTidied = true
+        // Not while the reindex of this start goes on: what it still writes piles up again.
+        isTextIndexTidied = !database.isReindexing()
     }
+
+    private fun SQLiteDatabase.isReindexing() = rawQuery(
+        "SELECT 1 FROM ${PersistentStore.REINDEX_QUEUE_TABLE} WHERE bucket = ? LIMIT 1",
+        arrayOf(Note.BUCKET_NAME),
+    ).use { it.moveToFirst() }
 
     internal companion object {
         // For the process, as the system creates the backup agent itself.

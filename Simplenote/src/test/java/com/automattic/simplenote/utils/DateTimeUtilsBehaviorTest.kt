@@ -145,6 +145,83 @@ class DateTimeUtilsBehaviorTest {
     }
 
     @Test
+    fun getDateTextStringCachesFormatterAndInvalidatesOnLocaleTimeZoneOrClockChange() {
+        val originalLocale = Locale.getDefault()
+        val originalTimeZone = TimeZone.getDefault()
+        val originalTimeFormat = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        try {
+            Locale.setDefault(Locale.US)
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+            val calendar = fixedUtcCalendar()
+
+            val usUtc24Format1 = DateTimeUtils.getDateTextFormat(context)
+            val usUtc24Format2 = DateTimeUtils.getDateTextFormat(context)
+            assertSame(usUtc24Format1, usUtc24Format2)
+            assertTrue(DateTimeUtils.getDateTextString(context, calendar).contains("15:04"))
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+            val usUtc12Format = DateTimeUtils.getDateTextFormat(context)
+            assertNotSame(usUtc24Format1, usUtc12Format)
+            assertSame(usUtc12Format, DateTimeUtils.getDateTextFormat(context))
+            assertTrue(DateTimeUtils.getDateTextString(context, calendar).contains("3:04"))
+
+            Locale.setDefault(Locale.UK)
+            val ukUtc12Format = DateTimeUtils.getDateTextFormat(context)
+            assertNotSame(usUtc12Format, ukUtc12Format)
+            assertSame(ukUtc12Format, DateTimeUtils.getDateTextFormat(context))
+
+            // 2020-01-02 15:04 UTC is 2020-01-03 05:04 in Pacific/Kiritimati (UTC+14).
+            TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"))
+            val ukPlus14Format = DateTimeUtils.getDateTextFormat(context)
+            assertNotSame(ukUtc12Format, ukPlus14Format)
+            assertSame(ukPlus14Format, DateTimeUtils.getDateTextFormat(context))
+            assertTrue(DateTimeUtils.getDateTextString(context, calendar).contains("5:04"))
+        } finally {
+            Locale.setDefault(originalLocale)
+            TimeZone.setDefault(originalTimeZone)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTimeFormat)
+        }
+    }
+
+    @Test
+    fun getDateTextStringDoesNotRebuildPatternForEveryDate() {
+        val calendar = fixedUtcCalendar()
+        DateTimeUtils.getDateTextString(context, calendar)
+
+        Mockito.mockStatic(DateFormat::class.java, Mockito.CALLS_REAL_METHODS).use { dateFormat ->
+            repeat(100) { DateTimeUtils.getDateTextString(context, calendar) }
+
+            dateFormat.verify(
+                { DateFormat.getBestDateTimePattern(Mockito.any(), Mockito.anyString()) },
+                Mockito.never(),
+            )
+        }
+    }
+
+    @Test
+    fun getDateTextStringIsRightWhenTwoThreadsFormatAtOnce() {
+        val dates = listOf(fixedUtcCalendar(), fixedUtcCalendar().apply { add(Calendar.DAY_OF_YEAR, 500) })
+        val expected = dates.map { DateTimeUtils.getDateTextString(context, it) }
+        val start = CyclicBarrier(dates.size)
+        val executor = Executors.newFixedThreadPool(dates.size)
+        try {
+            val wrong = executor.invokeAll(
+                dates.indices.map { index ->
+                    Callable {
+                        start.await()
+                        (1..5_000).count { DateTimeUtils.getDateTextString(context, dates[index]) != expected[index] }
+                    }
+                }
+            ).sumOf { it.get() }
+
+            assertEquals(0, wrong)
+        } finally {
+            executor.shutdown()
+        }
+    }
+
+    @Test
     fun getDateCalendarThrowsParseExceptionForMalformedTimestamp() {
         assertThrows(ParseException::class.java) {
             DateTimeUtils.getDateCalendar("not-a-timestamp")

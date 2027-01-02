@@ -43,7 +43,6 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -520,6 +519,31 @@ class NotesActivityShareIntakeTest {
     }
 
     @Test
+    fun aShareThatArrivesWhileARejectedLoginIsCheckedIsNotLoggedOut() {
+        rejectLogin(ACCOUNT_A)
+        val check = CompletableDeferred<Unit>()
+        repository.checkGate = check
+        val controller = launchController()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        controller.newIntent(shareIntent("Late"))
+        idle()
+
+        // The check read the notes before the share arrived.
+        check.complete(Unit)
+        idle()
+
+        assertTrue(showingDialogs().isEmpty())
+        assertTrue(startedForResult(controller.get()).isEmpty())
+
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(listOf("Late"), repository.created)
+        assertEquals(1, showingDialogs().size)
+    }
+
+    @Test
     fun aWaitingShareOfALoginRejectedSinceIsSavedBeforeTheWarning() {
         pendingShareStore.add("Waited for A")
         rejectLogin(ACCOUNT_A)
@@ -932,8 +956,20 @@ class NotesActivityShareIntakeTest {
         val notes = mutableMapOf<String, Note>()
         var failsToCreate = false
         var gate: CompletableDeferred<Unit>? = null
+        var checkGate: CompletableDeferred<Unit>? = null
+        private var creating = 0
 
-        override suspend fun createNote(content: String, key: String?): Note {
+        // As SimperiumNotesRepository counts its writes.
+        override fun hasUnfinishedWrites(): Boolean = creating > 0
+
+        override suspend fun createNote(content: String, key: String?): Note = try {
+            creating++
+            create(content, key)
+        } finally {
+            creating--
+        }
+
+        private suspend fun create(content: String, key: String?): Note {
             gate?.await()
             if (failsToCreate) {
                 throw IllegalStateException("create failed")
@@ -951,7 +987,11 @@ class NotesActivityShareIntakeTest {
 
         override suspend fun getStoredNote(key: String): Note? = notes[key]
 
-        override suspend fun hasUnsyncedNotes(): Boolean = notes.isNotEmpty()
+        override suspend fun hasUnsyncedNotes(): Boolean {
+            val hasNotes = notes.isNotEmpty()
+            checkGate?.await()
+            return hasNotes
+        }
 
         /** What a logout does to the bucket. */
         fun loseNotes() = notes.clear()

@@ -31,6 +31,7 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -43,8 +44,22 @@ class HoldableDispatcher : CoroutineDispatcher() {
 
     val heldCount get() = held.size
 
+    private val runningHeld = ThreadLocal<Boolean>()
+
+    /** Whether the calling thread is running something that was held here. */
+    val isRunningHeld get() = runningHeld.get() == true
+
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        if (isHolding) held.add(block) else Dispatchers.IO.dispatch(context, block)
+        if (isHolding) held.add(marked(block)) else Dispatchers.IO.dispatch(context, block)
+    }
+
+    private fun marked(block: Runnable) = Runnable {
+        runningHeld.set(true)
+        try {
+            block.run()
+        } finally {
+            runningHeld.remove()
+        }
     }
 
     /** Runs what is held here, on the calling thread. */
@@ -81,10 +96,17 @@ class SyncedEditor {
     val screen: AppCompatActivity get() = controller.get()
     val activity: NoteEditorActivity get() = screen as NoteEditorActivity
 
-    fun open(content: String, tags: List<String> = emptyList(), isTrashed: Boolean = false) {
-        download(content, tags, isTrashed)
+    fun open(
+        content: String,
+        tags: List<String> = emptyList(),
+        isTrashed: Boolean = false,
+        others: List<Pair<String, String>> = emptyList(),
+        extras: Intent.() -> Unit = {},
+    ) {
+        download(content, tags, isTrashed, others)
 
         val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+            .apply(extras)
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         waitUntilShown()
     }
@@ -113,7 +135,8 @@ class SyncedEditor {
 
     private fun waitUntilShown() {
         waitUntil("the editor shows the note") {
-            editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
+            (editor().text.isNotEmpty() || editor().heldText != null) &&
+                !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
         }
         waitUntilSynced()
     }
@@ -235,6 +258,15 @@ class SyncedEditor {
             server.change(account, "note", KEY, data)
         }
         server.socket.receive("note", "c:" + JSONArray(made))
+    }
+
+    /** As the server can around a reconnect: the change that [edit] makes on another device arrives twice. */
+    fun changeElsewhereAndSendItTwice(edit: (String) -> String) = server.onThread {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        data.put("content", edit(data.getString("content")))
+        val change = server.change(account, "note", KEY, data)
+        server.socket.receive("note", "c:" + JSONArray(listOf(change, change)))
     }
 
     /**
@@ -360,15 +392,15 @@ class SyncedEditor {
 
     private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
-    /** Runs [action] once, right after the app next reads the note from its database. */
+    /** Runs [action] once, right after something [changesToEditor] held next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {
         val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
         var isArmed = true
         val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
         val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
             val result = method.invoke(store, *args.orEmpty())
-            // The action is for the app's read. On one of Simperium's threads it would end that thread.
-            if (isArmed && method.name == "get" && !Thread.currentThread().name.startsWith("simperium.")) {
+            // Simperium and the editor also read the note by themselves, on other threads and at other times.
+            if (isArmed && method.name == "get" && changesToEditor.isRunningHeld) {
                 isArmed = false
                 action()
             }
@@ -388,6 +420,28 @@ class SyncedEditor {
         }
         ReflectionHelpers.setField(notes, "mStorage", held)
         return { released.countDown() }
+    }
+
+    /** Keeps the bucket from deleting rows, until the returned function runs. */
+    fun holdRowDeletes(): () -> Unit {
+        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
+        val released = CountDownLatch(1)
+        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
+        val held = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
+            if (method.name == "delete") released.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+            method.invoke(store, *args.orEmpty())
+        }
+        ReflectionHelpers.setField(notes, "mStorage", held)
+        return { released.countDown() }
+    }
+
+    /** For what must be seen before the main looper runs what was posted to it. */
+    fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting until $what" }
+            Thread.sleep(10)
+        }
     }
 
     fun idle() = shadowOf(Looper.getMainLooper()).idle()

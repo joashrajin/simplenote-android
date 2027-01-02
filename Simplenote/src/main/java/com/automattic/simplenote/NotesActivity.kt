@@ -77,6 +77,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.models.savesToSync
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SyncConnectionState
@@ -86,6 +87,7 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
+import com.automattic.simplenote.utils.AccessibilityUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.AuthUtils
@@ -184,6 +186,7 @@ class NotesActivity :
 
     // Menu drawer
     private var mDrawerLayout: DrawerLayout? = null
+    private var mNavigationView: NavigationView? = null
     private var mNavigationMenu: Menu? = null
     private var mDrawerToggle: ActionBarDrawerToggle? = null
     private var mTagsAdapter: TagsAdapter? = null
@@ -217,7 +220,6 @@ class NotesActivity :
     private var mIsRejectedLoginPostponed = false
     private var mIsExportingUnsyncedNotes = false
     private var mIsCheckingUnsyncedNotes = false
-    private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
     private var mAlreadyLoggedInDialog: AlertDialog? = null
     private var mLoginLinkWarning: AlertDialog? = null
@@ -689,7 +691,7 @@ class NotesActivity :
 
     private fun showUnsyncedNotesDialog() {
         mAlreadyLoggedInDialog?.dismiss()
-        mLoginLinkWarning = MaterialAlertDialogBuilder(this)
+        mLoginLinkWarning = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
@@ -716,51 +718,32 @@ class NotesActivity :
         // The two-pane editor saves its text first, so that the check sees it.
         val paneSavesBeforeCheck = saveEditorPane()
         // A note saved during the check, e.g. a tag or a pin, can land in a row the check has already read.
-        val noteSaves = NoteSaves().also { mNoteSavesDuringCheck = it }
-        mNotesBucket.addOnSaveObjectListener(noteSaves)
+        val savesBeforeCheck = mNotesBucket.savesToSync
 
         mIsCheckingUnsyncedNotes = true
         PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
             mIsCheckingUnsyncedNotes = false
             // Another screen came on top during the check: onResume asks again.
             if (!mIsResumed || !isLoginRejected()) {
-                stopWatchingNoteSaves()
                 return@hasUnsyncedNotes
             }
             // A share that couldn't be saved as a note would be lost too.
             val hasUnsavedShares = mSimperium.user.hasStoredLogin() && pendingShareStore.all().isNotEmpty()
             if (hasUnsyncedNotes || hasUnsavedShares) {
-                stopWatchingNoteSaves()
                 showRejectedLoginWarning()
                 return@hasUnsyncedNotes
             }
 
             val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
-            stopWatchingNoteSaves()
-            // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
-            // from the server while the login is rejected, so checking again ends.
-            if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
+            // A write under way is asked for before the saves are counted: once it is over, its save has been. Saves
+            // are counted as they are made, however late the bucket stores them. No changes arrive from the server
+            // while the login is rejected, so checking again ends.
+            if (isPaneSaved || notesRepository.hasUnfinishedWrites() || mNotesBucket.savesToSync != savesBeforeCheck ||
+                mNotesBucket.hasUnstoredChanges()
+            ) {
                 onLoginRejected()
             } else {
                 logOutAfterRejectedLogin()
-            }
-        }
-    }
-
-    private fun stopWatchingNoteSaves() {
-        mNoteSavesDuringCheck?.let { mNotesBucket.removeOnSaveObjectListener(it) }
-        mNoteSavesDuringCheck = null
-    }
-
-    /** Whether the bucket stored a note save with changes to sync since it started listening. */
-    private class NoteSaves : Bucket.OnSaveObjectListener<Note> {
-        @Volatile
-        var isSaved = false
-            private set
-
-        override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) {
-            if (note != null && !note.isSaveWithNothingToSync) {
-                isSaved = true
             }
         }
     }
@@ -773,7 +756,7 @@ class NotesActivity :
     }
 
     private fun showRejectedLoginWarning() {
-        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this)
+        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAfterRejectedLogin() }
@@ -908,7 +891,6 @@ class NotesActivity :
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
         mLoginLinkWarning?.dismiss()
-        stopWatchingNoteSaves()
         super.onDestroy()
     }
 
@@ -1000,7 +982,8 @@ class NotesActivity :
         val textSelector = getTextSelector()
         mDrawerLayout = findViewById(R.id.drawer_layout)
         val navigationView = findViewById<NavigationView>(R.id.navigation_view)
-        navigationView.layoutParams.width = ThemeUtils.getOptimalDrawerWidth(this)
+        mNavigationView = navigationView
+        updateNavigationDrawerWidth()
         navigationView.setItemIconTintList(iconSelector)
         navigationView.setItemTextColor(textSelector)
         navigationView.setNavigationItemSelectedListener { item ->
@@ -1066,6 +1049,12 @@ class NotesActivity :
         }
 
         mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
+    }
+
+    private fun updateNavigationDrawerWidth() {
+        val navigationView = mNavigationView ?: return
+        navigationView.layoutParams.width = ThemeUtils.getOptimalDrawerWidth(this)
+        navigationView.requestLayout()
     }
 
     // The New Note button, and the room the list leaves for it. Trash has neither, and nor does a search.
@@ -1476,8 +1465,11 @@ class NotesActivity :
 
             val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
                 .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+            tagsHeader.actionView!!.findViewById<View>(R.id.edit).apply {
+                AccessibilityUtils.setButtonRole(this)
+                setOnClickListener {
+                    startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+                }
             }
 
             if (mTagsAdapter!!.getCountCustom() > 0) {
@@ -1617,9 +1609,13 @@ class NotesActivity :
     private fun applyPaneLayoutParams(fragment: Fragment, view: View, isTwoPane: Boolean) {
         val params = when {
             isTwoPane && fragment is NoteListFragment ->
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, LIST_PANE_WEIGHT)
+                LinearLayout.LayoutParams(
+                    DisplayUtils.getTwoPaneListWidthPx(this),
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0f
+                )
             isTwoPane && fragment is NoteEditorFragment ->
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, EDITOR_PANE_WEIGHT)
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             fragment is NoteListFragment ->
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1893,7 +1889,7 @@ class NotesActivity :
 
             return true
         } else if (itemId == R.id.menu_empty_trash) {
-            val alert = MaterialAlertDialogBuilder(this)
+            val alert = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
 
             alert.setTitle(R.string.empty_trash)
             alert.setMessage(R.string.confirm_empty_trash)
@@ -2081,6 +2077,12 @@ class NotesActivity :
             return
         }
 
+        // Before the write: a list refresh that came first would move the pane as for a trash on another device, and
+        // this move would then start from the note that it chose.
+        if (DisplayUtils.isTwoPane(this)) {
+            mNoteListFragment?.updateSelectionAfterTrashAction(listOf(key))
+        }
+
         mNotesActivityStreams!!.trashNote(key, markTrashed) { refreshed ->
             // The legacy code mutated the caller's instance, which the current note aliased;
             // the repository writes a fresh one, so the reference is renewed here before the
@@ -2109,9 +2111,6 @@ class NotesActivity :
 
             val fragment = mNoteListFragment
             if (fragment != null) {
-                if (DisplayUtils.isTwoPane(this)) {
-                    fragment.updateSelectionAfterTrashAction(listOf(key))
-                }
                 fragment.getPrefs()
                 fragment.refreshList()
             }
@@ -2422,6 +2421,7 @@ class NotesActivity :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         mDrawerToggle!!.onConfigurationChanged(newConfig)
+        updateNavigationDrawerWidth()
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
@@ -2824,8 +2824,6 @@ class NotesActivity :
 
     companion object {
         private const val SYNC_COUNT_INTERVAL_MILLIS = 3_000L
-        private const val LIST_PANE_WEIGHT = 3f
-        private const val EDITOR_PANE_WEIGHT = 7f
         const val TAG_NOTE_LIST = "noteList"
         const val TAG_NOTE_EDITOR = "noteEditor"
 

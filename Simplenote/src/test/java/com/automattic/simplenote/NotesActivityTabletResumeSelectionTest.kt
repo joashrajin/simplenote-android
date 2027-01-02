@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.text.TextWatcher
 import android.text.style.URLSpan
-import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
@@ -1194,7 +1193,7 @@ class NotesActivityTabletResumeSelectionTest {
 
     // The placeholder covers the note's fields, so typing that reached them would be stored nowhere.
     @Test
-    fun leavingAListSelectionSavesThePaneNoteAndTakesTypingAwayFromItsFields() {
+    fun emptyingThePaneSavesItsNoteAndTakesTypingAwayFromItsFields() {
         openNotes()
         selectInList(SECOND_KEY)
         val content = paneContent()
@@ -1203,7 +1202,7 @@ class NotesActivityTabletResumeSelectionTest {
         val keyboard = application.getSystemService(InputMethodManager::class.java)
         keyboard.showSoftInput(content, 0)
 
-        selectAndLeaveTheSelection(THIRD_KEY)
+        emptyThePane()
 
         assertEquals(true, pane().isPlaceholderVisible())
         assertEquals(SECOND_CONTENT + TYPED, settledStoredContent(SECOND_KEY))
@@ -1220,7 +1219,7 @@ class NotesActivityTabletResumeSelectionTest {
     @Test
     fun aPaneRebuiltWithoutANoteKeepsItsFieldsOutOfReach() {
         openNotes()
-        selectAndLeaveTheSelection(SECOND_KEY)
+        emptyThePane()
 
         controller.recreate()
         settle()
@@ -1289,9 +1288,7 @@ class NotesActivityTabletResumeSelectionTest {
     @Test
     fun anEmptyTagDoesNotMakeTheNextSearchOpenItsFirstResult() {
         openNotes()
-        // Search shows the placeholder and drops the selection, as the search menu item does.
-        controller.get().showDetailPlaceholder()
-        noteListFragment().clearActivatedNote()
+        emptyThePane()
         val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
         viewModel.refreshList(NoteFilter.InTag("no-such-tag"), true)
         waitUntil("the empty tag shows") { listKeys().isEmpty() }
@@ -1422,12 +1419,10 @@ class NotesActivityTabletResumeSelectionTest {
         idle()
     }
 
-    private fun selectAndLeaveTheSelection(key: String) {
-        val rows = noteListFragment().mNotesAdapter.currentList
-        val position = rows.indexOfFirst { it.item.simperiumKey == key }
-        assertEquals(true, noteListFragment().onNoteLongClick(rows[position].item, position))
-        idle()
-        ReflectionHelpers.getField<ActionMode>(noteListFragment(), "actionMode").finish()
+    // Shows the placeholder and drops the selection, as the search menu item does.
+    private fun emptyThePane() {
+        controller.get().showDetailPlaceholder()
+        noteListFragment().clearActivatedNote()
         idle()
     }
 

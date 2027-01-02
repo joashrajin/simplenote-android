@@ -311,6 +311,28 @@ class NoteEditorFragmentMenuTest {
     }
 
     @Test
+    fun `coming back shows a change made meanwhile to a note with no synced copy at all`() {
+        repository.notes["note1"] = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
+        val (activity, containerId) = setupHost()
+        addFragment(activity, containerId, "note1")
+        controller!!.pause()
+        idle()
+        repository.notes["note1"] = Note("note1").apply {
+            content = "changed elsewhere"
+            tags = emptyList()
+        }
+
+        controller!!.resume()
+        idle()
+
+        val editText = activity.findViewById<SimplenoteEditText>(R.id.note_content)
+        assertEquals("changed elsewhere", editText.plainTextContent)
+    }
+
+    @Test
     fun `menu stays while the activity is paused`() {
         repository.notes["note1"] = Note("note1").apply {
             content = "hello"
@@ -464,7 +486,11 @@ class NoteEditorFragmentMenuTest {
         override suspend fun permanentlyDelete(key: String) {}
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
-        override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult =
+        override suspend fun interlinkSuggestions(
+            titleFilter: String,
+            sort: SortOrder,
+            excludeNoteKey: String?,
+        ): NoteQueryResult =
             NoteQueryResult.InvalidQuery
         override fun noteChanges(): Flow<NoteChange> = changes
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult = error("unused")

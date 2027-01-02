@@ -29,7 +29,11 @@ class SearchQueryBuilderTest {
         rawSearch: String? = null,
         sort: SortOrder = SortOrder.MODIFIED_DESC,
         pinnedFirst: Boolean = true,
-    ): Query<Note> = builder.build(bucket, NoteSearchRequest(filter, rawSearch, sort, pinnedFirst))
+        projection: NoteSearchProjection = NoteSearchProjection.FULL,
+    ): Query<Note> = builder.build(
+        bucket,
+        NoteSearchRequest(filter, rawSearch, sort, pinnedFirst, projection = projection),
+    )
 
     private fun conditionsOf(query: Query<Note>): List<String> = query.conditions.map { condition ->
         "${condition.key} ${condition.comparisonType.name} ${condition.subject}"
@@ -392,5 +396,31 @@ class SearchQueryBuilderTest {
         assertEquals(-1, unbounded.limit)
         assertEquals(-1, zeroLimit.limit)
         assertEquals(-1, negativeLimit.limit)
+    }
+
+    @Test
+    fun titleAndPreviewProjectionOmitsUnusedMetadataColumns() {
+        val query = build(projection = NoteSearchProjection.TITLE_AND_PREVIEW)
+
+        assertEquals(listOf("deleted NOT_EQUAL_TO true"), conditionsOf(query))
+        assertEquals(listOf("title", "contentPreview"), includesOf(query))
+        assertEquals(listOf("pinned DESCENDING", "modified DESCENDING"), sortersOf(query))
+    }
+
+    @Test
+    fun titleAndPreviewProjectionSearchOmitsOffsetsSnippetsAndUnusedMetadata() {
+        val query = build(
+            rawSearch = "tag:work hello world",
+            sort = SortOrder.CREATED_DESC,
+            pinnedFirst = true,
+            projection = NoteSearchProjection.TITLE_AND_PREVIEW,
+        )
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "tags LIKE work", "null MATCH hello* world*"),
+            conditionsOf(query),
+        )
+        assertEquals(listOf("title", "contentPreview"), includesOf(query))
+        assertEquals(listOf("pinned DESCENDING", "created DESCENDING"), sortersOf(query))
     }
 }

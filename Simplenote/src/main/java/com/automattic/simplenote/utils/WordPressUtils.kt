@@ -64,47 +64,44 @@ object WordPressUtils {
         content: String,
         status: String,
         callback: Callback,
-    ): Call? {
-        val wpToken = getWPToken(context)
-        if (TextUtils.isEmpty(wpToken)) {
-            val failedCall = OkHttpClient().newCall(Request.Builder().url(WP_API_URL).build())
-            callback.onFailure(failedCall, MissingWordPressTokenException())
-            return null
-        }
-
-        val client = OkHttpClient().newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+    ): Call? = enqueueAuthenticatedRequest(context, callback) {
         val requestBody = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("title", title)
             .addFormDataPart("content", content)
             .addFormDataPart("status", status)
             .build()
-        val request = Request.Builder()
-            .url(WP_API_URL + String.format(Locale.ENGLISH, "sites/%s/posts/new", url))
-            .header("Authorization", String.format(Locale.ENGLISH, "BEARER %s", wpToken))
+        url(WP_API_URL + String.format(Locale.ENGLISH, "sites/%s/posts/new", url))
             .post(requestBody)
-            .build()
-
-        val call = client.newCall(request)
-        call.enqueue(callback)
-        return call
     }
 
     // Returns a list of sites that a user has on WordPress.com
     @JvmStatic
-    fun getSites(context: Context?, callback: Callback): Call? {
+    fun getSites(context: Context?, callback: Callback): Call? = enqueueAuthenticatedRequest(
+        context = context,
+        callback = callback,
+        failureUrl = WP_API_URL + "me/sites",
+    ) {
+        url(WP_API_URL + "me/sites").get()
+    }
+
+    private fun enqueueAuthenticatedRequest(
+        context: Context?,
+        callback: Callback,
+        failureUrl: String = WP_API_URL,
+        configureRequest: Request.Builder.() -> Request.Builder,
+    ): Call? {
         val wpToken = getWPToken(context)
         if (TextUtils.isEmpty(wpToken)) {
-            val failedCall = OkHttpClient().newCall(Request.Builder().url(WP_API_URL + "me/sites").build())
+            val failedCall = OkHttpClient().newCall(Request.Builder().url(failureUrl).build())
             callback.onFailure(failedCall, MissingWordPressTokenException())
             return null
         }
 
         val client = OkHttpClient().newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
         val request = Request.Builder()
-            .url(WP_API_URL + "me/sites")
             .header("Authorization", String.format(Locale.ENGLISH, "BEARER %s", wpToken))
-            .get()
+            .configureRequest()
             .build()
 
         val call = client.newCall(request)

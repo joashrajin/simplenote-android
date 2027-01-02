@@ -59,7 +59,6 @@
     <string name="edit">Edit</string>
     <string name="pin">Pin</string>
     <string name="pinned">Pinned</string>
-    <string name="toggle_pin">Toggle Pin to Top</string>
     <string name="pin_to_top">Pin to Top</string>
     <string name="unpin_from_top">Unpin from Top</string>
     <string name="created">Created</string>
@@ -81,7 +80,6 @@
     <string name="open_note_error">Note could not be found</string>
     <string name="previous">Previous</string>
     <string name="next">Next</string>
-    <string name="of">of</string>
     <string name="references">Referenced In</string>
     <string name="references_one">%1$d Reference, Last modified %2$s</string>
     <string name="references_other">%1$d References, Last modified %2$s</string>
@@ -108,7 +106,6 @@
     <string name="export_file">simplenote.json</string>
     <string name="import_error_file">Couldn\'t read the selected file. Check file access and try again.</string>
     <string name="import_error_parse">Couldn\'t read notes from this file. Make sure it\'s a valid Simplenote export and try again.</string>
-    <string name="import_message_success">Data loaded</string>
     <plurals name="import_message_success_count">
         <item quantity="one">Imported %1$d note</item>
         <item quantity="other">Imported %1$d notes</item>
@@ -185,6 +182,12 @@
     <string name="link">Link</string>
     <string name="link_copied">Link copied.</string>
     <string name="link_copied_failure">Link could not be copied.</string>
+
+    <string name="long_line_note_title">This note has a very long line</string>
+    <string name="long_line_note_message">It can’t be edited here, so only its start is shown. The note is unchanged. Copy or share it to get all of it.</string>
+    <string name="note_copied">Note copied.</string>
+    <string name="note_copy_too_large">This note is too large to copy. Share it instead.</string>
+    <string name="note_share_failed">The note could not be shared.</string>
     <string name="copy">Copy</string>
 
     <!-- account setup -->
@@ -381,7 +384,6 @@
     <string name="remove_collaborator">Remove Collaborator</string>
     <string name="collaborators">Collaborators</string>
     <string name="remove">Remove</string>
-    <string name="remove_collaborator_message">Are you sure you want to remove this collaborator?</string>
     <string name="remove_collaborator_message_with_email">Are you sure you want to remove %1$s as a collaborator?</string>
     <string name="email_address">Email Address</string>
     <string name="accept">Accept</string>
@@ -571,4 +573,9 @@
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
+
+    <string name="note_row_state_open">Open</string>
+    <string name="note_row_accessibility_join">%1$s, %2$s</string>
+    <string name="checklist_item_checked">Checked</string>
+    <string name="checklist_item_unchecked">Unchecked</string>
 </resources>

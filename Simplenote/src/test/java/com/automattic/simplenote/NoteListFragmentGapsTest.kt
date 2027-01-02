@@ -279,10 +279,11 @@ class NoteListFragmentGapsTest {
     @Test
     fun typingShowsMatchingTagChipsWhileKeepingNoteListVisible() {
         val (_, fragment) = launch()
-        deliver(fragment, listOf(first))
 
         fragment.searchNotes("re", isSubmit = false)
+        shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
         idle()
+        deliver(fragment, listOf(first))
 
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
         assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(android.R.id.list).visibility)
@@ -295,6 +296,7 @@ class NoteListFragmentGapsTest {
     fun clearingTheSearchHidesTheFilterChipStrip() {
         val (_, fragment) = launch()
         fragment.searchNotes("re", isSubmit = false)
+        shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
         idle()
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
 

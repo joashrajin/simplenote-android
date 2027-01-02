@@ -58,7 +58,7 @@ object NoteUtils {
 
     @JvmStatic
     fun showDialogDeletePermanently(activity: Activity, note: Note?) {
-        MaterialAlertDialogBuilder(activity)
+        MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_dialog_title)
             .setMessage(R.string.delete_dialog_message)
             .setNegativeButton(R.string.cancel, null)

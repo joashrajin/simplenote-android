@@ -504,6 +504,8 @@ class NoteWriteQueueCarryTest {
 
         override fun pauseSync(isPaused: Boolean) = Unit
 
+        override fun forgetReplaced(bucket: Bucket<Note>) = Unit
+
         var lastStored: Note? = null
 
         override fun store(bucket: Bucket<Note>, note: Note) {

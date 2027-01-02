@@ -31,6 +31,7 @@ import com.simperium.client.RemoteChange
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
+import com.simperium.util.JSONDiff
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -147,6 +148,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
     private class Task(val login: Int, val isInPool: Boolean, var isFromServer: Boolean) {
         var isDownload = false
+
+        // It stores a note of a download of all of them.
+        var isOfDownload = false
 
         // What [rowStores] was when the task was handed over.
         var rowStoresBefore = 0L
@@ -279,6 +283,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private var database: SQLiteDatabase? = null
 
     private var unwrittenRows: UnwrittenRows? = null
+    @Volatile
+    private var downloaded: DownloadedNotes? = null
+
+    // Set while the socket's thread hands Simperium an entity that no answer to a change of ours asked for.
+    private val isHandingOverDownload = ThreadLocal<Boolean>()
+
+    // The synced copy that a download has yet to store, until the task writes the row.
+    private val downloadedGhost = ThreadLocal<Ghost>()
     private var onWriteDropped: () -> Unit = {}
 
     // The buckets that couldn't store something the server sent, until their channel starts again.
@@ -399,6 +411,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
     private fun endDownload(task: Task) {
         val thread = task.finishedDownloadOf ?: return
+        // Not on the report of INDEX, which comes before the channel says that it has them all.
+        ((channels[thread] as? Channel)?.bucket?.schema as? Note.Schema)?.writeQueue?.forgetReplacedOnceStored()
         val download = downloads[thread]?.takeIf { it.login == login } ?: return
         val channel = channels[thread] as? Channel ?: return
 
@@ -523,6 +537,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             ownChanges.clear()
             synchronized(rejected) { rejected.clear() }
             unwrittenRows?.clear()
+            downloaded?.clear()
             deletedByServer.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
@@ -619,6 +634,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         onWriteDropped: () -> Unit = {},
     ): ClientFactory {
         this.database = database
+        downloaded = null
         unwrittenRows = database?.let(::UnwrittenRows)
         this.onWriteDropped = onWriteDropped
 
@@ -825,9 +841,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         task.rowStoresBefore = rowStores
         val isAtOnce = isStoringAtOnce.get() == true
         val pool = if (isSavingInOrder.get() == true) inOrder else executor
+        task.isOfDownload = isHandingOverDownload.get() == true && database != null
         val run = Runnable {
             // What an earlier task on this thread replaced must not go back over what has been stored since.
             replacedGhost.remove()
+            downloadedGhost.remove()
             try {
                 runAs(task) { runnable.run() }
                 endDownload(task)
@@ -853,7 +871,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 throw SQLiteBlobTooBigException(exception.message).apply { initCause(exception) }
             }
 
-            override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
+            @Suppress("UNCHECKED_CAST")
+            private val noteRows = store as BucketStore<Note>
+
+            override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+                if (note is Note && isStoredAsDownloaded(note)) return storeDownloaded(noteRows, note)
+
+                var afterwards: (() -> Unit)? = null
                 writeUnlessLoggedOut({ endLocalChange(note) }) {
                     val save = { store.save(note, key, json, indexes) }
 
@@ -861,7 +885,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         // Without a task it is Simperium merging a server's change into the queue's copy of a note that
                         // has no row, which it keeps.
                         note is Note && note.isFromWriteQueue && (currentTask.get() != null || !isServerWrite()) ->
-                            saveQueued(name, note, save)
+                            afterwards = saveQueued(name, note, noteRows, save)
                         isServerWrite() ->
                             if (!storedFromServer(name) { storeRow(note.bucket, key.orEmpty(), save) }) {
                                 restoreGhost(note.bucket, key)
@@ -873,6 +897,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         }
                     }
                 }
+                // Not under the lock of a logout, as it can wait for Simperium's lock.
+                afterwards?.invoke()
+            }
 
             override fun delete(note: T) = writeUnlessLoggedOut({ endLocalChange(note) }) {
                 val delete = { store.delete(note) }
@@ -948,6 +975,88 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         return (rowStoredAt[bucketName to key] ?: 0) > before
     }
 
+    @Synchronized
+    private fun downloadedNotes(rows: BucketStore<Note>): DownloadedNotes? {
+        downloaded?.let { return it }
+        val database = database ?: return null
+        val ghosts = ghostStore ?: return null
+        val marks = unwrittenRows ?: return null
+        return DownloadedNotes(database, ghosts, rows, marks).also { downloaded = it }
+    }
+
+    // An answer to a change can also be a part of a download. Its merge, which has no synced copy to store, is then
+    // stored as at other times.
+    private fun isStoredAsDownloaded(note: Note) = currentTask.get()?.isOfDownload == true &&
+        (answering.get() == null || downloadedGhost.get()?.simperiumKey == note.simperiumKey)
+
+    // In one write for both of Simperium's: the synced copy that it stored first waits here. A row without one is
+    // Simperium's merge of what it has read, which the other task of the entity, that stores both, takes care of.
+    private fun storeDownloaded(rows: BucketStore<Note>, note: Note) {
+        val ghost = downloadedGhost.get()?.takeIf { it.simperiumKey == note.simperiumKey } ?: return
+        downloadedGhost.remove()
+
+        @Suppress("UNCHECKED_CAST")
+        val notes = note.bucket as Bucket<Note>
+        // An answer that has nothing to bring writes nothing.
+        if (isLeftOut(notes.name, note.simperiumKey)) return
+
+        var downloads: DownloadedNotes? = null
+        var stored: DownloadedNotes.Stored? = null
+
+        writeUnlessLoggedOut {
+            val isStored = storedFromServer(notes.name) {
+                downloads = downloadedNotes(rows)
+                stored = downloads?.store(notes, note, ghost) { editsHere(notes, ghost.simperiumKey) }
+            }
+            // An earlier one can't arrive again.
+            if (isStored) ownChanges[notes.name to note.simperiumKey]?.keys?.removeAll { it < ghost.version }
+        }
+
+        val result = stored ?: return
+        try {
+            reportCopy(notes, result.copy)
+            // Also behind one that was sent, which is given up once the synced copy has moved.
+            if (result.isEdited) {
+                channels[CHANGE_THREAD_PREFIX + notes.name]?.let {
+                    it.queueLocalChange(result.key)
+                    downloads?.queued(notes, result.key)
+                }
+            }
+            if (result.hadRow) notes.notifyOnNetworkChangeListeners(Bucket.ChangeType.MODIFY, result.key)
+        } catch (_: DiscardedWriteException) {
+            // Logged out since the commit. The task has to end normally, as the channel counts it.
+        }
+    }
+
+    private fun reportCopy(notes: Bucket<Note>, key: String?) {
+        if (key == null) return
+        channels[CHANGE_THREAD_PREFIX + notes.name]?.queueLocalChange(key)
+        notes.notifyOnNetworkChangeListeners(Bucket.ChangeType.INSERT, key)
+    }
+
+    private fun editsHere(notes: Bucket<Note>, key: String): DownloadedNotes.Here {
+        // Also those that Simperium took off its queue when it couldn't apply a change from the server.
+        val asked = synchronized(rejected) { rejected.filter { it.bucketName == notes.name && it.key == key } } +
+            listOfNotNull(answering.get()?.takeIf { it.isFor(notes.name, key) }?.asked)
+        val changes = localChangesOf(notes.name).filter { it.change.key == key } + asked.flatMap { it.dropped }
+        val sent = changes.filter { it.message != null || it.isRestored }.map(::whatWasSent)
+        val isWaiting = (notes.schema as? Note.Schema)?.writeQueue?.isWaiting(key) == true
+        return DownloadedNotes.Here(changes.isNotEmpty() || isWaiting, sent)
+    }
+
+    private fun whatWasSent(change: LocalChange): DownloadedNotes.Sent {
+        val patch = change.message?.let {
+            runCatching { JSONObject(it.removePrefix(CHANGE_COMMAND)).optJSONObject(JSONDiff.DIFF_VALUE_KEY) }
+        }?.getOrNull()
+        return DownloadedNotes.Sent(patch, change.sentAgainst)
+    }
+
+    // A download is over and every save is stored, so none is left that was made from what it replaced.
+    override fun forgetReplaced(bucket: Bucket<Note>) {
+        val channel = channels[CHANGE_THREAD_PREFIX + bucket.name] as? Channel
+        if (channel?.haveCompleteIndex() == true) downloaded?.clear()
+    }
+
     // Writes [record] in the commit of [write], so that it costs no flush of its own. If the two can't be written
     // together, [write] goes alone, and then [record], which only logs a failure.
     private fun inOneCommit(record: () -> Unit, write: () -> Unit) {
@@ -985,7 +1094,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         ownChanges[answer.bucketName to answer.key]?.keys?.removeAll { it < ghost.version }
     }
 
-    private fun saveQueued(bucketName: String, note: Note, save: () -> Unit) {
+    private fun saveQueued(bucketName: String, note: Note, rows: BucketStore<Note>, save: () -> Unit): (() -> Unit)? {
         currentTask.get()?.apply {
             saving = note
             // The change thread saves some notes itself. A delete that waited for one is still the app's own, and
@@ -995,14 +1104,30 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // Simperium inserts a new row with a call that only logs a failure.
         val isInsert = !hasRow(bucketName, note.simperiumKey)
 
+        val downloads = downloadedNotes(rows)
+        val isDownloading = (channels[CHANGE_THREAD_PREFIX + bucketName] as? Channel)
+            ?.let { it.isStarted && !it.haveCompleteIndex() } == true
+        var overtaken: DownloadedNotes.Overtaken? = null
+
+        @Suppress("UNCHECKED_CAST")
+        val notes = note.bucket as Bucket<Note>
+
         reportingFailure(note) {
             // Before the row, so that there is never a row without one: such a note is never sent.
             if (note.isNew) ensureGhost(note)
-            save()
+            if (downloads == null) save() else overtaken = downloads.storeSave(notes, note, isDownloading, save)
         }
 
         if (isInsert && !hasRow(bucketName, note.simperiumKey) && note.onStoreFailed()) {
             throw StoreFailedException()
+        }
+
+        // So that an open editor reads the row, which has more than it saved.
+        return overtaken?.let {
+            {
+                reportCopy(notes, it.copy)
+                notes.notifyOnNetworkChangeListeners(Bucket.ChangeType.MODIFY, note.simperiumKey)
+            }
         }
     }
 
@@ -1050,6 +1175,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             if (ghost != null) noteApplied(ghost)
             writeUnlessLoggedOut {
                 if (ghost != null && isAddOverAnEdit(bucket, ghost)) return@writeUnlessLoggedOut
+
+                if (ghost != null && ghost.version > 0 && bucket?.name == Note.BUCKET_NAME &&
+                    currentTask.get()?.isOfDownload == true
+                ) {
+                    downloadedGhost.set(ghost)
+                    return@writeUnlessLoggedOut
+                }
 
                 // Version 0 is that of a new entity, which is created here.
                 if (ghost != null && ghost.version > 0 && isServerWrite()) {
@@ -1099,11 +1231,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 answeredDeletion.remove()
             }
             if (key != null) {
+                if (bucket?.name == Note.BUCKET_NAME) downloaded?.forget(key)
                 noteDropped(key)
                 // A note made again under this key counts its versions from the start.
                 ownChanges.remove(bucket?.name.orEmpty() to key)
                 forgetRejected(bucket?.name.orEmpty(), key.orEmpty())
                 unwrittenRows?.remove(bucket?.name.orEmpty(), key.orEmpty())
+                unwrittenRows?.remove(DownloadedNotes.unsent(bucket?.name.orEmpty()), key.orEmpty())
             }
             writeUnlessLoggedOut {
                 val delete = { ghosts.deleteGhost(bucket, key) }
@@ -1132,6 +1266,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
         override fun resetBucket(bucket: Bucket<*>?) {
             unwrittenRows?.removeAll(bucket?.name.orEmpty())
+            unwrittenRows?.removeAll(DownloadedNotes.unsent(bucket?.name.orEmpty()))
             ghosts.resetBucket(bucket)
         }
 
@@ -1261,9 +1396,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (name in behind) return false
         if (wroteWithRoom(write)) return true
 
-        behind.add(name)
+        val isFirst = behind.add(name)
         closedUntil = SystemClock.elapsedRealtime() + CLOSED_FOR_ROOM_MILLIS
         connection?.close()
+        // A download writes more than it did for a note that was edited here, and starts over until there is room.
+        if (isFirst && currentTask.get()?.isOfDownload == true) onWriteDropped()
         return false
     }
 
@@ -1563,6 +1700,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // socket's thread uses it.
         private val answered = HashSet<String>()
 
+        // When each channel last got a part of a download.
+        private val downloadMessages = ConcurrentHashMap<String, Long>()
+
         @Volatile
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
@@ -1689,8 +1829,18 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         // As in a first login, nothing is sent before the end of the download. Simperium sends it five seconds later.
-        private fun isDownloading(channel: String, command: String): Boolean =
-            command.startsWith(CHANGE_COMMAND) && threads[channel]?.let { downloads[it] }?.isOver == false
+        private fun isDownloading(channel: String, command: String): Boolean {
+            if (!command.startsWith(CHANGE_COMMAND)) return false
+            val thread = threads[channel] ?: return false
+            if (downloads[thread]?.isOver == false) return true
+
+            // A download in the same login, of the notes, which are the ones merged here.
+            if (thread != CHANGE_THREAD_PREFIX + Note.BUCKET_NAME) return false
+            // Simperium can fail to finish one, so it can't hold changes for good.
+            val last = downloadMessages[channel] ?: return false
+            return (channels[thread] as? Channel)?.haveCompleteIndex() == false &&
+                SystemClock.elapsedRealtime() - last < DOWNLOAD_SILENCE_MILLIS
+        }
 
         // Simperium sends it five seconds later.
         private fun isCatchingUp(channel: String, command: String): Boolean {
@@ -1767,6 +1917,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             val download = downloads[thread]
             val command = message.substringAfter(':')
+            val isDownload = command == UNKNOWN_VERSION_COMMAND || command.startsWith(INDEX_COMMAND) ||
+                command.startsWith(ENTITY_COMMAND)
+            if (isDownload) downloadMessages[channel] = SystemClock.elapsedRealtime()
+
             if (command.startsWith(CHANGE_COMMAND)) {
                 noteMissed(thread, command)
                 noteAnswers(thread.removePrefix(CHANGE_THREAD_PREFIX), command)
@@ -1780,11 +1934,18 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
-            if (command.startsWith(ENTITY_COMMAND)) handedOver.set(answerForChange(thread, message))
+            if (command.startsWith(ENTITY_COMMAND)) {
+                handedOver.set(answerForChange(thread, message))
+                isHandingOverDownload.set(
+                    thread == CHANGE_THREAD_PREFIX + Note.BUCKET_NAME &&
+                        (channels[thread] as? Channel)?.haveCompleteIndex() == false,
+                )
+            }
             try {
                 pass(message)
             } finally {
                 handedOver.remove()
+                isHandingOverDownload.remove()
             }
 
             if (channel in answered && toldWhatWasMissed.add(channel)) {
@@ -1830,6 +1991,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val START_COMMAND = "init:"
         private const val CHANGE_COMMAND = "c:"
         private const val INDEX_COMMAND = "i:"
+        private const val UNKNOWN_VERSION_COMMAND = "cv:?"
+        private const val DOWNLOAD_SILENCE_MILLIS = 60_000L
         private const val RESEND_MILLIS = 5_000L
 
         // A minute, connected.

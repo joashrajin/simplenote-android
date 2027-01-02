@@ -55,6 +55,9 @@ interface ChangeThreadWrites {
 
     /** What the answer to a change that couldn't be applied brings, while its task stores the note of [key]. */
     fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost?
+
+    /** A download of all notes is over, and every save made so far is stored. */
+    fun forgetReplaced(bucket: Bucket<Note>)
 }
 
 /**
@@ -168,6 +171,9 @@ class NoteWriteQueue private constructor(
     /** A copy of the newest save of [key] that isn't stored yet, or null if the bucket's copy is the newest. */
     fun newest(key: String): Note? = synchronized(lock) { writes[key]?.newest }?.copy()
 
+    /** Whether a save of [key] isn't stored yet. */
+    internal fun isWaiting(key: String): Boolean = synchronized(lock) { writes[key]?.newest != null }
+
     /** Copies of the saves that aren't stored yet, the newest of each note. */
     internal fun allNewest(): List<Note> =
         synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
@@ -198,6 +204,12 @@ class NoteWriteQueue private constructor(
         }
 
         action()
+    }
+
+    /** A download of all notes is over: what it replaced is forgotten once the saves made from it are stored. */
+    internal fun forgetReplacedOnceStored() = whenAllStored {
+        // Again once a failed save is stored, and not while one is still to come.
+        if (unsavedKeys.value.isEmpty()) changeThreadWrites?.forgetReplaced(bucket)
     }
 
     /** True once for each time that saves start to fail, for the one screen that says so out loud. */
@@ -645,19 +657,8 @@ class NoteWriteQueue private constructor(
 
     /** A copy of [save] with what was done to its note since [before], on top of [after]. */
     private fun withChange(save: Note, before: Ghost, after: Ghost): Note {
-        // With defaults, as the save has them, and read back, as a stored number can have another type.
-        val from = JSONObject((bucket.schema as Note.Schema).withDefaults(before.diffableValue).toString())
-        val ours = save.diffableValue
-        val properties = JSONObject(after.diffableValue.toString())
-
-        for (name in ours.keys()) {
-            if (ours.get(name).toString() != from.opt(name)?.toString()) {
-                properties.put(name, ours.get(name))
-            }
-        }
-
-        mergeEntries(before, save, properties, after)
-        properties.put(Note.CONTENT_PROPERTY, mergedContent(save, before, save.content, after))
+        val (properties, isClash) = merged(bucket.schema as Note.Schema, save, before, after)
+        if (isClash) keepAsNewNote(save, before.version, save.content)
         return save.copyOnto(after, properties).copyForQueue()
     }
 
@@ -685,28 +686,6 @@ class NoteWriteQueue private constructor(
         val before = arrived.before ?: return false
         // A copy too long to read counts as stored, so that the text is kept apart.
         return !failed.isOlderThan(before) && nullIfTooLong { isSyncedCopy(failed.simperiumKey, before) } == true
-    }
-
-    /**
-     * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
-     * Returns whether anything was.
-     */
-    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
-        val remote = theirs?.diffableValue ?: return false
-        var isEdited = false
-
-        for (name in LIST_PROPERTIES) {
-            val ours = note.diffableValue.optJSONArray(name) ?: continue
-            val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
-            val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
-            isEdited = isEdited || ours.toString() != before.toString()
-            // A list that the server's copy lacks is not added empty, which would be sent.
-            if (remote.has(name) || entries.length() > 0) {
-                into.put(name, entries)
-            }
-        }
-
-        return isEdited
     }
 
     // Null if no change was applied to this note, or if it is being deleted here.
@@ -868,6 +847,50 @@ class NoteWriteQueue private constructor(
         // Merged entry by entry.
         private val LIST_PROPERTIES = listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)
 
+        /**
+         * [after] with what was done to the note of [save] since [before]. True if their texts clash, and then it has
+         * the text of [after].
+         */
+        internal fun merged(schema: Note.Schema, save: Note, before: Ghost, after: Ghost): Pair<JSONObject, Boolean> {
+            // With defaults, as the save has them, and read back, as a stored number can have another type.
+            val from = JSONObject(schema.withDefaults(before.diffableValue).toString())
+            val ours = save.diffableValue
+            val properties = JSONObject(after.diffableValue.toString())
+
+            for (name in ours.keys()) {
+                if (ours.get(name).toString() != from.opt(name)?.toString()) {
+                    properties.put(name, ours.get(name))
+                }
+            }
+
+            mergeEntries(before, save, properties, after)
+            val content = carryEdits(before.content, save.content, after.content)
+            properties.put(Note.CONTENT_PROPERTY, content ?: after.content)
+            return properties to (content == null)
+        }
+
+        /**
+         * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
+         * Returns whether anything was.
+         */
+        private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
+            val remote = theirs?.diffableValue ?: return false
+            var isEdited = false
+
+            for (name in LIST_PROPERTIES) {
+                val ours = note.diffableValue.optJSONArray(name) ?: continue
+                val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
+                val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
+                isEdited = isEdited || ours.toString() != before.toString()
+                // A list that the server's copy lacks is not added empty, which would be sent.
+                if (remote.has(name) || entries.length() > 0) {
+                    into.put(name, entries)
+                }
+            }
+
+            return isEdited
+        }
+
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
             val queue = NoteWriteQueue(bucket, changeThreadWrites)
@@ -892,15 +915,20 @@ internal val Ghost?.content: String
 
 /** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
 fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
-    val newNote = newObject()
+    val newNote = newNoteLike(note, content)
+    beforeSave(newNote)
+    newNote.save()
+    return newNote
+}
+
+/** A new note, not saved yet, with [content] and the tags and Markdown setting of [note]. */
+internal fun Bucket<Note>.newNoteLike(note: Note, content: String, newNote: Note = newObject()): Note {
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
     newNote.modificationDate = newNote.creationDate
     // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
     newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
     newNote.isMarkdownEnabled = note.isMarkdownEnabled
-    beforeSave(newNote)
-    newNote.save()
     return newNote
 }
 

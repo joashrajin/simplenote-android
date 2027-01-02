@@ -182,6 +182,14 @@ class FakeSimperiumServer : ConnectionProvider {
     var socketCount = 0
         private set
 
+    /** Runs on the server's thread before a page of an index of [bucket] is made. */
+    @Volatile
+    var beforeIndex: (bucket: String) -> Unit = {}
+
+    /** How many entities a page of an index has. */
+    @Volatile
+    var indexPageSize = Int.MAX_VALUE
+
     /** Keeps the answers to the client's changes until [sendHeldAnswers]. */
     @Volatile
     var holdsAnswers = false
@@ -365,7 +373,12 @@ class FakeSimperiumServer : ConnectionProvider {
                 Thread.sleep(lookupMillis)
                 answer(socket, "$channel:${start.getString("cmd")}")
             }
-            "i" -> socket.reply("$channel:i:${index(socket.account, socket.buckets.getValue(channel))}")
+            "i" -> {
+                // "1:<mark>::<limit>", where the mark is how many came in the pages before.
+                val from = content.split(":").getOrNull(1)?.toIntOrNull() ?: 0
+                beforeIndex(socket.buckets.getValue(channel))
+                socket.reply("$channel:i:${index(socket.account, socket.buckets.getValue(channel), from)}")
+            }
             "cv" -> {
                 val changes = socket.account.changesOf(socket.buckets.getValue(channel))
                 val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
@@ -432,11 +445,14 @@ class FakeSimperiumServer : ConnectionProvider {
         .put("ccids", JSONArray(listOf(change.getString("ccid"))))
         .put("error", error)
 
-    private fun index(account: Account, bucket: String): JSONObject {
-        val versions = account.entitiesOf(bucket).map { (key, entity) ->
+    private fun index(account: Account, bucket: String, from: Int): JSONObject {
+        val all = account.entitiesOf(bucket).map { (key, entity) ->
             JSONObject().put("id", key).put("v", entity.version)
         }
-        return JSONObject().put("current", account.changeVersion(bucket)).put("index", JSONArray(versions))
+        val versions = all.drop(from).take(indexPageSize)
+        val page = JSONObject().put("current", account.changeVersion(bucket)).put("index", JSONArray(versions))
+        if (from + versions.size < all.size) page.put("mark", (from + versions.size).toString())
+        return page
     }
 
     companion object {

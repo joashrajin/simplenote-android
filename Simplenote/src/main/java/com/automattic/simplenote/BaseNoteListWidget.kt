@@ -25,6 +25,7 @@ import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
+import com.automattic.simplenote.utils.WidgetUtils.EXTRA_DATA_ONLY_UPDATE
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_HEIGHT_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_WIDTH_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetButtonPendingIntent
@@ -89,11 +90,30 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
         if (extras != null && intent.hasExtra(widgetIdsExtraKey)) {
             val ids = extras.getIntArray(widgetIdsExtraKey)
             if (ids != null) {
-                this.onUpdate(context, AppWidgetManager.getInstance(context), ids)
+                if (extras.getBoolean(EXTRA_DATA_ONLY_UPDATE, false)) {
+                    onDataOnlyUpdate(context, AppWidgetManager.getInstance(context), ids)
+                } else {
+                    this.onUpdate(context, AppWidgetManager.getInstance(context), ids)
+                }
             }
         } else {
             super.onReceive(context, intent)
         }
+    }
+
+    internal open fun onDataOnlyUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        val simperium = EntryPointAccessors
+            .fromApplication(context.applicationContext, AppEntryPoint::class.java)
+            .simperium()
+        if (simperium.user.status == User.Status.NOT_AUTHORIZED) {
+            onUpdate(context, appWidgetManager, appWidgetIds)
+            return
+        }
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {

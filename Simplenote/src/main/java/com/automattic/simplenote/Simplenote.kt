@@ -83,6 +83,9 @@ class Simplenote : Application(), HeartbeatListener {
     internal lateinit var syncStatusRepository: SyncStatusRepository
 
     @Inject
+    internal lateinit var widgetRefreshCoordinator: WidgetRefreshCoordinator
+
+    @Inject
     internal lateinit var databaseMaintenance: DatabaseMaintenance
 
     override fun onCreate() {
@@ -106,6 +109,9 @@ class Simplenote : Application(), HeartbeatListener {
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
         AccountStreams.finishLogout(AccountStreams.accountRepository(this))
+        if (::widgetRefreshCoordinator.isInitialized) {
+            widgetRefreshCoordinator.start()
+        }
 
         val applicationLifecycleMonitor = ApplicationLifecycleMonitor()
         registerComponentCallbacks(applicationLifecycleMonitor)
@@ -122,6 +128,9 @@ class Simplenote : Application(), HeartbeatListener {
     // Android never calls this on a device. Robolectric calls it after each unit test, and the tracker list outlives
     // the application, so removing this application's tracker lets the test's application and activities go.
     override fun onTerminate() {
+        if (::widgetRefreshCoordinator.isInitialized) {
+            widgetRefreshCoordinator.stop()
+        }
         if (::syncStatusRepository.isInitialized) {
             (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
         }
@@ -217,7 +226,7 @@ class Simplenote : Application(), HeartbeatListener {
             if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
 
             isInBackground = true
-            val hide = databaseMaintenance.onHidden()
+            val hide = if (::databaseMaintenance.isInitialized) databaseMaintenance.onHidden() else null
 
             // Give the buckets some time to finish sync, then stop them
             Handler(Looper.getMainLooper()).postDelayed({
@@ -239,9 +248,11 @@ class Simplenote : Application(), HeartbeatListener {
             }, TEN_SECONDS_MILLIS.toLong())
 
             // As late, and after the saves made on the way out: it holds the database, which they need.
-            Handler(Looper.getMainLooper()).postDelayed({
-                mBuckets.notes.whenAllStored { databaseMaintenance.run(hide) }
-            }, TEN_SECONDS_MILLIS.toLong())
+            if (hide != null) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    mBuckets.notes.whenAllStored { databaseMaintenance.run(hide) }
+                }, TEN_SECONDS_MILLIS.toLong())
+            }
 
             val syncWorkRequest = PeriodicWorkRequest.Builder(
                 SyncWorker::class.java,
@@ -313,11 +324,16 @@ class Simplenote : Application(), HeartbeatListener {
             AppLog.add(AppLog.Type.SYNC, "Started tag bucket ($activitySimpleName)")
         }
 
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
-            databaseMaintenance.onShown()
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (::databaseMaintenance.isInitialized) {
+                databaseMaintenance.onShown()
+            }
+        }
 
         override fun onActivityStarted(activity: Activity) {
-            databaseMaintenance.onShown()
+            if (::databaseMaintenance.isInitialized) {
+                databaseMaintenance.onShown()
+            }
             currentActivity = activity
             startedActivities++
         }

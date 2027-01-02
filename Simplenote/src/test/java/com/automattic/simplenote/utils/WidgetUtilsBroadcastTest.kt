@@ -108,4 +108,50 @@ class WidgetUtilsBroadcastTest {
             assertArrayEquals(ids, intent.getIntArrayExtra(idsKey))
         }
     }
+
+    @Test
+    fun updateNoteWidgetsFiltersSingleNoteWidgetIdsByChangedKeysAndMarksDataOnlyListUpdates() {
+        val sentIntents = mutableListOf<Intent>()
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(baseContext)
+        prefs.edit()
+            .clear()
+            .putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + 41, "key-A")
+            .putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + 42, "key-B")
+            .putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + 43, "key-B")
+            .commit()
+
+        val appWidgetManager = AppWidgetManager.getInstance(baseContext)
+        shadowOf(appWidgetManager).setAllowedToBindAppWidgets(true)
+        val darkSingle = ComponentName(baseContext, NoteWidgetDark::class.java)
+        val lightSingle = ComponentName(baseContext, NoteWidgetLight::class.java)
+        val darkList = ComponentName(baseContext, NoteListWidgetDark::class.java)
+        appWidgetManager.bindAppWidgetIdIfAllowed(41, darkSingle)
+        appWidgetManager.bindAppWidgetIdIfAllowed(42, darkSingle)
+        appWidgetManager.bindAppWidgetIdIfAllowed(43, lightSingle)
+        appWidgetManager.bindAppWidgetIdIfAllowed(44, darkList)
+
+        val recordingContext = object : ContextWrapper(baseContext) {
+            override fun sendBroadcast(intent: Intent) {
+                sentIntents.add(intent)
+            }
+        }
+
+        WidgetUtils.updateNoteWidgets(
+            recordingContext,
+            changedNoteKeys = setOf("key-A"),
+            isDataOnly = true,
+        )
+
+        assertEquals(2, sentIntents.size)
+
+        val darkSingleIntent = sentIntents[0]
+        assertEquals(darkSingle, darkSingleIntent.component)
+        assertArrayEquals(intArrayOf(41), darkSingleIntent.getIntArrayExtra(NoteWidgetDark.KEY_WIDGET_IDS_DARK))
+
+        val darkListIntent = sentIntents[1]
+        assertEquals(darkList, darkListIntent.component)
+        assertArrayEquals(intArrayOf(44), darkListIntent.getIntArrayExtra(NoteListWidgetDark.KEY_LIST_WIDGET_IDS_DARK))
+        assertTrue(darkListIntent.getBooleanExtra(WidgetUtils.EXTRA_DATA_ONLY_UPDATE, false))
+    }
 }

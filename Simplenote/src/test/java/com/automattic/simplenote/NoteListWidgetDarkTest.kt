@@ -102,6 +102,28 @@ class NoteListWidgetDarkTest {
         assertEquals(app.getString(R.string.log_in_use_widget), emptyText.text.toString())
     }
 
+    @Test
+    fun onDataOnlyUpdateAuthorizedNotifiesDataChangedAndSkipsUpdateAppWidget() {
+        app.userStatus = User.Status.AUTHORIZED
+        val ids = intArrayOf(WIDGET_ID)
+
+        provider.onDataOnlyUpdate(app, appWidgetManager, ids)
+
+        verify(appWidgetManager).notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        verify(appWidgetManager, never()).updateAppWidget(any<Int>(), any())
+    }
+
+    @Test
+    fun onDataOnlyUpdateUnauthorizedFallsBackToFullUpdateAppWidget() {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+        val ids = intArrayOf(WIDGET_ID)
+
+        provider.onDataOnlyUpdate(app, appWidgetManager, ids)
+
+        verify(appWidgetManager).notifyAppWidgetViewDataChanged(WIDGET_ID, R.id.widget_list)
+        verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), any())
+    }
+
     // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
     // so the signed-in update must leave both visibilities to it.
     @Test

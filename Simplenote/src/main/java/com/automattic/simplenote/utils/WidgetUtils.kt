@@ -20,6 +20,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 object WidgetUtils {
     const val KEY_LIST_WIDGET_CLICK = "key_list_widget_click"
     const val KEY_WIDGET_CLICK = "key_widget_click"
+    const val EXTRA_DATA_ONLY_UPDATE = "extra_data_only_update"
     const val MINIMUM_HEIGHT_FOR_BUTTON = 150
     const val MINIMUM_WIDTH_FOR_BUTTON = 300
     private const val MAXIMUM_WIDTH_FOR_NOTE_TITLE_ONLY = 200
@@ -129,38 +130,81 @@ object WidgetUtils {
 
     @JvmStatic
     fun updateNoteWidgets(context: Context) {
+        updateNoteWidgets(context, changedNoteKeys = null, isDataOnly = false)
+    }
+
+    @JvmStatic
+    fun updateNoteWidgets(
+        context: Context,
+        changedNoteKeys: Set<String>?,
+        isDataOnly: Boolean = false
+    ) {
         val appWidgetManager = AppWidgetManager.getInstance(context)
-        updateWidgetProvider(
+        updateSingleNoteWidgetProvider(
             context,
             appWidgetManager,
             NoteWidgetDark::class.java,
-            NoteWidgetDark.KEY_WIDGET_IDS_DARK
+            NoteWidgetDark.KEY_WIDGET_IDS_DARK,
+            changedNoteKeys
         )
-        updateWidgetProvider(
+        updateSingleNoteWidgetProvider(
             context,
             appWidgetManager,
             NoteWidgetLight::class.java,
-            NoteWidgetLight.KEY_WIDGET_IDS_LIGHT
+            NoteWidgetLight.KEY_WIDGET_IDS_LIGHT,
+            changedNoteKeys
         )
-        updateWidgetProvider(
+        updateListWidgetProvider(
             context,
             appWidgetManager,
             NoteListWidgetDark::class.java,
-            NoteListWidgetDark.KEY_LIST_WIDGET_IDS_DARK
+            NoteListWidgetDark.KEY_LIST_WIDGET_IDS_DARK,
+            isDataOnly
         )
-        updateWidgetProvider(
+        updateListWidgetProvider(
             context,
             appWidgetManager,
             NoteListWidgetLight::class.java,
-            NoteListWidgetLight.KEY_LIST_WIDGET_IDS_LIGHT
+            NoteListWidgetLight.KEY_LIST_WIDGET_IDS_LIGHT,
+            isDataOnly
         )
     }
 
-    private fun updateWidgetProvider(
+    private fun updateSingleNoteWidgetProvider(
         context: Context,
         appWidgetManager: AppWidgetManager,
         provider: Class<*>,
-        widgetIdsKey: String
+        widgetIdsKey: String,
+        changedNoteKeys: Set<String>?
+    ) {
+        val component = ComponentName(context, provider)
+        val allWidgetIds = appWidgetManager.getAppWidgetIds(component)
+        if (allWidgetIds.isEmpty()) {
+            return
+        }
+        val widgetIds = if (changedNoteKeys == null) {
+            allWidgetIds
+        } else {
+            allWidgetIds.filter { appWidgetId ->
+                val boundKey = PrefUtils.getStringPref(context, PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId)
+                boundKey != null && boundKey in changedNoteKeys
+            }.toIntArray()
+        }
+        if (widgetIds.isEmpty()) {
+            return
+        }
+        val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .setComponent(component)
+            .putExtra(widgetIdsKey, widgetIds)
+        context.sendBroadcast(updateIntent)
+    }
+
+    private fun updateListWidgetProvider(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        provider: Class<*>,
+        widgetIdsKey: String,
+        isDataOnly: Boolean
     ) {
         val component = ComponentName(context, provider)
         val widgetIds = appWidgetManager.getAppWidgetIds(component)
@@ -170,6 +214,9 @@ object WidgetUtils {
         val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
             .setComponent(component)
             .putExtra(widgetIdsKey, widgetIds)
+        if (isDataOnly) {
+            updateIntent.putExtra(EXTRA_DATA_ONLY_UPDATE, true)
+        }
         context.sendBroadcast(updateIntent)
     }
 }

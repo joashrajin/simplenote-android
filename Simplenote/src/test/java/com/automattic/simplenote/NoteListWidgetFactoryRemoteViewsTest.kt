@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -11,20 +13,24 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGE
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -50,7 +56,7 @@ class NoteListWidgetFactoryRemoteViewsTest {
         assertEquals(3L, factory.getItemId(3))
         assertNull(factory.loadingView)
         assertEquals(1, factory.viewTypeCount)
-        assertFalse(factory.hasStableIds())
+        assertTrue(factory.hasStableIds())
     }
 
     @Test
@@ -96,8 +102,106 @@ class NoteListWidgetFactoryRemoteViewsTest {
             .edit()
             .putBoolean(PrefUtils.PREF_CONDENSED_LIST, true)
             .commit()
+        // Cached from the previous onDataSetChanged(); getViewAt does not re-read SharedPreferences.
+        val beforeReload = factory.getViewAt(0).apply(context, FrameLayout(context))
+        assertEquals(View.VISIBLE, beforeReload.findViewById<View>(R.id.note_content).visibility)
+
+        mockStatic(WidgetStreams::class.java).use { streams ->
+            streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.doReturn(repository)
+            streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
+                .doReturn(NoteQueryResult.Notes(cursor, null))
+            factory.onDataSetChanged()
+        }
         val condensedApplied = factory.getViewAt(0).apply(context, FrameLayout(context))
         assertEquals(View.GONE, condensedApplied.findViewById<View>(R.id.note_content).visibility)
+    }
+
+    @Test
+    fun getViewAtDoesNotReadSharedPreferencesPerRowAndUsesDeterministicStableIds() {
+        val keys = listOf("key-alpha", "key-beta")
+        val notes = keys.map { key -> Note(key).apply { content = "Title $key\nBody $key" } }
+        var currentPos = -1
+        val cursor = mock<Bucket.ObjectCursor<Note>> {
+            on { isClosed } doReturn false
+            on { count } doReturn notes.size
+            on { moveToPosition(anyInt()) } doAnswer { inv ->
+                currentPos = inv.getArgument(0)
+                currentPos in notes.indices
+            }
+            on { getObject() } doAnswer { notes[currentPos] }
+        }
+        var sharedPrefsLookups = 0
+        val countingContext = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
+                sharedPrefsLookups++
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        val repository = mock<NotesRepository>()
+        val factory = NoteListWidgetFactory(
+            countingContext,
+            Intent().putExtra(NoteListWidgetFactory.EXTRA_IS_LIGHT, true),
+        )
+
+        mockStatic(WidgetStreams::class.java).use { streams ->
+            streams.`when`<NotesRepository> { WidgetStreams.notesRepository(countingContext) }.doReturn(repository)
+            streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
+                .doReturn(NoteQueryResult.Notes(cursor, null))
+            factory.onDataSetChanged()
+        }
+
+        val lookupsAfterReload = sharedPrefsLookups
+        factory.getViewAt(0)
+        factory.getViewAt(1)
+        assertEquals(
+            "Expected getViewAt to perform zero SharedPreferences lookups",
+            lookupsAfterReload,
+            sharedPrefsLookups,
+        )
+
+        assertTrue(factory.hasStableIds())
+        val alphaId = factory.getItemId(0)
+        val betaId = factory.getItemId(1)
+        assertEquals(NoteListWidgetFactory.stableIdForKey("key-alpha"), alphaId)
+        assertEquals(NoteListWidgetFactory.stableIdForKey("key-beta"), betaId)
+        assertNotEquals(alphaId, betaId)
+    }
+
+    @Test
+    fun onDataSetChangedRequestsBoundedLimitAndCapsCopiedRows() {
+        val totalNotes = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES + 50
+        val notes = List(totalNotes) { i -> Note("note-$i").apply { content = "Title $i\nBody $i" } }
+        var currentPos = -1
+        val cursor = mock<Bucket.ObjectCursor<Note>> {
+            on { isClosed } doReturn false
+            on { count } doReturn notes.size
+            on { moveToPosition(anyInt()) } doAnswer { inv ->
+                currentPos = inv.getArgument(0)
+                currentPos in notes.indices
+            }
+            on { getObject() } doAnswer { notes[currentPos] }
+        }
+        val repository = mock<NotesRepository>()
+        val requestCaptor = argumentCaptor<NoteSearchRequest>()
+        val factory = NoteListWidgetFactory(context, Intent())
+        val boundedRequest =
+            WidgetStreams.widgetListRequest(context, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+
+        mockStatic(WidgetStreams::class.java).use { streams ->
+            streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.doReturn(repository)
+            streams.`when`<NoteSearchRequest> {
+                WidgetStreams.widgetListRequest(context, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+            }.doReturn(boundedRequest)
+            streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
+                .doReturn(NoteQueryResult.Notes(cursor, null))
+
+            factory.onDataSetChanged()
+
+            streams.verify { WidgetStreams.searchBlocking(anyOrNull(), requestCaptor.capture()) }
+        }
+
+        assertEquals(NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES, requestCaptor.firstValue.limit)
+        assertEquals(NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES, factory.count)
     }
 
     @Test

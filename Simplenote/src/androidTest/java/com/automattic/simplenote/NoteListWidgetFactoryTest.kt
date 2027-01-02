@@ -9,8 +9,8 @@ import com.automattic.simplenote.utils.PrefUtils
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,12 +56,12 @@ class NoteListWidgetFactoryTest {
     }
 
     @Test
-    fun positionItemIdsAreReportedAsUnstable() {
+    fun stableIdsAreReportedAndFallbackToPositionWhenEmpty() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val factory = NoteListWidgetFactory(context, Intent())
 
         assertEquals(0L, factory.getItemId(0))
         assertEquals(7L, factory.getItemId(7))
-        assertFalse(factory.hasStableIds())
+        assertTrue(factory.hasStableIds())
     }
 }

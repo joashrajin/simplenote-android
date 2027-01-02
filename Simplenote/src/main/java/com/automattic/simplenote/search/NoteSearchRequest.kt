@@ -13,4 +13,5 @@ data class NoteSearchRequest(
     // Whether a last "tag:" term with no space after it matches the tags it begins.
     val isLastTagPrefix: Boolean = false,
     val projection: NoteSearchProjection = NoteSearchProjection.FULL,
+    val limit: Int? = null,
 )

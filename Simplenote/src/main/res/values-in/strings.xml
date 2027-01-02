@@ -39,7 +39,6 @@ Language: id
     <string name="invalid_collaborator">Masukkan alamat email yang valid</string>
     <string name="accept">Terima</string>
     <string name="email_address">Alamat Email</string>
-    <string name="remove_collaborator_message">Anda yakin ingin menghapus kolaborator ini?</string>
     <string name="remove">Buang</string>
     <string name="collaborators">Kolaborator</string>
     <string name="remove_collaborator">Hapus Kolaborator</string>
@@ -54,7 +53,6 @@ Language: id
     <string name="simperium_account_verification">Dibutuhkan Verifikasi Akun</string>
     <string name="import_setting">Impor data</string>
     <string name="import_unknown">Format tidak dikenali</string>
-    <string name="import_message_success">Data dimuat</string>
     <string name="import_error_parse">Tidak dapat mengurai file</string>
     <string name="import_error_file">Tidak dapat membaca file</string>
     <string name="requesting_message">Meminta…</string>
@@ -195,13 +193,11 @@ Language: id
     <string name="note_list_widget_dark">Daftar Catatan (Gelap)</string>
     <string name="retry">Coba lagi</string>
     <string name="link_copied">Tautan disalin!</string>
-    <string name="of">dari</string>
     <string name="next">Selanjutnya</string>
     <string name="previous">Sebelumnya</string>
     <string name="more_options">Pilihan Lainnya</string>
     <string name="list_show">Tampilkan Daftar</string>
     <string name="list_hide">Sembunyikan Daftar</string>
-    <string name="toggle_pin">Alihkan Pin ke Atas</string>
     <string name="search_tags_hint">Cari tag</string>
     <string name="search_tags">Cari Tag</string>
     <string name="copy_link">Salin tautan</string>

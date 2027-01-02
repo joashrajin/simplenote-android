@@ -5321,8 +5321,8 @@ HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository$createNote$2
 HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository$createNote$2;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/automattic/simplenote/repositories/BucketChangeFlowKt;
 HSPLcom/automattic/simplenote/repositories/BucketChangeFlowKt;->**(**)**
-Lcom/automattic/simplenote/repositories/BucketChangeFlowKt$changeFlow$1;
-HSPLcom/automattic/simplenote/repositories/BucketChangeFlowKt$changeFlow$1;->**(**)**
+Lcom/automattic/simplenote/repositories/BucketChangeFlowKt$changeFlow$4;
+HSPLcom/automattic/simplenote/repositories/BucketChangeFlowKt$changeFlow$4;->**(**)**
 Lcom/automattic/simplenote/repositories/SimperiumNotesRepository$search$1;
 HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository$search$1;-><init>(Lcom/automattic/simplenote/repositories/SimperiumNotesRepository;Lkotlin/coroutines/Continuation;)V
 HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository$search$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;

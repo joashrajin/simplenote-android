@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- APPLICATION -->
     <color name="blue">@color/simplenote_blue_50</color>
@@ -124,7 +124,9 @@
     <color name="text_button_secondary">@android:color/white</color>
     <color name="text_button_tertiary">@color/simplenote_blue_60</color>
     <color name="text_link">@color/simplenote_blue_50</color>
-    <color name="text_subtitle">@color/gray_100</color>
+    <!-- Lint sees no use of this, but it is the colour of the tagline on the first screen, whose layout is the
+         sync library's. Without it the tagline takes the library's colour. -->
+    <color name="text_subtitle" tools:ignore="UnusedResources">@color/gray_100</color>
     <color name="text_title">@color/gray_100</color>
 
     <!-- STUDIO 2.3.1 -->

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- PASSCODE -->
     <color name="passcodelock_background">@color/background_dark</color>
@@ -49,7 +49,9 @@
     <color name="text_button_secondary">@color/gray_100</color>
     <color name="text_button_tertiary">@color/simplenote_blue_10</color>
     <color name="text_link">@color/simplenote_blue_20</color>
-    <color name="text_subtitle">@android:color/white</color>
+    <!-- Lint sees no use of this, but it is the colour of the tagline on the first screen, whose layout is the
+         sync library's. Without it the tagline takes the library's colour. -->
+    <color name="text_subtitle" tools:ignore="UnusedResources">@android:color/white</color>
     <color name="text_title">@android:color/white</color>
 
 </resources>

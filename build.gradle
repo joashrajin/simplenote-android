@@ -11,7 +11,6 @@ buildscript {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://maven.google.com' }
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.5.1'
@@ -52,26 +51,6 @@ allprojects {
     }
 }
 
-// Gradle 9 removed Project.exec; providers.exec also keeps the configuration cache aware of the command.
-def gitOutput(String... args) {
-    try {
-        return providers.exec {
-            commandLine(['git'] + args.toList())
-        }.standardOutput.asText.get().trim()
-    }
-    catch (ignored) {
-        return "<unknown>"
-    }
-}
-
-def gitHash() {
-    gitOutput('rev-parse', '--verify', '--short', 'HEAD')
-}
-
-def gitDescribe() {
-    gitOutput('describe', '--always', '--dirty=-dirty')
-}
-
 ext {
     // 5.x (5.8.0 and 5.12.2 tried) fails to apply on AGP 9: it looks up the removed AppExtension.
     sentryVersion = '6.27.0'
@@ -110,7 +89,7 @@ subprojects {
 
                 if (debugKeystore.exists()) {
                     debug {
-                        storeFile debugKeystore
+                        storeFile = debugKeystore
                     }
                 }
             }

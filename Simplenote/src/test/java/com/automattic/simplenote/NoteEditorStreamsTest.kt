@@ -10,8 +10,6 @@ import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
-import java.util.Calendar
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +30,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
+import java.util.Calendar
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The AsyncTask-replacement semantics NoteEditorStreams carries for the editor: loads deliver on
@@ -248,6 +248,18 @@ class NoteEditorStreamsTest {
 
         assertSame(repository.interlinkResult, result)
         assertEquals(listOf("interlinkSuggestions(groc, MODIFIED_DESC)"), repository.operations)
+    }
+
+    @Test
+    fun interlinkSuggestionsForwardsExcludeNoteKeyToRepository() {
+        val cursor = mock<Bucket.ObjectCursor<Note>>()
+        repository.interlinkResult = NoteQueryResult.Notes(cursor, null)
+        val streams = NoteEditorStreams(repository, CoroutineScope(SupervisorJob()))
+
+        val result = streams.interlinkSuggestions("groc", SortOrder.MODIFIED_DESC, "open-key")
+
+        assertSame(repository.interlinkResult, result)
+        assertEquals(listOf("interlinkSuggestions(groc, MODIFIED_DESC, open-key)"), repository.operations)
     }
 
     @Test
@@ -651,8 +663,13 @@ class NoteEditorStreamsTest {
             return references
         }
 
-        override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
-            record("interlinkSuggestions($titleFilter, $sort)")
+        override suspend fun interlinkSuggestions(
+            titleFilter: String,
+            sort: SortOrder,
+            excludeNoteKey: String?,
+        ): NoteQueryResult {
+            val suffix = if (excludeNoteKey != null) ", $excludeNoteKey" else ""
+            record("interlinkSuggestions($titleFilter, $sort$suffix)")
             return interlinkResult
         }
 

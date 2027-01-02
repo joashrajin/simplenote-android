@@ -889,10 +889,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         chip.closeIconEndPadding - chip.chipEndPadding
                     // Set after the padding, which would put back the smallest width of a touch target.
                     chip.minWidth = resources.getDimensionPixelSize(R.dimen.recent_search_chip_min_width)
-                    chip.closeIconContentDescription = getString(
-                        R.string.recent_search_chip_remove_content_description,
-                        rawName,
-                    )
+                    chip.closeIconContentDescription = getString(R.string.description_delete_item)
                     chip.setOnCloseIconClickListener {
                         if (!isAdded) {
                             return@setOnCloseIconClickListener

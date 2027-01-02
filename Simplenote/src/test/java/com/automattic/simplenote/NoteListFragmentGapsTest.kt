@@ -313,10 +313,7 @@ class NoteListFragmentGapsTest {
         val chip = searchChips(fragment).single()
         assertEquals("groceries", chip.text.toString())
         assertTrue(chip.isCloseIconVisible)
-        assertEquals(
-            activity.getString(R.string.recent_search_chip_remove_content_description, "groceries"),
-            chip.closeIconContentDescription?.toString(),
-        )
+        assertEquals(activity.getString(R.string.description_delete_item), chip.closeIconContentDescription?.toString())
 
         chip.performCloseIconClick()
         idle()
@@ -343,7 +340,7 @@ class NoteListFragmentGapsTest {
         assertTrue(chip.compoundPaddingRight >= target)
         assertEquals("a", chip.text.toString())
         assertEquals(
-            activity.getString(R.string.recent_search_chip_remove_content_description, "a"),
+            activity.getString(R.string.description_delete_item),
             chip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
         )
 
@@ -409,10 +406,7 @@ class NoteListFragmentGapsTest {
         chip.dispatchGenericMotionEvent(hover)
         hover.recycle()
 
-        assertEquals(
-            listOf(activity.getString(R.string.recent_search_chip_remove_content_description, "groceries")),
-            spoken,
-        )
+        assertEquals(listOf(activity.getString(R.string.description_delete_item)), spoken)
     }
 
     @Test

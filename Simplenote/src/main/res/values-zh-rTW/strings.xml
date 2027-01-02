@@ -39,7 +39,6 @@ Language: zh_TW
     <string name="invalid_collaborator">請輸入正確的電子郵件地址</string>
     <string name="accept">接受</string>
     <string name="email_address">電子郵件地址</string>
-    <string name="remove_collaborator_message">確定要移除此共同作業者？</string>
     <string name="remove">移除</string>
     <string name="collaborators">共同作業者</string>
     <string name="remove_collaborator">移除共同作業者</string>
@@ -54,7 +53,6 @@ Language: zh_TW
     <string name="simperium_account_verification">需要驗證帳號</string>
     <string name="import_setting">匯入資料</string>
     <string name="import_unknown">未知的格式</string>
-    <string name="import_message_success">已載入資料</string>
     <string name="import_error_parse">無法解析檔案</string>
     <string name="import_error_file">無法讀取檔案</string>
     <string name="requesting_message">正在送出要求…</string>
@@ -195,13 +193,11 @@ Language: zh_TW
     <string name="note_list_widget_dark">筆記清單 (深色)</string>
     <string name="retry">重試</string>
     <string name="link_copied">已複製連結！</string>
-    <string name="of">的</string>
     <string name="next">下一篇</string>
     <string name="previous">上一篇</string>
     <string name="more_options">更多選項</string>
     <string name="list_show">顯示清單</string>
     <string name="list_hide">隱藏清單</string>
-    <string name="toggle_pin">切換釘選到頂端</string>
     <string name="search_tags_hint">搜尋標籤</string>
     <string name="search_tags">搜尋標籤</string>
     <string name="copy_link">複製連結</string>

@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -69,7 +68,7 @@ internal fun ShareSheet(state: ShareSheetState, actions: ShareSheetActions) {
                 R.drawable.ic_publish_24dp,
                 ShareSheetTags.UNPUBLISH,
                 actions.onUnpublish,
-                iconTint = colorResource(R.color.text_button_red),
+                iconTint = MaterialTheme.colorScheme.error,
             )
         } else {
             ShareRow(R.string.publish, R.drawable.ic_publish_24dp, ShareSheetTags.PUBLISH, actions.onPublish)

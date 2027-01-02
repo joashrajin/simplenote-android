@@ -5,6 +5,7 @@ import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import androidx.core.content.ContextCompat
 import com.automattic.simplenote.R
 import com.automattic.simplenote.widgets.CenteredImageSpan
@@ -69,6 +70,72 @@ object ChecklistUtils {
     }
 
     /**
+     * Converts checklist [CheckableSpan] runs or raw markdown checklist markers in [text] into
+     * localized spoken labels ("Checked" / "Unchecked") for accessibility announcements.
+     */
+    @JvmStatic
+    fun toSpokenText(context: Context, text: CharSequence?): String {
+        if (text.isNullOrEmpty()) {
+            return ""
+        }
+
+        val checkedLabel by lazy(LazyThreadSafetyMode.NONE) {
+            context.getString(R.string.checklist_item_checked)
+        }
+        val uncheckedLabel by lazy(LazyThreadSafetyMode.NONE) {
+            context.getString(R.string.checklist_item_unchecked)
+        }
+
+        val afterSpans: CharSequence = if (text is Spanned) {
+            val spans = text.getSpans(0, text.length, CheckableSpan::class.java)
+                .mapNotNull { span ->
+                    val start = text.getSpanStart(span)
+                    val end = text.getSpanEnd(span)
+                    if (start >= 0 && end > start) Triple(start, end, span.isChecked) else null
+                }
+                .sortedBy { it.first }
+            if (spans.isEmpty()) {
+                text
+            } else {
+                replaceRangesWithSpokenLabels(text, spans, checkedLabel, uncheckedLabel)
+            }
+        } else {
+            text
+        }
+
+        val matches = collectChecklistMatches(afterSpans, CHECKLIST_REGEX)
+        if (matches.isEmpty()) {
+            return afterSpans.toString()
+        }
+
+        val ranges = matches.map { Triple(it.start, it.end, it.checkableSpan.isChecked) }
+        return replaceRangesWithSpokenLabels(afterSpans, ranges, checkedLabel, uncheckedLabel)
+    }
+
+    private fun replaceRangesWithSpokenLabels(
+        source: CharSequence,
+        ranges: List<Triple<Int, Int, Boolean>>,
+        checkedLabel: String,
+        uncheckedLabel: String,
+    ): String {
+        val result = StringBuilder(source.length + ranges.size * 10)
+        var cursor = 0
+        for ((start, end, isChecked) in ranges) {
+            if (start < cursor) {
+                continue
+            }
+            result.append(source, cursor, start)
+            result.append(if (isChecked) checkedLabel else uncheckedLabel)
+            if (end < source.length && !source[end].isWhitespace()) {
+                result.append(' ')
+            }
+            cursor = end
+        }
+        result.append(source, cursor, source.length)
+        return result.toString()
+    }
+
+    /**
      * Converts a note's checklists for the editor in one pass, front to back, with every icon added afterwards. A
      * replacement moves whatever follows it: the editor's layout reflows the paragraph of every [CenteredImageSpan]
      * that moves, and every span that moves is reported to the text's watchers. Either done for each pair of checklists
@@ -87,6 +154,28 @@ object ChecklistUtils {
         uncheckedColor: Int,
         rangeStart: Int = 0,
         rangeEnd: Int = editable.length,
+        iconLimit: Int = editable.length,
+        beforeReplace: (() -> Unit)? = null
+    ): Int = addEditorChecklistSpans(
+        context = context,
+        editable = editable,
+        checkedColor = checkedColor,
+        uncheckedColor = uncheckedColor,
+        rangeStart = rangeStart,
+        rangeEnd = rangeEnd,
+        iconLimitProvider = { iconLimit },
+        beforeReplace = beforeReplace
+    )
+
+    internal fun addEditorChecklistSpans(
+        context: Context,
+        editable: Editable,
+        checkedColor: Int,
+        uncheckedColor: Int,
+        rangeStart: Int = 0,
+        rangeEnd: Int = editable.length,
+        iconLimitProvider: () -> Int,
+        onIconsLeftOut: (count: Int) -> Unit = {},
         beforeReplace: (() -> Unit)? = null
     ): Int {
         val safeStart = rangeStart.coerceIn(0, editable.length)
@@ -111,8 +200,16 @@ object ChecklistUtils {
             editable.replace(match.start - removed, match.end - removed, checkbox(match.checkableSpan))
             removed += match.end - match.start - 1
         }
-        for ((match, color) in boxes) {
+        for ((index, box) in boxes.withIndex()) {
+            val (match, color) = box
             val start = editable.getSpanStart(match.checkableSpan)
+            if (start < 0) {
+                continue
+            }
+            if (start > iconLimitProvider()) {
+                onIconsLeftOut(boxes.size - index)
+                break
+            }
             addCheckboxIcon(context, editable, start, match.checkableSpan.isChecked, color, false)
         }
         return boxes.size

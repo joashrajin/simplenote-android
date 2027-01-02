@@ -52,6 +52,12 @@ class DrawerEditActionAccessibilityTest {
     }
 
     @Test
+    @Config(qualifiers = "de")
+    fun editActionKeepsATranslatedLabel() {
+        assertEquals("Schlagwörter bearbeiten", inflateEditAction().contentDescription?.toString())
+    }
+
+    @Test
     fun editActionAnnouncesEditTagsAndReportsButtonRole() {
         val edit = inflateEditAction()
         AccessibilityUtils.setButtonRole(edit)
@@ -59,7 +65,7 @@ class DrawerEditActionAccessibilityTest {
         val info = AccessibilityNodeInfoCompat.obtain()
         ViewCompat.onInitializeAccessibilityNodeInfo(edit, info)
 
-        assertEquals(edit.context.getString(R.string.description_edit_tags), edit.contentDescription?.toString())
+        assertEquals(edit.context.getString(R.string.edit_tags), edit.contentDescription?.toString())
         assertEquals(Button::class.java.name, info.className?.toString())
     }
 }

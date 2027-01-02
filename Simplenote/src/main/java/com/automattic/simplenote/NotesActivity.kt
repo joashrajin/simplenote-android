@@ -1458,7 +1458,6 @@ class NotesActivity :
             val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
                 .setActionView(R.layout.drawer_action_edit).setEnabled(false)
             tagsHeader.actionView!!.findViewById<View>(R.id.edit).apply {
-                contentDescription = getString(R.string.description_edit_tags)
                 AccessibilityUtils.setButtonRole(this)
                 setOnClickListener {
                     startActivity(Intent(this@NotesActivity, TagsActivity::class.java))

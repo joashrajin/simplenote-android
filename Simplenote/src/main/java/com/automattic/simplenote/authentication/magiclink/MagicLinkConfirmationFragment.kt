@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication.magiclink
 
 import android.os.Bundle
-import android.os.CountDownTimer
-import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +21,7 @@ import com.automattic.simplenote.compose.CodeScreen
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
@@ -30,7 +29,6 @@ import com.automattic.simplenote.viewmodels.MagicLinkUiState
 import com.automattic.simplenote.viewmodels.RequestMagicLinkViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
-import kotlin.math.ceil
 
 @AndroidEntryPoint
 class MagicLinkConfirmationFragment : Fragment() {
@@ -41,8 +39,16 @@ class MagicLinkConfirmationFragment : Fragment() {
     private var codeError by mutableStateOf<String?>(null)
     private var isResendEnabled by mutableStateOf(true)
     private var resendSecondsLeft by mutableStateOf<Int?>(null)
-    private var resendCooldownTimer: CountDownTimer? = null
-    private var cooldownEndElapsedRealtime: Long = 0L
+    private val resendCooldown = ResendCooldownController(
+        onSecondsLeft = {
+            isResendEnabled = false
+            resendSecondsLeft = it
+        },
+        onFinished = {
+            isResendEnabled = true
+            resendSecondsLeft = null
+        },
+    )
 
     private val completeMagicLinkViewModel: CompleteMagicLinkViewModel by viewModels()
     private val requestMagicLinkViewModel: RequestMagicLinkViewModel by viewModels()
@@ -51,9 +57,6 @@ class MagicLinkConfirmationFragment : Fragment() {
         const val PARAM_USERNAME = "param_username"
         private const val STATE_CODE = "state_code"
         private const val STATE_CODE_SELECTION = "state_code_selection"
-        private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
-        internal const val RESEND_COOLDOWN_MS = 60_000L
-        private const val COUNTDOWN_INTERVAL_MS = 1_000L
 
         fun newInstance(username: String): Fragment {
             val magicLinkFragment = MagicLinkConfirmationFragment()
@@ -79,11 +82,8 @@ class MagicLinkConfirmationFragment : Fragment() {
         codeError = null
         isResendEnabled = true
         resendSecondsLeft = null
-        cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
-        val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
-        if (remainingCooldownMs > 0L) {
-            startResendCooldown(remainingCooldownMs)
-        }
+        resendCooldown.restoreState(savedInstanceState)
+        resendCooldown.resumeIfActive()
         completeMagicLinkViewModel.magicLinkUiState.observe(viewLifecycleOwner, ::handleState)
         requestMagicLinkViewModel.magicLinkRequestUiState.observe(viewLifecycleOwner, ::handleResendState)
         val username = arguments?.getString(PARAM_USERNAME)
@@ -106,12 +106,11 @@ class MagicLinkConfirmationFragment : Fragment() {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_CODE, codeState.text.toString())
         outState.putIntArray(STATE_CODE_SELECTION, intArrayOf(codeState.selection.start, codeState.selection.end))
-        outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
+        resendCooldown.saveState(outState)
     }
 
     override fun onDestroyView() {
-        resendCooldownTimer?.cancel()
-        resendCooldownTimer = null
+        resendCooldown.cancel()
         super.onDestroyView()
     }
 
@@ -158,12 +157,12 @@ class MagicLinkConfirmationFragment : Fragment() {
                 hideDialogProgress()
                 codeError = null
                 Toast.makeText(context, getString(R.string.magic_link_resend_code_success), Toast.LENGTH_LONG).show()
-                startResendCooldown(RESEND_COOLDOWN_MS)
+                resendCooldown.start()
             }
             is MagicLinkRequestUiState.Error -> {
                 requestMagicLinkViewModel.resetState()
                 hideDialogProgress()
-                if (!isCooldownActive()) {
+                if (!resendCooldown.isActive()) {
                     isResendEnabled = true
                 }
                 Toast.makeText(context, getString(state.messageRes), Toast.LENGTH_LONG).show()
@@ -187,7 +186,7 @@ class MagicLinkConfirmationFragment : Fragment() {
 
     private fun resend() {
         val username = arguments?.getString(PARAM_USERNAME)
-        if (isCooldownActive() || username.isNullOrBlank()) {
+        if (resendCooldown.isActive() || username.isNullOrBlank()) {
             return
         }
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
@@ -200,31 +199,6 @@ class MagicLinkConfirmationFragment : Fragment() {
 
     private fun showNetworkNeeded() {
         Toast.makeText(context, getString(R.string.simperium_dialog_message_network), Toast.LENGTH_SHORT).show()
-    }
-
-    private fun isCooldownActive(): Boolean = cooldownEndElapsedRealtime > SystemClock.elapsedRealtime()
-
-    private fun startResendCooldown(durationMs: Long) {
-        resendCooldownTimer?.cancel()
-        cooldownEndElapsedRealtime = SystemClock.elapsedRealtime() + durationMs
-        isResendEnabled = false
-        updateSecondsLeft(durationMs)
-        resendCooldownTimer = object : CountDownTimer(durationMs, COUNTDOWN_INTERVAL_MS) {
-            override fun onTick(millisUntilFinished: Long) {
-                updateSecondsLeft(millisUntilFinished)
-            }
-
-            override fun onFinish() {
-                cooldownEndElapsedRealtime = 0L
-                resendCooldownTimer = null
-                isResendEnabled = true
-                resendSecondsLeft = null
-            }
-        }.start()
-    }
-
-    private fun updateSecondsLeft(millisRemaining: Long) {
-        resendSecondsLeft = ceil(millisRemaining / 1_000.0).toInt().coerceAtLeast(1)
     }
 
     private fun showProgressDialog(label: String) {

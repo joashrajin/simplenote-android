@@ -42,6 +42,7 @@ import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotMagicLinkRepository
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
@@ -531,7 +532,7 @@ class MagicLinkConfirmationFragmentTest {
 
     private fun finishCooldown() {
         shadowOf(Looper.getMainLooper())
-            .idleFor(MagicLinkConfirmationFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+            .idleFor(ResendCooldownController.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
         ScreenshotHarness.settle()
     }
 

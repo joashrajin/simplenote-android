@@ -33,6 +33,7 @@ import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
@@ -256,7 +257,7 @@ class ConfirmationFragmentTest {
             assertTrue(Regex("""Resend email \(\d+s\)""").matches(shownText(AuthTags.SENT_RESEND).text))
 
             shadowOf(Looper.getMainLooper())
-                .idleFor(ConfirmationFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+                .idleFor(ResendCooldownController.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
 
             node(AuthTags.SENT_RESEND).assertIsEnabled()
                 .assertTextEquals(context.getString(R.string.confirmation_resend_email))

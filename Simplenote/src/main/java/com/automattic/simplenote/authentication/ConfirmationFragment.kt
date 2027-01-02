@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication
 
 import android.os.Bundle
-import android.os.CountDownTimer
-import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,27 +16,32 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.compose.EmailSentScreen
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
-import kotlin.math.ceil
 
 class ConfirmationFragment : Fragment() {
     private val viewModel: SignupViewModel by viewModels()
 
     private var isResendEnabled by mutableStateOf(true)
     private var resendSecondsLeft by mutableStateOf<Int?>(null)
-    private var resendCooldownTimer: CountDownTimer? = null
-    private var cooldownEndElapsedRealtime: Long = 0L
+    private val resendCooldown = ResendCooldownController(
+        onSecondsLeft = {
+            isResendEnabled = false
+            resendSecondsLeft = it
+        },
+        onFinished = {
+            isResendEnabled = !viewModel.isResending
+            resendSecondsLeft = null
+        },
+    )
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         isResendEnabled = !viewModel.isResending
         resendSecondsLeft = null
-        cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
-        val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
-        if (remainingCooldownMs > 0L) {
-            startResendCooldown(remainingCooldownMs)
-        }
+        resendCooldown.restoreState(savedInstanceState)
+        resendCooldown.resumeIfActive()
         viewModel.signupUiState.observe(viewLifecycleOwner, ::handleResendState)
         val message = confirmationMessage()
         val support = supportMessage()
@@ -56,12 +59,11 @@ class ConfirmationFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
+        resendCooldown.saveState(outState)
     }
 
     override fun onDestroyView() {
-        resendCooldownTimer?.cancel()
-        resendCooldownTimer = null
+        resendCooldown.cancel()
         super.onDestroyView()
     }
 
@@ -79,7 +81,7 @@ class ConfirmationFragment : Fragment() {
     }
 
     private fun resend() {
-        if (viewModel.isResending || isCooldownActive()) {
+        if (viewModel.isResending || resendCooldown.isActive()) {
             return
         }
         val email = arguments?.getString(CONFIRMATION_EMAIL_KEY)
@@ -116,13 +118,13 @@ class ConfirmationFragment : Fragment() {
                     getString(R.string.confirmation_resend_email_success, state.email),
                     Toast.LENGTH_LONG,
                 ).show()
-                startResendCooldown(RESEND_COOLDOWN_MS)
+                resendCooldown.start()
             }
             is SignupUiState.Error -> {
                 viewModel.resetState()
                 viewModel.isResending = false
                 hideDialogProgress()
-                if (!isCooldownActive()) {
+                if (!resendCooldown.isActive()) {
                     isResendEnabled = true
                 }
                 Toast.makeText(
@@ -133,31 +135,6 @@ class ConfirmationFragment : Fragment() {
             }
             is SignupUiState.Waiting -> Unit
         }
-    }
-
-    private fun isCooldownActive(): Boolean = cooldownEndElapsedRealtime > SystemClock.elapsedRealtime()
-
-    private fun startResendCooldown(durationMs: Long) {
-        resendCooldownTimer?.cancel()
-        cooldownEndElapsedRealtime = SystemClock.elapsedRealtime() + durationMs
-        isResendEnabled = false
-        updateSecondsLeft(durationMs)
-        resendCooldownTimer = object : CountDownTimer(durationMs, COUNTDOWN_INTERVAL_MS) {
-            override fun onTick(millisUntilFinished: Long) {
-                updateSecondsLeft(millisUntilFinished)
-            }
-
-            override fun onFinish() {
-                cooldownEndElapsedRealtime = 0L
-                resendCooldownTimer = null
-                isResendEnabled = !viewModel.isResending
-                resendSecondsLeft = null
-            }
-        }.start()
-    }
-
-    private fun updateSecondsLeft(millisRemaining: Long) {
-        resendSecondsLeft = ceil(millisRemaining / 1_000.0).toInt().coerceAtLeast(1)
     }
 
     private fun showProgressDialog(label: String) {
@@ -177,9 +154,6 @@ class ConfirmationFragment : Fragment() {
     companion object {
         private const val CONFIRMATION_EMAIL_KEY = "CONFIRMATION_EMAIL_KEY"
         private const val IS_SIGNUP_KEY = "IS_SIGNUP_KEY"
-        private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
-        internal const val RESEND_COOLDOWN_MS = 60_000L
-        private const val COUNTDOWN_INTERVAL_MS = 1_000L
 
         @JvmStatic
         fun newInstance(email: String?, isSignUp: Boolean): ConfirmationFragment {

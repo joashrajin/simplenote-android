@@ -65,6 +65,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             Pattern.compile("(?s)(.)*(\\[)" + INTERNOTE_LINK_PATTERN_EDIT)
         private const val CHECKBOX_LENGTH = 2 // one ClickableSpan character + one space character
         private const val MAX_SAFE_LINE_WINDOW = 2048
+        internal const val MAX_INTERNOTE_LINK_TOKEN_LENGTH = Note.MAX_TITLE_LINE_CHARS
+        private val CHECKLIST_PREFIX_PATTERN: Pattern = Pattern.compile("^\\s*-[ \\t]+$")
         private const val CHECKLIST_ICON_HOLD_MILLIS = 1000L
         private const val CHECKLIST_ICON_BULK_CHANGE = 64
 
@@ -84,6 +86,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     private var mTokenizer: LinkTokenizer? = null
+    private var mSkipNextItemClick = false
     private var mChecklistAccessibilityHelper: ChecklistAccessibilityHelper? = null
 
     // Null while the TextView constructor sets the initial text and before Kotlin initializes this property.
@@ -197,7 +200,77 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         val start = tokenizer.findTokenStart(text, end)
-        return start > 0 && end - start >= 1
+        val tokenLength = end - start
+        if (!isValidLinkTokenSpan(text, start, end) ||
+            tokenLength < 1 ||
+            tokenLength > MAX_INTERNOTE_LINK_TOKEN_LENGTH
+        ) {
+            return false
+        }
+
+        if (isChecklistPattern(text, start, end)) {
+            return false
+        }
+
+        return true
+    }
+
+    override fun replaceText(text: CharSequence?) {
+        val editable = getText()
+        val tokenizer = mTokenizer
+        val end = selectionEnd
+        if (editable == null || tokenizer == null || end <= 0 || end > editable.length) {
+            mSkipNextItemClick = true
+            return
+        }
+
+        val start = tokenizer.findTokenStart(editable, end)
+        if (!isValidLinkTokenSpan(editable, start, end)) {
+            mSkipNextItemClick = true
+            return
+        }
+
+        mSkipNextItemClick = false
+        super.replaceText(text)
+    }
+
+    private fun isValidLinkTokenSpan(text: CharSequence, start: Int, end: Int): Boolean {
+        if (start <= 0 || start > end || end > text.length || text[start - 1] != '[') {
+            return false
+        }
+        var backslashes = 0
+        var escapeIndex = start - 2
+        while (escapeIndex >= 0 && text[escapeIndex] == '\\') {
+            backslashes++
+            escapeIndex--
+        }
+        if (backslashes % 2 == 1) {
+            return false
+        }
+        for (i in start until end) {
+            val ch = text[i]
+            if (ch == '\n' || ch == '\r' || ch == ']') {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isChecklistPattern(text: CharSequence, tokenStart: Int, tokenEnd: Int): Boolean {
+        val token = text.subSequence(tokenStart, tokenEnd)
+        val isChecklistToken = token.isBlank() ||
+            (token.length == 1 && (token[0] == 'x' || token[0] == 'X'))
+        if (!isChecklistToken) {
+            return false
+        }
+
+        val bracketIndex = tokenStart - 1
+        var lineStart = bracketIndex
+        while (lineStart > 0 && text[lineStart - 1] != '\n' && text[lineStart - 1] != '\r') {
+            lineStart--
+        }
+        val prefix = text.subSequence(lineStart, bracketIndex)
+        return CHECKLIST_PREFIX_PATTERN.matcher(prefix).matches()
     }
 
     fun interface OnCheckboxToggledListener {
@@ -413,6 +486,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     override fun onItemClick(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+        if (mSkipNextItemClick) {
+            mSkipNextItemClick = false
+            return
+        }
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.INTERNOTE_LINK_CREATED,
             AnalyticsTracker.CATEGORY_LINK,
@@ -787,20 +864,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 setSelection(newSelection)
             }
         }
-    }
-
-    // Returns true if the current editor selection is on the same line
-    @Suppress("unused")
-    private fun selectionIsOnSameLine(): Boolean {
-        val selectionStart = selectionStart
-        val selectionEnd = selectionEnd
-        val layout = layout
-
-        if (selectionStart >= 0 && selectionEnd >= 0) {
-            return layout.getLineForOffset(selectionStart) == layout.getLineForOffset(selectionEnd)
-        }
-
-        return false
     }
 
     /**

@@ -286,7 +286,11 @@ class NoteListCursorReadBenchmarkTest {
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult = NoteQueryResult.InvalidQuery
         override suspend fun getNote(key: String): Note? = null
         override suspend fun trashedNoteCount(): Int = 0
-        override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult =
+        override suspend fun interlinkSuggestions(
+            titleFilter: String,
+            sort: SortOrder,
+            excludeNoteKey: String?,
+        ): NoteQueryResult =
             NoteQueryResult.InvalidQuery
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
         override suspend fun hasUnsyncedNotes(): Boolean = false

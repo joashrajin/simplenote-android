@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -25,7 +23,6 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -33,18 +30,15 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
 import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
-import com.automattic.simplenote.utils.ThemeUtils
-import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.MarkdownPreviewRenderer
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
+import com.automattic.simplenote.utils.markdown.bindMissingWebViewButton
+import com.automattic.simplenote.utils.markdown.configureMarkdownPreview
+import com.automattic.simplenote.utils.markdown.loadMarkdownPreviewCss
 import com.automattic.simplenote.utils.markdown.syncTextZoom
-import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.parser.MarkdownParser
 import javax.inject.Inject
@@ -134,9 +128,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     private var mFindViewport: PreviewFindViewport? = null
     private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mIsResumed = false
-    private var mRenderJob: Job? = null
-    private var mLastRenderedInput: MarkdownRenderInput? = null
-    private var mInFlightInput: MarkdownRenderInput? = null
+    private val mMarkdownPreviewRenderer = MarkdownPreviewRenderer()
     private var mIsPreviewDirty = false
     private var mPendingMarkdownText: String? = null
 
@@ -179,33 +171,24 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                 ::saveScrollPosition,
                 onTouched = scrollKeeper::cancel
             )
-
-            val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-            mMarkdown?.turnOffLocalAccess()
-            mMarkdown?.syncTextZoom(resources.configuration.fontScale)
-            mMarkdown?.webViewClient = object : PreviewWebViewClient(requireActivity()) {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        // A find scrolls to its match, which the saved position would undo.
-                        mNote?.takeUnless { mFindViewport?.isOn == true }?.let { note ->
-                            note.simperiumKey?.let { key ->
-                                scrollKeeper.restore(mPreferences?.getInt(key, 0) ?: 0, waitsForContent = true)
-                            }
-                        }
-                    }, delay)
-                    (activity as? NoteEditorActivity)?.onMarkdownPreviewLoaded()
-                }
-            }
-            mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
+            mMarkdown?.configureMarkdownPreview(
+                activity = requireActivity(),
+                preferences = mPreferences,
+                noteKeyProvider = { mNote?.simperiumKey },
+                onRestoreScroll = { scrollY ->
+                    // A find scrolls to its match, which the saved position would undo.
+                    if (mFindViewport?.isOn != true) {
+                        scrollKeeper.restore(scrollY, waitsForContent = true)
+                    }
+                },
+                onPageLoaded = { (activity as? NoteEditorActivity)?.onMarkdownPreviewLoaded() },
+            )
+            mCss = loadMarkdownPreviewCss(requireContext())
         } else {
             val errorBinding = FragmentNoteErrorBinding.inflate(inflater, container, false)
             layout = errorBinding.root
             errorBinding.error.visibility = View.VISIBLE
-            errorBinding.button.setOnClickListener {
-                BrowserUtils.launchBrowserOrShowError(requireContext(), BrowserUtils.URL_WEB_VIEW)
-            }
+            bindMissingWebViewButton(errorBinding.button)
         }
 
         return layout
@@ -226,10 +209,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     override fun onDestroyView() {
         super.onDestroyView()
         mIsResumed = false
-        mRenderJob?.cancel()
-        mRenderJob = null
-        mInFlightInput = null
-        mLastRenderedInput = null
+        mMarkdownPreviewRenderer.reset()
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
@@ -282,7 +262,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                 if (hostActivity is NoteEditorActivity) {
                     hostActivity.refreshMarkdownPreview()
                 } else {
-                    (mNote?.content ?: mLastRenderedInput?.text)?.let { updateMarkdown(it) }
+                    (mNote?.content ?: mMarkdownPreviewRenderer.lastRenderedText)?.let { updateMarkdown(it) }
                 }
             }
         }
@@ -338,31 +318,26 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
 
     internal fun markPreviewDirty(cancelInFlight: Boolean = false) {
         if (cancelInFlight) {
-            mRenderJob?.cancel()
-            mRenderJob = null
-            mInFlightInput = null
+            mMarkdownPreviewRenderer.cancelInFlight()
         }
         mIsPreviewDirty = true
         mPendingMarkdownText = null
     }
 
     private fun hasFontSizeChanged(): Boolean {
-        val lastRendered = mLastRenderedInput ?: return false
         val context = context ?: return false
-        return lastRendered.fontSize != clampFontSize(PrefUtils.getFontSize(context))
+        return mMarkdownPreviewRenderer.hasFontSizeChanged(clampFontSize(PrefUtils.getFontSize(context)))
     }
 
     internal fun needsRefresh(): Boolean {
         return mIsPreviewDirty ||
             hasFontSizeChanged() ||
-            (mLastRenderedInput == null && mRenderJob?.isActive != true)
+            !mMarkdownPreviewRenderer.hasRenderedOrActiveJob()
     }
 
     fun updateMarkdown(text: String) {
         if (!isPreviewVisible()) {
-            mRenderJob?.cancel()
-            mRenderJob = null
-            mInFlightInput = null
+            mMarkdownPreviewRenderer.cancelInFlight()
             mIsPreviewDirty = true
             mPendingMarkdownText = text
             return
@@ -371,38 +346,28 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         val markdown = mMarkdown ?: return
         val css = mCss ?: return
         val fontSize = clampFontSize(PrefUtils.getFontSize(requireContext()))
-        val input = MarkdownRenderInput(css, text, fontSize)
 
         mIsPreviewDirty = false
         mPendingMarkdownText = null
 
-        if (input == mLastRenderedInput && mRenderJob?.isActive != true) {
-            return
-        }
-        if (input == mInFlightInput && mRenderJob?.isActive == true) {
-            return
-        }
-
-        mRenderJob?.cancel()
-        mInFlightInput = input
-        mRenderJob = viewLifecycleOwner.lifecycleScope.launch {
-            val formattedContent = withContext(markdownDispatcher) {
-                getMarkdownFormattedContent(css, text, fontSize)
-            }
-            if (!isActive || mInFlightInput != input) {
-                return@launch
-            }
-            mInFlightInput = null
-            if (!isPreviewVisible() || mMarkdown !== markdown) {
+        mMarkdownPreviewRenderer.render(
+            scope = viewLifecycleOwner.lifecycleScope,
+            dispatcher = markdownDispatcher,
+            webView = markdown,
+            css = css,
+            text = text,
+            fontSize = fontSize,
+            isVisible = ::isPreviewVisible,
+            isCurrentWebView = { it === mMarkdown },
+            onSkippedWhileHidden = {
                 mIsPreviewDirty = true
                 mPendingMarkdownText = text
-                return@launch
-            }
-            mLastRenderedInput = input
-            // A new page starts at full height, and the find run on it anew takes it from there.
-            mFindViewport?.exit()
-            markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
-        }
+            },
+            onBeforeLoad = {
+                // A new page starts at full height, and the find run on it anew takes it from there.
+                mFindViewport?.exit()
+            },
+        )
     }
 
     override fun findAllInPreview(query: String, onResults: (activeOrdinal: Int, total: Int) -> Unit) {
@@ -430,9 +395,3 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         mFindViewport?.exit()
     }
 }
-
-internal data class MarkdownRenderInput(
-    val css: String,
-    val text: String,
-    val fontSize: Int
-)

@@ -90,7 +90,6 @@ import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.FindHighlights
@@ -111,12 +110,13 @@ import com.automattic.simplenote.utils.SpaceTokenizer
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
-import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
-import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.MarkdownPreviewRenderer
+import com.automattic.simplenote.utils.markdown.bindMissingWebViewButton
+import com.automattic.simplenote.utils.markdown.configureMarkdownPreview
+import com.automattic.simplenote.utils.markdown.loadMarkdownPreviewCss
 import com.automattic.simplenote.utils.markdown.syncTextZoom
-import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import com.automattic.simplenote.utils.movedSelection
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
@@ -137,9 +137,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.wordpress.passcodelock.AppLockManager
@@ -304,14 +301,12 @@ class NoteEditorFragment :
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private val mMarkdownPreviewRenderer = MarkdownPreviewRenderer()
     private var mFindViewport: PreviewFindViewport? = null
     private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mScrollBeforeHistory: Int? = null
     // Where the pane's preview goes once an update has rendered it again.
     private var mPreviewScrollOverUpdate: Int? = null
-    private var mMarkdownRenderJob: Job? = null
-    private var mLastRenderedMarkdownInput: MarkdownRenderInput? = null
-    private var mInFlightMarkdownInput: MarkdownRenderInput? = null
     private var mIsMarkdownDirty = true
     private var mIsUpdatingHistoryPreview = false
     private val mHistoryMarkdownHandler = Handler(Looper.getMainLooper())
@@ -768,8 +763,6 @@ class NoteEditorFragment :
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
-                mMarkdown!!.turnOffLocalAccess()
-                mMarkdown!!.syncTextZoom(resources.configuration.fontScale)
                 // The editor under the preview is as tall as its text, which would still scroll the preview away.
                 mFindViewport = PreviewFindViewport(
                     mMarkdown!!,
@@ -778,47 +771,38 @@ class NoteEditorFragment :
                     listOf(rootView.findViewById(R.id.editor_content)),
                     onTouched = { mScrollKeeper?.cancel() }
                 )
-                mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        super.onPageFinished(view, url)
-                        if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler(Looper.getMainLooper()).postDelayed(
-                                {
-                                    // The editor scrolls to no saved position in a text too long to edit, and so
-                                    // has not started to save this page's. A note being read is not this page's.
-                                    if (!mIsLoadingNote && mNote?.simperiumKey != null) {
-                                        scrollKeeper()?.listen()
-                                    }
-
-                                    // A find scrolls to its match, which the saved position would undo.
-                                    if (mNote != null && mNote!!.simperiumKey != null &&
-                                        mFindViewport?.isOn != true
-                                    ) {
-                                        // A WebView measured to the text's height asks for no other when
-                                        // its page is longer, which would cut the page off there.
-                                        mMarkdown?.requestLayout()
-                                        val position = mPreviewScrollOverUpdate
-                                            ?: mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                                        mPreviewScrollOverUpdate = null
-                                        scrollKeeper()?.restore(
-                                            position,
-                                            waitsForContent = true
-                                        )
-                                    }
-                                },
-                                requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-                            )
-                            mTwoPaneFindController?.onPreviewContentLoaded()
+                mMarkdown!!.configureMarkdownPreview(
+                    activity = requireActivity(),
+                    preferences = mPreferences,
+                    noteKeyProvider = { mNote?.simperiumKey },
+                    shouldRestoreScroll = { mMarkdown?.visibility == View.VISIBLE },
+                    onRestoreScroll = { scrollY ->
+                        // The editor scrolls to no saved position in a text too long to edit, and so
+                        // has not started to save this page's. A note being read is not this page's.
+                        if (!mIsLoadingNote) {
+                            scrollKeeper()?.listen()
                         }
-                    }
-                }
-                mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
+
+                        // A find scrolls to its match, which the saved position would undo.
+                        if (mFindViewport?.isOn != true) {
+                            // A WebView measured to the text's height asks for no other when
+                            // its page is longer, which would cut the page off there.
+                            mMarkdown?.requestLayout()
+                            val position = mPreviewScrollOverUpdate ?: scrollY
+                            mPreviewScrollOverUpdate = null
+                            scrollKeeper()?.restore(
+                                position,
+                                waitsForContent = true
+                            )
+                        }
+                    },
+                    onPageLoaded = { mTwoPaneFindController?.onPreviewContentLoaded() },
+                )
+                mCss = loadMarkdownPreviewCss(requireContext())
             } else {
                 (rootView.findViewById<View>(R.id.stub_error) as ViewStub).inflate()
                 mError = mRootView!!.findViewById(R.id.error)
-                mRootView!!.findViewById<View>(R.id.button).setOnClickListener {
-                    BrowserUtils.launchBrowserOrShowError(requireContext(), BrowserUtils.URL_WEB_VIEW)
-                }
+                bindMissingWebViewButton(mRootView!!.findViewById(R.id.button))
             }
         }
 
@@ -1459,10 +1443,7 @@ class NoteEditorFragment :
         super.onDestroyView()
         mNoteRead?.cancel()
         mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
-        mLastRenderedMarkdownInput = null
+        mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mHasActiveView = false
         clearSearchMatchLocationCache()
@@ -1967,19 +1948,14 @@ class NoteEditorFragment :
 
     fun clearMarkdown() {
         mFindViewport?.exit(keepPosition = false)
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
-        mLastRenderedMarkdownInput = null
+        mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mMarkdown?.loadDataWithBaseURL("file:///android_asset/", mCss + "", "text/html", "utf-8", null)
     }
 
     fun hideMarkdown() {
         mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
+        mMarkdownPreviewRenderer.cancelInFlight()
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown != null) {
             mMarkdown!!.visibility = View.INVISIBLE
         } else {
@@ -2114,35 +2090,22 @@ class NoteEditorFragment :
         val markdown = mMarkdown ?: return
         val css = mCss ?: return
         val contentEditText = mContentEditText ?: return
-        val sourceText = contentEditText.previewTextContent
         val fontSize = NoteMarkdownFragment.clampFontSize(PrefUtils.getFontSize(requireContext()))
-        val input = MarkdownRenderInput(css, sourceText, fontSize)
 
-        if (input == mLastRenderedMarkdownInput && mMarkdownRenderJob?.isActive != true) {
-            return
-        }
-        if (input == mInFlightMarkdownInput && mMarkdownRenderJob?.isActive == true) {
-            return
-        }
-
-        mMarkdownRenderJob?.cancel()
-        mInFlightMarkdownInput = input
-        mMarkdownRenderJob = viewLifecycleOwner.lifecycleScope.launch {
-            val formattedContent = withContext(markdownDispatcher) {
-                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText, fontSize)
-            }
-            if (!isActive || mInFlightMarkdownInput != input) {
-                return@launch
-            }
-            mInFlightMarkdownInput = null
-            if (view == null || mMarkdown !== markdown || !isTabletMarkdownVisible()) {
-                return@launch
-            }
-            mLastRenderedMarkdownInput = input
-            // A new page starts at full height, and the find run on it anew takes it from there.
-            mFindViewport?.exit()
-            markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
-        }
+        mMarkdownPreviewRenderer.render(
+            scope = viewLifecycleOwner.lifecycleScope,
+            dispatcher = markdownDispatcher,
+            webView = markdown,
+            css = css,
+            text = contentEditText.previewTextContent,
+            fontSize = fontSize,
+            isVisible = { view != null && isTabletMarkdownVisible() },
+            isCurrentWebView = { it === mMarkdown },
+            onBeforeLoad = {
+                // A new page starts at full height, and the find run on it anew takes it from there.
+                mFindViewport?.exit()
+            },
+        )
     }
 
     fun setNote(noteID: String?, matchOffsets: String?) {
@@ -3109,9 +3072,7 @@ class NoteEditorFragment :
         if (!mIsMarkdownEnabled) {
             return
         }
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
+        mMarkdownPreviewRenderer.cancelInFlight()
         mNoteMarkdownFragment?.markPreviewDirty(cancelInFlight = true)
         mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         mHistoryMarkdownHandler.postDelayed(mHistoryMarkdownRunnable, HISTORY_MARKDOWN_COALESCE_DELAY_MS)
@@ -4389,7 +4350,7 @@ class NoteEditorFragment :
         }
         markdown.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
             // Between notes the last one's page can still answer, and its position is not the next one's to save.
-            val viewport = mFindViewport?.takeIf { mLastRenderedMarkdownInput != null }
+            val viewport = mFindViewport?.takeIf { mMarkdownPreviewRenderer.hasRendered() }
             if (isDoneCounting && viewport?.onFindResult(activeMatchOrdinal, numberOfMatches) != false) {
                 onResults(activeMatchOrdinal, numberOfMatches)
             }

@@ -17,9 +17,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ShortcutDialogFragmentTest {
     private val controllers = mutableListOf<ActivityController<AppCompatActivity>>()
 

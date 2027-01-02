@@ -2,19 +2,24 @@ package com.automattic.simplenote
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
-import android.view.View
-import androidx.annotation.LayoutRes
+import android.view.WindowManager
+import androidx.activity.ComponentDialog
 import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDialogFragment
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.FragmentActivity
+import com.automattic.simplenote.compose.ShortcutDialog
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.utils.DisplayUtils
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class ShortcutDialogFragment : AppCompatDialogFragment() {
     internal enum class Mode {
@@ -34,24 +39,28 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
         val currentContext = context
         val currentActivity = activity
         return if (currentContext != null && currentActivity != null) {
-            val view = View.inflate(requireContext(), getLayoutRes(), null)
-            MaterialAlertDialogBuilder(requireContext())
-                .setView(view)
-                .setPositiveButton(android.R.string.ok, null)
-                .create()
+            val isPreview = arguments?.getBoolean(ARG_IS_PREVIEW, false) ?: false
+            val mode = resolveMode(currentContext, currentActivity is NoteEditorActivity, isPreview)
+            ComponentDialog(currentContext).apply {
+                window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setCanceledOnTouchOutside(true)
+                setContentView(
+                    ComposeView(currentContext).apply {
+                        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                        setContent {
+                            SimplenoteTheme {
+                                ShortcutDialog(
+                                    mode = mode,
+                                    onDismiss = { this@ShortcutDialogFragment.dismiss() },
+                                )
+                            }
+                        }
+                    },
+                )
+            }
         } else {
             super.onCreateDialog(savedInstanceState)
-        }
-    }
-
-    @LayoutRes
-    private fun getLayoutRes(): Int {
-        val isPreview = arguments?.getBoolean(ARG_IS_PREVIEW, false) ?: false
-        return when (resolveMode(requireContext(), activity is NoteEditorActivity, isPreview)) {
-            Mode.ALL -> R.layout.dialog_shortcuts_all
-            Mode.LIST -> R.layout.dialog_shortcuts_list
-            Mode.EDITOR_PREVIEW -> R.layout.dialog_shortcuts_editor_preview
-            Mode.EDITOR_EDIT -> R.layout.dialog_shortcuts_editor_edit
         }
     }
 

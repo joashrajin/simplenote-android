@@ -27,6 +27,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 /**
@@ -415,6 +416,47 @@ class SimplenoteEditTextChecklistIconWindowTest {
         idleIconWindow()
     }
 
+    /** Native graphics, for lines that are lower than an icon. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun restoringASavedPositionBeforeTheFirstIconUpdateDoesNotJumpToTheCursor() {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val editor = SimplenoteEditText(activity)
+        val scroll = NestedScrollView(activity)
+        // Lines lower than an icon, so that giving icons and taking them away changes the height of the layout.
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, LOWER_THAN_AN_ICON_SP)
+        editor.setText((0 until 2 * CHECKLIST_COUNT).joinToString("\n") { "- [ ] item $it" })
+        scroll.addView(editor)
+        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        editor.processChecklistsOutsideUndoHistory()
+        assertTrue(editor.requestFocus())
+        editor.setSelection(checklistStarts(requireNotNull(editor.text))[85] + 2)
+        val target = HEIGHT * 16
+        // The first layout and draw scroll to the cursor. The restoring scroll then runs ahead of the icon update
+        // that the layout asked for, and the next layout ahead of that scroll.
+        relayout(scroll)
+        editor.viewTreeObserver.dispatchOnPreDraw()
+        editor.scrollViewportTo(scroll, target)
+        relayout(scroll)
+        idleIconWindow()
+        relayout(scroll)
+        // The hold ends and the surplus icons go. A scroll to the cursor is a smooth one, which frames compute.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        relayout(scroll)
+        editor.viewTreeObserver.dispatchOnPreDraw()
+        repeat(FRAMES) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            scroll.computeScroll()
+        }
+
+        assertEquals(target, scroll.scrollY)
+        controller.pause().stop().destroy()
+        idleIconWindow()
+    }
+
     @Test
     fun growingTheViewportGivesTheNewlyVisibleChecklistsAnIcon() {
         val controller = Robolectric.buildActivity(Activity::class.java)
@@ -634,5 +676,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
         const val BENCHMARK_CHECKLIST_COUNT = 500
         const val SMALL_MOVE = 300
         const val LINE_SPACING_EXTRA = 4f
+        const val LOWER_THAN_AN_ICON_SP = 14f
+        const val FRAMES = 10
     }
 }

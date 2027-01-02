@@ -2841,10 +2841,6 @@ class NoteEditorFragment :
         setNote(noteID, null)
     }
 
-    private fun getNoteContentString(): String {
-        return mContentEditText?.text?.toString() ?: ""
-    }
-
     /**
      * Share bottom sheet callbacks
      */

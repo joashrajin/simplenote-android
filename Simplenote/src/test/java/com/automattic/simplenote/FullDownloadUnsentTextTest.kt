@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 import com.simperium.client.BucketSchema
 import com.simperium.client.Change
@@ -749,6 +750,11 @@ class FullDownloadUnsentTextTest {
     @Test
     fun whatADownloadReplacedIsForgottenOnceItIsDone() {
         val app = deviceWithEditChangedElsewhere()
+        // The indexing at the start reports INDEX too, which must not be what this waits for.
+        Thread.getAllStackTraces().keys.filter { it.name == "note-reindexer" }.forEach {
+            it.join(10_000)
+            assertFalse("the notes are still being indexed", it.isAlive)
+        }
 
         app.downloadAgain()
 
@@ -820,6 +826,122 @@ class FullDownloadUnsentTextTest {
         assertEquals(false, wasHeld)
         assertEquals("changed elsewhere\nline one\ntyped", app.text(KEY))
         assertEquals(listOf("meanwhile"), app.notes.get(KEY).tags)
+    }
+
+    // Only notes are merged, so only their changes wait for a download to end.
+    @Test
+    fun aTagChangedHereIsSentWhileTheTagsAreDownloaded() {
+        server.await {
+            listOf("one", "two").forEach {
+                val data = JSONObject().put("name", it).put("index", 0)
+                server.change(server.account(ACCOUNT), "tag", it, data)
+            }
+        }
+        val app = deviceWith(KEY)
+        @Suppress("UNCHECKED_CAST")
+        val tags = app.buckets.getValue("tag") as Bucket<Tag>
+        fun onServer(key: String) =
+            server.await { server.account(ACCOUNT).entitiesOf("tag").getValue(key).data.getString("name") }
+        app.waitUntil("the tags are downloaded") { app.channel("tag").haveCompleteIndex() && tags.count() == 2 }
+        // So that the tags' change thread runs.
+        tags.get("one").apply { name = "first" }.save()
+        app.waitUntil("it is sent") { onServer("one") == "first" && app.sentChanges("tag").isEmpty() }
+        app.disconnect()
+        server.await {
+            val data = JSONObject().put("name", "second").put("index", 0)
+            server.change(server.account(ACCOUNT), "tag", "two", data)
+        }
+        server.holdsEntities = true
+        tags.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the tag is asked for") { server.requests.any { it.endsWith(":e:two.2") } }
+
+        tags.get("one").apply { name = "renamed" }.save()
+
+        app.waitUntil("the change is sent") { onServer("one") == "renamed" }
+        server.sendHeldEntities()
+    }
+
+    @Test
+    fun aLineRemovedAfterItWasSentStaysRemoved() {
+        val app = deviceWithAChangeWhoseAnswerIsLost("line one\ntyped\nmore")
+        app.editOffline("line one\ntyped")
+
+        app.downloadAndResend()
+
+        assertEquals("line one\ntyped", server.await { serverData(KEY).getString("content") })
+        assertEquals("line one\ntyped", app.text(KEY))
+        app.awaitAgreement()
+    }
+
+    @Test
+    fun whatWasSetSentAndTakenBackStaysTakenBack() {
+        val app = deviceWith(KEY)
+        server.holdsAnswers = true
+        app.edit(KEY) {
+            isDeleted = true
+            isPinned = true
+            isMarkdownEnabled = true
+            tags = listOf("here")
+        }
+        app.waitUntil("the server has the change") { server.await { serverData(KEY).getBoolean("deleted") } }
+        app.disconnect()
+        server.holdsAnswers = false
+        app.edit(KEY) {
+            isDeleted = false
+            isPinned = false
+            isMarkdownEnabled = false
+            tags = emptyList()
+        }
+        app.waitUntil("it is stored and queued") {
+            !app.notes.get(KEY).isDeleted && app.queuedChanges("note").any { it.key == KEY } && !app.isWriting()
+        }
+        server.await {
+            val data = JSONObject(serverData(KEY).toString()).put("tags", JSONArray(listOf("here", "there")))
+            server.change(server.account(ACCOUNT), "note", KEY, data)
+        }
+
+        app.downloadAndResend()
+
+        server.await {
+            val data = serverData(KEY)
+            assertEquals(false, data.getBoolean("deleted"))
+            assertEquals("[]", data.getJSONArray("systemTags").toString())
+            assertEquals("[\"there\"]", data.getJSONArray("tags").toString())
+        }
+        val note = app.notes.get(KEY)
+        assertEquals(
+            listOf(false, false, false, listOf("there")),
+            listOf(note.isDeleted, note.isPinned, note.isMarkdownEnabled, note.tags),
+        )
+        app.awaitAgreement()
+    }
+
+    // Simperium's insert only logs a failure, as this one does that finds no room.
+    @Test
+    fun aClashCopyWhoseInsertFailsLeavesTheNoteAsItWas() {
+        val app = deviceWith(KEY)
+        app.disconnect()
+        app.editOffline("buy bread and butter today")
+        editElsewhere("sell eggs tomorrow")
+        val synced = app.notes.getGhost(KEY).version
+        app.execSql(
+            "CREATE TRIGGER no_room BEFORE INSERT ON objects WHEN NEW.bucket = 'note' AND NEW.key != '$KEY' " +
+                "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+
+        app.notes.setChangeVersion(TOO_OLD)
+        app.reconnect()
+        app.waitUntil("the download is handled") {
+            (app.droppedWrites == 1 || app.text(KEY) == "sell eggs tomorrow") && !app.isWriting()
+        }
+
+        assertEquals("buy bread and butter today", app.text(KEY))
+        assertEquals(synced, app.notes.getGhost(KEY).version)
+        app.execSql("DROP TRIGGER no_room")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+        app.awaitAgreement()
+        app.assertKept("buy bread and butter today")
     }
 
     /** The method of Bucket that a download or merge writes the row through, or null for a save made here. */
@@ -950,12 +1072,10 @@ class FullDownloadUnsentTextTest {
         }
     }
 
-    private fun deviceWithAChangeWhoseAnswerIsLost() = deviceWith(KEY).apply {
+    private fun deviceWithAChangeWhoseAnswerIsLost(typed: String = "line one\ntyped") = deviceWith(KEY).apply {
         server.holdsAnswers = true
-        edit(KEY) { content = "line one\ntyped" }
-        waitUntil("the server has the change") {
-            server.await { serverData(KEY).getString("content") } == "line one\ntyped"
-        }
+        edit(KEY) { content = typed }
+        waitUntil("the server has the change") { server.await { serverData(KEY).getString("content") } == typed }
         disconnect()
         server.holdsAnswers = false
     }

@@ -411,6 +411,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
     private fun endDownload(task: Task) {
         val thread = task.finishedDownloadOf ?: return
+        // Not on the report of INDEX, which comes before the channel says that it has them all.
+        ((channels[thread] as? Channel)?.bucket?.schema as? Note.Schema)?.writeQueue?.forgetReplacedOnceStored()
         val download = downloads[thread]?.takeIf { it.login == login } ?: return
         val channel = channels[thread] as? Channel ?: return
 
@@ -1832,7 +1834,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val thread = threads[channel] ?: return false
             if (downloads[thread]?.isOver == false) return true
 
-            // A download in the same login. Simperium can fail to finish one, so it can't hold changes for good.
+            // A download in the same login, of the notes, which are the ones merged here.
+            if (thread != CHANGE_THREAD_PREFIX + Note.BUCKET_NAME) return false
+            // Simperium can fail to finish one, so it can't hold changes for good.
             val last = downloadMessages[channel] ?: return false
             return (channels[thread] as? Channel)?.haveCompleteIndex() == false &&
                 SystemClock.elapsedRealtime() - last < DOWNLOAD_SILENCE_MILLIS

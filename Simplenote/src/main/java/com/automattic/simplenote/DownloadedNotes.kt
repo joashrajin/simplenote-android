@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteWriteQueue
 import com.automattic.simplenote.models.content
@@ -13,6 +14,7 @@ import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
 import com.simperium.util.JSONDiff
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -183,14 +185,20 @@ internal class DownloadedNotes(
         if (here.sent.isNotEmpty()) {
             val sent = here.sent.lastOrNull { it.version == before.version && it.patch != null }
                 ?.let { asSent(before, it) }
+            val isTextSent = sent == null || sent.content != before.content
+            val isTextThere = sent != null && isTextSent && hasText(theirs.content, before.content, sent.content)
 
-            if (hasText(theirs.content, before.content, row.content)) {
+            // What the server has of what was sent must not be added to it again, nor come back once taken back here.
+            base = when {
+                sent == null -> before
+                isTextThere -> sent
+                else -> withWhatIsThere(before, sent, theirs)
+            }
+
+            if (hasText(theirs.content, base.content, row.content)) {
                 row.content = theirs.content
-            } else if (sent == null) {
+            } else if (isTextSent && !isTextThere) {
                 isUnsure = true
-            } else if (sent.content != before.content) {
-                // What the server has of our text must not be added to it again.
-                if (hasText(theirs.content, before.content, sent.content)) base = sent else isUnsure = true
             }
         }
 
@@ -200,6 +208,37 @@ internal class DownloadedNotes(
     private fun asSent(before: Ghost, sent: Sent): Ghost? = runCatching {
         Ghost(before.simperiumKey, before.version, JSONDiff.apply(before.diffableValue, sent.patch))
     }.getOrNull()
+
+    // [before] with what was sent of all but the text, as far as [theirs] has it.
+    private fun withWhatIsThere(before: Ghost, sent: Ghost, theirs: Ghost): Ghost {
+        val properties = JSONObject(before.diffableValue.toString())
+
+        for (name in sent.diffableValue.keys()) {
+            if (name == Note.CONTENT_PROPERTY) continue
+            val value = sent.diffableValue.get(name)
+            val there = theirs.diffableValue.opt(name) ?: continue
+
+            if (value is JSONArray && there is JSONArray) {
+                val entries = entriesThere(properties.optJSONArray(name) ?: JSONArray(), value, there)
+                properties.put(name, entries)
+            } else if (there.toString() == value.toString()) {
+                properties.put(name, value)
+            }
+        }
+
+        return Ghost(before.simperiumKey, before.version, properties)
+    }
+
+    // Entry by entry, as lists are merged.
+    private fun entriesThere(before: JSONArray, sent: JSONArray, there: JSONArray): JSONArray {
+        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
+
+        val old = entries(before)
+        val new = entries(sent)
+        val server = entries(there)
+        val kept = old.filter { it in new || it in server }
+        return JSONArray(kept + new.filter { it !in old && it in server })
+    }
 
     // The whole of [ours], either as it is or as something that was only added to.
     private fun hasText(server: String, before: String, ours: String) =
@@ -227,14 +266,21 @@ internal class DownloadedNotes(
 
     // Returns the key of the new note. Null if an earlier try has made it.
     private fun save(notes: Bucket<Note>, copy: Copy): String? {
-        if (rowData(notes, copy.key) != null) return null
+        if (hasRow(notes, copy.key)) return null
 
         // Not with Bucket.newObject, which writes through the guarded store.
         val note = notes.schema.buildWithDefaults(copy.key, JSONObject())
         note.bucket = notes
         ghosts.saveGhost(notes, Ghost(copy.key))
         save(notes, notes.newNoteLike(copy.like, copy.content, note))
+        // Simperium's insert only logs a failure, such as no room, and the commit must not go on without the copy.
+        if (!hasRow(notes, copy.key)) throw SQLiteFullException("No room for a copy")
         return copy.key
+    }
+
+    private fun hasRow(notes: Bucket<Note>, key: String): Boolean {
+        val query = "SELECT 1 FROM objects WHERE bucket = ? AND key = ?"
+        return database.rawQuery(query, arrayOf(notes.name, key)).use { it.moveToFirst() }
     }
 
     private fun save(notes: Bucket<Note>, note: Note) =

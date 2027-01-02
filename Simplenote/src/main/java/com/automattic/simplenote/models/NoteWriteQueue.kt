@@ -56,7 +56,7 @@ interface ChangeThreadWrites {
     /** What the answer to a change that couldn't be applied brings, while its task stores the note of [key]. */
     fun answerBeingStored(bucket: Bucket<Note>, key: String): Ghost?
 
-    /** Every save made so far is stored, as the bucket reports a download. */
+    /** A download of all notes is over, and every save made so far is stored. */
     fun forgetReplaced(bucket: Bucket<Note>)
 }
 
@@ -204,6 +204,12 @@ class NoteWriteQueue private constructor(
         }
 
         action()
+    }
+
+    /** A download of all notes is over: what it replaced is forgotten once the saves made from it are stored. */
+    internal fun forgetReplacedOnceStored() = whenAllStored {
+        // Again once a failed save is stored, and not while one is still to come.
+        if (unsavedKeys.value.isEmpty()) changeThreadWrites?.forgetReplaced(bucket)
     }
 
     /** True once for each time that saves start to fail, for the one screen that says so out loud. */
@@ -450,11 +456,6 @@ class NoteWriteQueue private constructor(
 
         if (type == ChangeType.MODIFY || type == ChangeType.REMOVE) {
             key?.let { keepApartFromChange(it, isRemoval = type == ChangeType.REMOVE) }
-        }
-
-        if (type == ChangeType.INDEX) {
-            // Again once a failed save is stored, and not while one is still to come.
-            whenAllStored { if (unsavedKeys.value.isEmpty()) changeThreadWrites?.forgetReplaced(this.bucket) }
         }
 
         synchronized(lock) {

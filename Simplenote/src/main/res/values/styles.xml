@@ -277,6 +277,10 @@
         <item name="colorPrimary">@color/passcodelock_dialog_button_color</item>
     </style>
 
+    <style name="ThemeOverlay.Simplestyle.Passcode.Dialog.Destructive">
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.Simplenote.Button.DialogDestructive</item>
+    </style>
+
     <style name="Theme.Transparent" parent="Theme.Simplestyle" tools:targetApi="o_mr1">
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

@@ -100,7 +100,7 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     }
 
     private fun confirmLogOutToResetPasscode() {
-        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Passcode_Dialog_Destructive)
             .setTitle(R.string.passcode_log_out_to_reset)
             .setMessage(R.string.passcode_log_out_to_reset_message)
             .setPositiveButton(R.string.log_out) { _, _ -> logOutToResetPasscode() }

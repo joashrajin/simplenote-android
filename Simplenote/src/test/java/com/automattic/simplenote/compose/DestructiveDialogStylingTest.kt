@@ -169,8 +169,10 @@ class DestructiveDialogStylingTest {
         expectedPositive: Color,
         expectedNegative: Color,
     ) {
-        val themed = ContextThemeWrapper(composeRule.activity, R.style.Theme_Simplestyle_Passcode)
-        val dialog = MaterialAlertDialogBuilder(themed, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        val themed = ContextThemeWrapper(composeRule.activity, R.style.Theme_Simplestyle_Passcode).apply {
+            theme.applyStyle(R.style.Theme_Simplestyle_Passcode, true)
+        }
+        val dialog = MaterialAlertDialogBuilder(themed, R.style.ThemeOverlay_Simplestyle_Passcode_Dialog_Destructive)
             .setTitle(R.string.passcode_log_out_to_reset)
             .setMessage(R.string.passcode_log_out_to_reset_message)
             .setPositiveButton(R.string.log_out, null)

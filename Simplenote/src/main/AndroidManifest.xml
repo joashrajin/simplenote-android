@@ -184,10 +184,15 @@
 
         <activity
             android:name=".authentication.SimplenoteSignupActivity"
-            android:theme="@style/Style.Authentication" />
+            android:theme="@style/Style.Authentication"
+            android:windowSoftInputMode="adjustResize" />
 
+        <!-- Not recreated for a turned or resized window: Compose would end the autofill session then, and a password
+             manager would offer to save a password that was never sent. -->
         <activity android:name=".authentication.NewCredentialsActivity"
-            android:theme="@style/Style.Authentication"/>
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"
+            android:theme="@style/Style.Authentication"
+            android:windowSoftInputMode="adjustResize"/>
 
         <activity
             android:name="com.automattic.simplenote.StyleActivity"

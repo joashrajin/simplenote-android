@@ -43,7 +43,8 @@ internal fun MacrobenchmarkScope.openFirstNoteAndGoBack() {
 /** Log in finishes the landing screen, so only Sign up returns to it on back. */
 internal fun MacrobenchmarkScope.openSignupAndGoBack() {
     device.findObject(By.res(packageName, "button_signup")).click()
-    device.wait(Until.hasObject(By.res(packageName, "input_email")), UI_TIMEOUT_MS)
+    // A Compose test tag, which has no package in its resource id.
+    device.wait(Until.hasObject(By.res("input_email")), UI_TIMEOUT_MS)
     device.waitForIdle()
     device.pressBack()
     device.wait(Until.hasObject(By.res(packageName, "button_signup")), UI_TIMEOUT_MS)

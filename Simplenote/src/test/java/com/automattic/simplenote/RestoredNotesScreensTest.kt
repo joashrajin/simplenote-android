@@ -11,6 +11,10 @@ import android.os.Looper
 import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
@@ -18,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.authentication.SimplenoteSignupActivity
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -33,6 +38,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -54,6 +60,9 @@ import java.util.Calendar
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RestoredNotesScreensTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
     private val application = ApplicationProvider.getApplicationContext<Simplenote>()
     private val controllers = mutableListOf<ActivityController<*>>()
 
@@ -139,7 +148,7 @@ class RestoredNotesScreensTest {
         val expected = application.getString(R.string.restored_notes_notice, "o•••@example.com")
 
         assertEquals(expected, noticeOn(build(SimplenoteAuthenticationActivity::class.java)))
-        assertEquals(expected, noticeOn(emailScreen()))
+        assertEquals(expected, noticeOnEmailScreen())
     }
 
     @Test
@@ -148,13 +157,13 @@ class RestoredNotesScreensTest {
         val expected = application.getString(R.string.restored_notes_notice_no_email)
 
         assertEquals(expected, noticeOn(build(SimplenoteAuthenticationActivity::class.java)))
-        assertEquals(expected, noticeOn(emailScreen()))
+        assertEquals(expected, noticeOnEmailScreen())
     }
 
     @Test
     fun withoutWaitingNotesTheLoginScreensSayNothing() {
         assertNull(noticeOn(build(SimplenoteAuthenticationActivity::class.java)))
-        assertNull(noticeOn(emailScreen()))
+        assertNull(noticeOnEmailScreen())
     }
 
     @Test
@@ -214,6 +223,14 @@ class RestoredNotesScreensTest {
         shadowOf(Looper.getMainLooper()).idle()
         val notice = activity.findViewById<TextView>(R.id.restored_notes_notice)
         return notice?.takeIf { it.visibility == View.VISIBLE }?.text?.toString()
+    }
+
+    private fun noticeOnEmailScreen(): String? {
+        emailScreen().setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+        return composeRule.onAllNodesWithTag(AuthTags.NOTICE).fetchSemanticsNodes().singleOrNull()
+            ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
     }
 
     /** A note that the server never got, then what the backup agent does when a restore ends with a passcode. */

@@ -12,17 +12,19 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.PerformException
 import androidx.test.espresso.UiController
 import androidx.test.espresso.ViewAction
 import androidx.test.espresso.ViewInteraction
-import androidx.test.espresso.action.ViewActions
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.pressImeActionButton
 import androidx.test.espresso.action.ViewActions.typeText
@@ -46,9 +48,9 @@ import androidx.test.uiautomator.Until
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.compose.PasscodeScreenTags
 import com.automattic.simplenote.compose.SettingsScreenTags
-import com.google.android.material.textfield.TextInputLayout
 import org.hamcrest.Description
 import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
@@ -206,19 +208,22 @@ class ScreenshotTest {
 
     private fun login() {
         getViewById(R.id.button_login).perform(click())
-        getViewById(R.id.button_email).perform(click())
 
-        getViewById(R.id.input_email)
-            .perform(click())
-            .perform(replaceTextInCustomInput(BuildConfig.SCREENSHOT_EMAIL))
-            .perform(ViewActions.closeSoftKeyboard())
+        compose.waitUntil(LAUNCH_TIMEOUT) {
+            compose.onAllNodesWithTag(AuthTags.EMAIL).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithTag(AuthTags.EMAIL).performTextReplacement(BuildConfig.SCREENSHOT_EMAIL)
+        Espresso.closeSoftKeyboard()
+        // The password is typed on the screen behind "log in manually".
+        compose.onNodeWithTag(AuthTags.LINK).performScrollTo().performClick()
 
-        getViewById(R.id.input_password)
-            .perform(click())
-            .perform(replaceTextInCustomInput(BuildConfig.SCREENSHOT_PASSWORD))
-            .perform(ViewActions.closeSoftKeyboard())
-
-        getViewById(R.id.button).perform(click())
+        compose.waitUntil(LAUNCH_TIMEOUT) {
+            compose.onAllNodesWithTag(AuthTags.PASSWORD)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        compose.onNodeWithTag(AuthTags.PASSWORD).performTextReplacement(BuildConfig.SCREENSHOT_PASSWORD)
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag(AuthTags.ACTION).performScrollTo().performClick()
     }
 
     private fun relaunchSimplenote() {
@@ -567,24 +572,6 @@ class ScreenshotTest {
                     val parent = view.parent
                     return parent is ViewGroup && parentMatcher.matches(parent) &&
                         view == parent.getChildAt(position)
-                }
-            }
-        }
-
-        // Thanks to https://stackoverflow.com/a/47412904/809944
-        @JvmStatic
-        fun replaceTextInCustomInput(text: String): ViewAction {
-            return object : ViewAction {
-                override fun getConstraints(): Matcher<View> {
-                    return allOf(isDisplayed(), isAssignableFrom(TextInputLayout::class.java))
-                }
-
-                override fun getDescription(): String {
-                    return "Replace text in TextInputLayout view"
-                }
-
-                override fun perform(uiController: UiController, view: View) {
-                    (view as TextInputLayout).editText!!.setText(text)
                 }
             }
         }

@@ -7,15 +7,21 @@ import android.content.pm.ResolveInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.text.Spanned
-import android.text.style.ClickableSpan
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
@@ -59,8 +65,11 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class SignupFragmentCharacterizationTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     private lateinit var scenario: ActivityScenario<HiltTestActivity>
 
@@ -158,11 +167,11 @@ class SignupFragmentCharacterizationTest {
 
     @Test
     fun footerRowOpensTheTermsPageWhenABrowserIsInstalled() {
+        scenario.onActivity { activity -> registerBrowser(activity) }
+
+        clickTerms()
+
         scenario.onActivity { activity ->
-            registerBrowser(activity)
-
-            activity.findViewById<TextView>(com.simperium.R.id.text_footer).performClick()
-
             val started = shadowOf(activity).nextStartedActivity
             assertEquals(Intent.ACTION_VIEW, started.action)
             assertEquals(
@@ -174,41 +183,38 @@ class SignupFragmentCharacterizationTest {
 
     @Test
     fun footerRowWithoutABrowserShowsTheBrowserErrorDialog() {
-        scenario.onActivity { activity ->
-            activity.findViewById<TextView>(com.simperium.R.id.text_footer).performClick()
-
-            assertNull(shadowOf(activity).nextStartedActivity)
-        }
+        clickTerms()
         ScreenshotHarness.settle()
 
         scenario.onActivity { activity ->
+            assertNull(shadowOf(activity).nextStartedActivity)
             assertEquals(activity.getString(R.string.simperium_error_browser), latestDialogMessage())
         }
     }
 
     @Test
-    fun footerIsAWholeRowClickWithNoLinkSpan() {
-        scenario.onActivity { activity ->
-            val footer = activity.findViewById<TextView>(com.simperium.R.id.text_footer)
-            val text = footer.text
-
-            assertTrue(footer.hasOnClickListeners())
-            assertNull(footer.movementMethod)
-            if (text is Spanned) {
-                assertTrue(text.getSpans(0, text.length, ClickableSpan::class.java).isEmpty())
-            }
-        }
+    fun footerIsAWholeRowClickWithNoLinkOfItsOwn() {
+        composeRule.onNodeWithTag(AuthTags.LINK)
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(
+                SemanticsMatcher("has no link annotation") { node ->
+                    node.config[SemanticsProperties.Text].all { it.getLinkAnnotations(0, it.length).isEmpty() }
+                },
+            )
     }
 
     private fun typeEmail(email: String) {
-        scenario.onActivity { activity ->
-            activity.findViewById<EditText>(R.id.email_edit_text).setText(email)
-        }
+        composeRule.onNodeWithTag(AuthTags.EMAIL).performTextInput(email)
         ScreenshotHarness.settle()
     }
 
     private fun clickSignup() {
-        scenario.onActivity { activity -> activity.findViewById<Button>(R.id.button).performClick() }
+        composeRule.onNodeWithTag(AuthTags.ACTION).performClick()
+    }
+
+    private fun clickTerms() {
+        composeRule.onNodeWithTag(AuthTags.LINK).performClick()
     }
 
     private fun registerBrowser(activity: HiltTestActivity) {

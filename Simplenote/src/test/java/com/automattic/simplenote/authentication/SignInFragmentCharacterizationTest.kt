@@ -4,17 +4,24 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.text.Spanned
-import android.text.style.ClickableSpan
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.authentication.magiclink.MagicLinkConfirmationFragment
+import com.automattic.simplenote.compose.AuthTags
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
@@ -48,8 +55,11 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class SignInFragmentCharacterizationTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
 
     private lateinit var scenario: ActivityScenario<HiltTestActivity>
 
@@ -176,9 +186,7 @@ class SignInFragmentCharacterizationTest {
         setNetworkAvailable(false)
         typeEmail(EMAIL)
 
-        scenario.onActivity { activity ->
-            activity.findViewById<android.widget.Button>(R.id.button).performClick()
-        }
+        composeRule.onNodeWithTag(AuthTags.ACTION).performClick()
         ScreenshotHarness.settle()
 
         scenario.onActivity { activity ->
@@ -195,8 +203,9 @@ class SignInFragmentCharacterizationTest {
     fun manualLoginRowWithAnEmailPassesItAndHidesTheEmailField() {
         typeEmail(EMAIL)
 
+        clickManualLogin()
+
         scenario.onActivity { activity ->
-            activity.findViewById<TextView>(R.id.sign_in_login_manually).performClick()
             assertManualLoginIntent(nextManualLoginIntent(activity), expectedEmail = EMAIL)
         }
     }
@@ -205,24 +214,23 @@ class SignInFragmentCharacterizationTest {
     fun manualLoginRowWithABlankEmailOnlyMarksTheLogin() {
         typeEmail("   ")
 
+        clickManualLogin()
+
         scenario.onActivity { activity ->
-            activity.findViewById<TextView>(R.id.sign_in_login_manually).performClick()
             assertManualLoginIntent(nextManualLoginIntent(activity), expectedEmail = null)
         }
     }
 
     @Test
-    fun manualLoginIsAWholeRowClickWithNoLinkSpan() {
-        scenario.onActivity { activity ->
-            val row = activity.findViewById<TextView>(R.id.sign_in_login_manually)
-            val text = row.text
-
-            assertTrue(row.hasOnClickListeners())
-            assertNull(row.movementMethod)
-            if (text is Spanned) {
-                assertTrue(text.getSpans(0, text.length, ClickableSpan::class.java).isEmpty())
-            }
-        }
+    fun manualLoginIsAWholeRowClickWithNoLinkOfItsOwn() {
+        composeRule.onNodeWithTag(AuthTags.LINK)
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(
+                SemanticsMatcher("has no link annotation") { node ->
+                    node.config[SemanticsProperties.Text].all { it.getLinkAnnotations(0, it.length).isEmpty() }
+                },
+            )
     }
 
     private fun signInFragment(): SignInFragment {
@@ -240,10 +248,12 @@ class SignInFragmentCharacterizationTest {
     }
 
     private fun typeEmail(email: String) {
-        scenario.onActivity { activity ->
-            activity.findViewById<EditText>(R.id.email_edit_text).setText(email)
-        }
+        composeRule.onNodeWithTag(AuthTags.EMAIL).performTextInput(email)
         ScreenshotHarness.settle()
+    }
+
+    private fun clickManualLogin() {
+        composeRule.onNodeWithTag(AuthTags.LINK).performClick()
     }
 
     private fun nextManualLoginIntent(activity: HiltTestActivity): Intent {

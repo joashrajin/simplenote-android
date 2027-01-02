@@ -1,123 +1,109 @@
 package com.automattic.simplenote.authentication
 
 import android.os.Bundle
-import android.os.CountDownTimer
-import android.os.SystemClock
-import android.text.method.LinkMovementMethod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.TextView
 import android.widget.Toast
-import androidx.annotation.StringRes
-import androidx.core.text.HtmlCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.text.htmlEncode
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
+import com.automattic.simplenote.compose.EmailSentScreen
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.ResendCooldownController
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
-import kotlin.math.ceil
 
 class ConfirmationFragment : Fragment() {
     private val viewModel: SignupViewModel by viewModels()
 
-    private var resendEmailButton: Button? = null
-    private var changeEmailButton: Button? = null
-    private var resendCooldownTimer: CountDownTimer? = null
-    private var cooldownEndElapsedRealtime: Long = 0L
+    private var isResendEnabled by mutableStateOf(true)
+    private var resendSecondsLeft by mutableStateOf<Int?>(null)
+    private val resendCooldown = ResendCooldownController(
+        onSecondsLeft = {
+            isResendEnabled = false
+            resendSecondsLeft = it
+        },
+        onFinished = {
+            isResendEnabled = !viewModel.isResending
+            resendSecondsLeft = null
+        },
+    )
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        val view = inflater.inflate(R.layout.fragment_confirmation, container, false)
-        cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
-        initUi(view)
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        isResendEnabled = !viewModel.isResending
+        resendSecondsLeft = null
+        resendCooldown.restoreState(savedInstanceState)
+        resendCooldown.resumeIfActive()
         viewModel.signupUiState.observe(viewLifecycleOwner, ::handleResendState)
-        return view
+        val message = confirmationMessage()
+        val support = supportMessage()
+        return authComposeView(inflater) {
+            EmailSentScreen(
+                message = message,
+                support = support,
+                isResendEnabled = isResendEnabled,
+                resendSecondsLeft = resendSecondsLeft,
+                onResend = ::resend,
+                onChangeEmail = ::changeEmail,
+            )
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
+        resendCooldown.saveState(outState)
     }
 
     override fun onDestroyView() {
-        resendCooldownTimer?.cancel()
-        resendCooldownTimer = null
-        resendEmailButton = null
-        changeEmailButton = null
+        resendCooldown.cancel()
         super.onDestroyView()
     }
 
-    private fun initUi(view: View) {
-        initEmailConfirmation(view.findViewById(R.id.email_confirmation_text)!!)
-        initActions(view)
-        initSupport(view.findViewById(R.id.support_text)!!)
-    }
-
-    private fun initEmailConfirmation(emailConfirmation: TextView) {
+    private fun confirmationMessage(): String {
         val args = arguments
         val isSignup = args?.getBoolean(IS_SIGNUP_KEY, true) ?: true
         val email = args?.getString(CONFIRMATION_EMAIL_KEY).orEmpty()
-        val boldEmail = "<b>" + email.htmlEncode() + "</b>"
-        @StringRes val stringRes = if (isSignup) {
-            R.string.email_confirmation_text
-        } else {
-            R.string.magic_link_request_login_dialog
-        }
-        val emailConfirmationText = HtmlCompat.fromHtml(
-            String.format(getString(stringRes), boldEmail),
-            HtmlCompat.FROM_HTML_MODE_LEGACY
-        )
-        emailConfirmation.text = emailConfirmationText
+        val stringRes = if (isSignup) R.string.email_confirmation_text else R.string.magic_link_request_login_dialog
+        return getString(stringRes, "<b>" + email.htmlEncode() + "</b>")
     }
 
-    private fun initActions(view: View) {
-        resendEmailButton = view.findViewById(R.id.resend_email_button)
-        changeEmailButton = view.findViewById(R.id.change_email_button)
+    private fun supportMessage(): String {
+        val supportEmail = getString(R.string.support_email)
+        return getString(R.string.support_text, "<a href='mailto:$supportEmail'>$supportEmail</a>")
+    }
 
-        if (viewModel.isResending) {
-            resendEmailButton?.isEnabled = false
+    private fun resend() {
+        if (viewModel.isResending || resendCooldown.isActive()) {
+            return
         }
-
-        resendEmailButton?.setOnClickListener {
-            if (viewModel.isResending || isCooldownActive()) {
-                return@setOnClickListener
-            }
-            val email = arguments?.getString(CONFIRMATION_EMAIL_KEY)
-            if (email.isNullOrBlank()) {
-                return@setOnClickListener
-            }
-            if (NetworkUtils.isNetworkAvailable(view.context)) {
-                viewModel.isResending = true
-                resendEmailButton?.isEnabled = false
-                showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
-                LoginLinkRequests.record(requireContext(), email)
-                viewModel.signup(email, SignupFragment.buildSignupRequest(email))
-            } else {
-                Toast.makeText(
-                    view.context,
-                    getString(R.string.simperium_dialog_message_network),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
+        val email = arguments?.getString(CONFIRMATION_EMAIL_KEY)
+        if (email.isNullOrBlank()) {
+            return
         }
-
-        changeEmailButton?.setOnClickListener {
-            if (parentFragmentManager.backStackEntryCount > 0) {
-                parentFragmentManager.popBackStack()
-            } else {
-                activity?.onBackPressedDispatcher?.onBackPressed()
-            }
+        if (NetworkUtils.isNetworkAvailable(requireContext())) {
+            viewModel.isResending = true
+            isResendEnabled = false
+            showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
+            LoginLinkRequests.record(requireContext(), email)
+            viewModel.signup(email, SignupFragment.buildSignupRequest(email))
+        } else {
+            Toast.makeText(context, getString(R.string.simperium_dialog_message_network), Toast.LENGTH_SHORT).show()
         }
+    }
 
-        val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
-        if (remainingCooldownMs > 0L) {
-            startResendCooldown(remainingCooldownMs)
+    private fun changeEmail() {
+        if (parentFragmentManager.backStackEntryCount > 0) {
+            parentFragmentManager.popBackStack()
+        } else {
+            activity?.onBackPressedDispatcher?.onBackPressed()
         }
     }
 
@@ -132,14 +118,14 @@ class ConfirmationFragment : Fragment() {
                     getString(R.string.confirmation_resend_email_success, state.email),
                     Toast.LENGTH_LONG,
                 ).show()
-                startResendCooldown(RESEND_COOLDOWN_MS)
+                resendCooldown.start()
             }
             is SignupUiState.Error -> {
                 viewModel.resetState()
                 viewModel.isResending = false
                 hideDialogProgress()
-                if (!isCooldownActive()) {
-                    resendEmailButton?.isEnabled = true
+                if (!resendCooldown.isActive()) {
+                    isResendEnabled = true
                 }
                 Toast.makeText(
                     context,
@@ -149,32 +135,6 @@ class ConfirmationFragment : Fragment() {
             }
             is SignupUiState.Waiting -> Unit
         }
-    }
-
-    private fun isCooldownActive(): Boolean = cooldownEndElapsedRealtime > SystemClock.elapsedRealtime()
-
-    private fun startResendCooldown(durationMs: Long) {
-        resendCooldownTimer?.cancel()
-        cooldownEndElapsedRealtime = SystemClock.elapsedRealtime() + durationMs
-        resendEmailButton?.isEnabled = false
-        updateCooldownButtonLabel(durationMs)
-        resendCooldownTimer = object : CountDownTimer(durationMs, COUNTDOWN_INTERVAL_MS) {
-            override fun onTick(millisUntilFinished: Long) {
-                updateCooldownButtonLabel(millisUntilFinished)
-            }
-
-            override fun onFinish() {
-                cooldownEndElapsedRealtime = 0L
-                resendCooldownTimer = null
-                resendEmailButton?.isEnabled = !viewModel.isResending
-                resendEmailButton?.setText(R.string.confirmation_resend_email)
-            }
-        }.start()
-    }
-
-    private fun updateCooldownButtonLabel(millisRemaining: Long) {
-        val secondsRemaining = ceil(millisRemaining / 1_000.0).toInt().coerceAtLeast(1)
-        resendEmailButton?.text = getString(R.string.confirmation_resend_email_cooldown, secondsRemaining)
     }
 
     private fun showProgressDialog(label: String) {
@@ -191,23 +151,9 @@ class ConfirmationFragment : Fragment() {
         SimplenoteProgressDialogFragment.dismiss(parentFragmentManager)
     }
 
-    private fun initSupport(support: TextView) {
-        val supportEmail = getString(R.string.support_email)
-        val link = "<a href='mailto:$supportEmail'>$supportEmail</a>"
-        val supportText = HtmlCompat.fromHtml(
-            String.format(getString(R.string.support_text), link),
-            HtmlCompat.FROM_HTML_MODE_LEGACY
-        )
-        support.text = supportText
-        support.movementMethod = LinkMovementMethod.getInstance()
-    }
-
     companion object {
         private const val CONFIRMATION_EMAIL_KEY = "CONFIRMATION_EMAIL_KEY"
         private const val IS_SIGNUP_KEY = "IS_SIGNUP_KEY"
-        private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
-        internal const val RESEND_COOLDOWN_MS = 60_000L
-        private const val COUNTDOWN_INTERVAL_MS = 1_000L
 
         @JvmStatic
         fun newInstance(email: String?, isSignUp: Boolean): ConfirmationFragment {

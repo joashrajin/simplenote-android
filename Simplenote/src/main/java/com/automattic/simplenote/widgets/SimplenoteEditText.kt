@@ -147,6 +147,9 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
     private var mChecklistViewport: View? = null
     private var mChecklistIconPinnedLimit = -1
+    private var mChecklistIconWindowPendingLayout = false
+    // Checklists converted under a layout and left without an icon, until the next update has seen them.
+    private var mChecklistIconsLeftOut = 0
     private val mReleaseChecklistIconHold = Runnable {
         mChecklistIconPinnedLimit = -1
         scheduleChecklistIconWindowUpdate()
@@ -540,6 +543,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     override fun setText(text: CharSequence?, type: TextView.BufferType?) {
         // Another text altogether, so a scroll to the old one's cursor is over.
         mFollowingCursor = false
+        mChecklistIconsLeftOut = 0
         // Before the watchers hear of the new text, so that none of them reads the old held one or none.
         // TextView also sets its own text again for some of its settings, and what is held goes with that text.
         if (text !== editableText) {
@@ -680,7 +684,24 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mKeepScrollPosition = false
         mCursorScrollOwed = false
         mFollowCursorAtIconUpdate = false
+        mChecklistIconWindowPendingLayout = false
         super.onDetachedFromWindow()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (mChecklistIconWindowPendingLayout && layout != null) {
+            mChecklistIconWindowPendingLayout = false
+            val scrollView = findChecklistScrollView()
+            if (
+                scrollView != null &&
+                (mCursorScrollOwed || mFollowingCursor || isCursorInView(scrollView, scrollView.height))
+            ) {
+                mFollowCursorAtIconUpdate = true
+                mKeepScrollPosition = false
+            }
+            scheduleChecklistIconWindowUpdate()
+        }
     }
 
     // Updates the ImageSpan drawable to the new checked state
@@ -1011,16 +1032,47 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             return
         }
 
+        val scrollView = findChecklistScrollView()
+        // Without a layout there is nothing to reflow, so icons left out now call for no rebuild later.
+        val hadLayout = layout != null
+        val iconLimitProvider: () -> Int = if (scrollView == null) {
+            { editable.length }
+        } else if (!hadLayout) {
+            // Only the first screen gets icons until a layout can say where the window ends.
+            mChecklistIconWindowPendingLayout = true
+            val firstScreenLimit by lazy { firstScreenIconLimit(editable) }
+            val untilLayout = { maxOf(firstScreenLimit, mChecklistIconPinnedLimit) }
+            untilLayout
+        } else {
+            val iconWindow = ensureChecklistIconWindow()
+            val viewportHeight = scrollView.height
+            val visibleBottom = scrollView.scrollY - topWithin(scrollView) + viewportHeight
+            {
+                val currentLayout = layout
+                if (currentLayout == null) {
+                    mChecklistIconPinnedLimit
+                } else {
+                    var limit = iconWindow.limitOffset(currentLayout, visibleBottom, viewportHeight, editable.length)
+                    if (isFocused && mCursorScrollOwed && selectionEnd >= 0) {
+                        limit = maxOf(limit, selectionEnd)
+                    }
+                    if (mChecklistIconPinnedLimit >= 0) maxOf(limit, mChecklistIconPinnedLimit) else limit
+                }
+            }
+        }
+
         var hasMatches = false
         mIsConvertingChecklists = true
         try {
             ChecklistUtils.addEditorChecklistSpans(
-                context,
-                editable,
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
-                paraStart,
-                paraEnd
+                context = context,
+                editable = editable,
+                checkedColor = ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
+                uncheckedColor = ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
+                rangeStart = paraStart,
+                rangeEnd = paraEnd,
+                iconLimitProvider = iconLimitProvider,
+                onIconsLeftOut = { if (hadLayout) mChecklistIconsLeftOut += it }
             ) {
                 hasMatches = true
                 sortSpans(editable)
@@ -1039,6 +1091,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             mChecklistAccessibilityHelper?.invalidateRoot()
         }
         scheduleChecklistIconWindowUpdate()
+    }
+
+    /**
+     * The end of the text that can be on the first screen, for use before there is a layout: no line is lower than
+     * [getLineHeight], so a quarter more than a display of them covers it.
+     */
+    private fun firstScreenIconLimit(editable: CharSequence): Int {
+        val lines = resources.displayMetrics.heightPixels * 5 / 4 / maxOf(1, lineHeight) + 1
+        var end = -1
+        repeat(lines) {
+            end = TextUtils.indexOf(editable, '\n', end + 1)
+            if (end < 0) {
+                return editable.length
+            }
+        }
+        return end
     }
 
     /**
@@ -1079,6 +1147,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
         // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
         val scrollView = findChecklistScrollView()
+        val awaitingFirstLayout = layout == null && mChecklistIconWindowPendingLayout
+        if (scrollView != null && awaitingFirstLayout && mChecklistIconPinnedLimit < 0) {
+            return
+        }
+        mChecklistIconWindowPendingLayout = false
         var limit = editable.length
         if (scrollView != null) {
             limit = checklistIconLimitAt(scrollView, scrollView.scrollY, editable.length)
@@ -1108,10 +1181,13 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             mFollowingCursor = false
         }
         val changes = iconWindow.apply(editable, limit, ::checkboxIconDrawable)
+        // The conversion reflowed the paragraphs of the checklists it gave no icon, as taking icons away would have.
+        val reflowed = changes + mChecklistIconsLeftOut
+        mChecklistIconsLeftOut = 0
         // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
         // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
         // more blocks, which makes drawing the note while typing slower.
-        if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
+        if (reflowed > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || reflowed >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing()
         } else if (changes > 0 && layout != null && layout.height != heightBefore) {
             // Icons that fit their lines, as with large fonts, move nothing.
@@ -1216,6 +1292,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mChecklistIconPinnedLimit = limit
         // The scroll these icons are for goes somewhere else, which ends any scroll to the cursor.
         mFollowingCursor = false
+        mFollowCursorAtIconUpdate = false
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
         cancelChecklistIconWindowUpdate()
         updateChecklistIconWindow()

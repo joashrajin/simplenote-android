@@ -196,8 +196,8 @@ sentry {
 
 buildscript {
     dependencies {
-        classpath "io.sentry:sentry-android-gradle-plugin:$sentryVersion"
-        classpath "io.github.takahirom.roborazzi:roborazzi-gradle-plugin:$roborazziVersion"
+        classpath "io.sentry:sentry-android-gradle-plugin:${rootProject.ext.sentryVersion}"
+        classpath "io.github.takahirom.roborazzi:roborazzi-gradle-plugin:${rootProject.ext.roborazziVersion}"
     }
 
     repositories {
@@ -222,8 +222,8 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-contrib:3.7.0'
     // Hilt instrumentation harness: HiltTestApplication (installed by SimplenoteAppRunner) and the
     // TestDataModule @TestInstallIn replacement of DataModule.
-    androidTestImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
-    kspAndroidTest "com.google.dagger:hilt-compiler:$google_dagger"
+    androidTestImplementation "com.google.dagger:hilt-android-testing:${rootProject.ext.google_dagger}"
+    kspAndroidTest "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
     // Infrastructure to test fragments
     testImplementation "androidx.arch.core:core-testing:2.2.0"
     testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
@@ -237,23 +237,23 @@ dependencies {
 
     // Roborazzi screenshot tests (screenshottest package): Robolectric native-graphics rendering,
     // ActivityScenario, and Hilt test components for launching @AndroidEntryPoint activities.
-    testImplementation "org.robolectric:robolectric:$robolectricVersion"
-    testImplementation "io.github.takahirom.roborazzi:roborazzi:$roborazziVersion"
+    testImplementation "org.robolectric:robolectric:${rootProject.ext.robolectricVersion}"
+    testImplementation "io.github.takahirom.roborazzi:roborazzi:${rootProject.ext.roborazziVersion}"
     testImplementation 'androidx.test:core:1.7.0'
     testImplementation 'androidx.test.espresso:espresso-core:3.7.0'
-    testImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
-    kspTest "com.google.dagger:hilt-compiler:$google_dagger"
+    testImplementation "com.google.dagger:hilt-android-testing:${rootProject.ext.google_dagger}"
+    kspTest "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
 
     // Fastlane screengrab for screenshots automation
-    androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
+    androidTestImplementation "tools.fastlane:screengrab:${rootProject.ext.screengrabVersion}"
     // Automattic and WordPress dependencies
     implementation 'com.automattic:simperium:v1.4.0'
     // Simperium brings this in, but only at runtime. GuardedAndroidClient builds a Simperium class that takes its client.
     compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
-    implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
-    implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
+    implementation "com.automattic:Automattic-Tracks-Android:${rootProject.ext.automatticTracksVersion}"
+    implementation "com.automattic.tracks:crashlogging:${rootProject.ext.automatticTracksVersion}"
     // The library above brings Sentry in, but only at runtime, and has no call that stops it.
-    implementation "io.sentry:sentry-android-core:$sentryAndroidVersion"
+    implementation "io.sentry:sentry-android-core:${rootProject.ext.sentryAndroidVersion}"
 
     // Kotlin's coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
@@ -269,11 +269,11 @@ dependencies {
     // Support for ViewModels and LiveData
     implementation "androidx.activity:activity-ktx:1.10.1"
     implementation "androidx.fragment:fragment-ktx:1.8.8"
-    implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:$androidxLifecycleVersion"
-    implementation "androidx.lifecycle:lifecycle-runtime-ktx:$androidxLifecycleVersion"
-    testImplementation "androidx.lifecycle:lifecycle-runtime-testing:$androidxLifecycleVersion"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-ktx:${rootProject.ext.androidxLifecycleVersion}"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:${rootProject.ext.androidxLifecycleVersion}"
+    testImplementation "androidx.lifecycle:lifecycle-runtime-testing:${rootProject.ext.androidxLifecycleVersion}"
     // Support for androidx Fragments
-    implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:$androidxLifecycleVersion"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:${rootProject.ext.androidxLifecycleVersion}"
 
     // Jetpack Compose (SimplenoteTheme bridge; screens arrive in later PRs). The BOM pins every
     // androidx.compose artifact version; it must also be applied to the test configurations,
@@ -297,8 +297,8 @@ dependencies {
     implementation 'net.openid:appauth:0.11.1'
 
     // Dagger Hilt dependencies
-    implementation "com.google.dagger:hilt-android:$google_dagger"
-    ksp "com.google.dagger:hilt-compiler:$google_dagger"
+    implementation "com.google.dagger:hilt-android:${rootProject.ext.google_dagger}"
+    ksp "com.google.dagger:hilt-compiler:${rootProject.ext.google_dagger}"
 
     implementation 'androidx.biometric:biometric:1.1.0'
 
@@ -330,6 +330,26 @@ static def loadPropertiesFromFile(inputFile) {
 
 static String toSnakeCase( String text ) {
     text.replaceAll( /([A-Z])/, /_$1/ ).replaceAll( /^_/, '' )
+}
+
+// Gradle 9 removed Project.exec; providers.exec also keeps the configuration cache aware of the command.
+def gitOutput(String... args) {
+    try {
+        return providers.exec {
+            commandLine(['git'] + args.toList())
+        }.standardOutput.asText.get().trim()
+    }
+    catch (ignored) {
+        return "<unknown>"
+    }
+}
+
+def gitHash() {
+    gitOutput('rev-parse', '--verify', '--short', 'HEAD')
+}
+
+def gitDescribe() {
+    gitOutput('describe', '--always', '--dirty=-dirty')
 }
 
 def secretBuildConfigKeys = [

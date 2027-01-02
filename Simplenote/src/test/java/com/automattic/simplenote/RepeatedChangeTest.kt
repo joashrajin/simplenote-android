@@ -41,7 +41,7 @@ import kotlin.concurrent.thread
  * asks for the version that the change made, which the app has by the time the answer is in.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = Application::class, shadows = [ShadowHeartbeatTask::class])
 class RepeatedChangeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val server = FakeSimperiumServer().apply { transformsOldChanges = true }
@@ -53,6 +53,7 @@ class RepeatedChangeTest {
 
     @After
     fun stop() {
+        ShadowHeartbeatTask.beforeSchedule = null
         apps.forEach { it.kill() }
         server.stop()
     }
@@ -630,6 +631,238 @@ class RepeatedChangeTest {
         server.sendHeldEntities()
 
         assertSynced(4, THEIRS_TOO.mine())
+    }
+
+    @Test
+    fun sendsAnAnsweredEditOnceWhenAnUnknownVersionAnswersFirst() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = false)
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsAnAnsweredEditOnceWhenAnOlderVersionAnswersFirst() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = true)
+
+        assertSynced(4, THEIRS_TOO.mine())
+        assertStillSyncs()
+    }
+
+    @Test
+    fun sendsAnEditMadeBeforeTheAnswerToAnEarlierOneOnce() {
+        askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown = false) {
+            edit(START.mine() + "more\n")
+            settle()
+        }
+
+        assertSynced(5, THEIRS_TOO.mine() + "more\n")
+        assertStillSyncs()
+    }
+
+    /**
+     * An edit reaches the server after two changes that the app hasn't had, so the app can apply neither the second of
+     * those nor the answer to the edit, and asks for versions 3 and 4. Until version 4 is there, only the server has the
+     * edit.
+     */
+    private fun askForTwoVersionsAroundTheAnswerToAnEdit(isFirstKnown: Boolean, meanwhile: () -> Unit = {}) {
+        startWithTheNote()
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        if (!isFirstKnown) server.await { server.account(ACCOUNT).versions.remove(Triple("note", KEY, 3)) }
+        server.holdsEntities = true
+        server.holdsAnswers = true
+        edit(START.mine())
+        waitForRequest("c:{")
+        meanwhile()
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+        waitForRequest("e:$KEY.4")
+
+        server.sendOldestHeldEntity()
+        // Time for what the app does about that answer alone.
+        settle()
+        server.holdsEntities = false
+        server.sendHeldEntities()
+    }
+
+    @Test
+    fun sendsAnEditThatTakesBackOneWhoseAnswerWasLost() {
+        editTwiceAroundAChangeThatDoesNotFit(secondEdit = START)
+
+        app.disconnect()
+        reconnectBeforeTheThreadTakesUpWhatWasMissed("note")
+
+        assertSynced(5, THEIRS_TOO)
+        assertStillSyncs()
+        assertNothingStored("note")
+    }
+
+    @Test
+    fun sendsASecondChangeOfATagWhenTheAnswerToItsFirstWasLost() {
+        startWithTheNote()
+        app.waitUntil("the tags' index is in") { tags().hasChangeVersion() }
+        app.awaitSleep("tag")
+        val first = changeTagElsewhere("work", index = 0)
+        server.await { server.socket.receive("tag", "c:[$first]") }
+        app.waitUntil("the tag arrives") { tag() == "work" }
+        val (_, third) = listOf(1, 2).map { changeTagElsewhere("work", it) }
+        server.holdsEntities = true
+        server.holdsAnswers = true
+        renameTag("job")
+        waitForRequest("c:{")
+        renameTag("post")
+        app.waitUntil("the second change waits") { app.queuedChanges("tag").isNotEmpty() }
+        server.await { server.socket.receive("tag", "c:[$third]") }
+        waitForRequest("e:$TAG.3")
+        server.holdsAnswers = false
+
+        app.disconnect()
+        reconnectBeforeTheThreadTakesUpWhatWasMissed("tag")
+
+        fun state() = listOf(tagOnServer(), tag())
+        app.waitUntil("the tag is synced") {
+            state() == listOf("post", "post") && app.sentChanges("tag").isEmpty() && app.queuedChanges("tag").isEmpty()
+        }
+        assertNothingStored("tag")
+    }
+
+    @Test
+    fun sendsALaterEditWhenAnAnswerIsHandledOffline() {
+        editTwiceAroundAChangeThatDoesNotFit(secondEdit = START.mine() + "more\n")
+        val wake = holdChangeThread("note")
+        server.await { server.sendHeldAnswers() }
+        app.waitUntil("the answer to the first edit waits") { app.receivedChanges("note").isNotEmpty() }
+        app.disconnect()
+        wake()
+        app.waitUntil("the answer is handled") { app.sentChanges("note").isEmpty() }
+
+        reconnectBeforeTheThreadTakesUpWhatWasMissed("note")
+
+        assertSynced(5, THEIRS_TOO.mine() + "more\n")
+        assertStillSyncs()
+        assertNothingStored("note")
+    }
+
+    @Test
+    fun sendsAnEditThatTakesBackOneWhoseAnswerHasOnlyArrived() {
+        editTwiceAroundAChangeThatDoesNotFit(secondEdit = START)
+        val wake = holdChangeThread("note")
+        server.await { server.sendHeldAnswers() }
+        app.waitUntil("the answer to the first edit waits") { app.receivedChanges("note").isNotEmpty() }
+        server.sendHeldEntities()
+        app.waitUntil("version 3 is stored") { copy()?.first == 3 }
+        // Time for what follows the store.
+        settle()
+
+        wake()
+
+        assertSynced(5, THEIRS_TOO)
+        assertStillSyncs()
+        assertNothingStored("note")
+    }
+
+    @Test
+    fun sendsALaterEditOnceWhenTheConnectionGoesAsItsLastAnswerIsHandled() = sendsALaterEditOnceWithoutAnAnswer {
+        var isHandled = false
+        ShadowHeartbeatTask.beforeSchedule = {
+            isHandled = true
+            it.disconnect()
+        }
+        server.sendHeldEntities()
+        assertTrue("the answer is handled", isHandled)
+    }
+
+    @Test
+    fun sendsALaterEditOnceWhenItsLastAnswerIsLost() = sendsALaterEditOnceWithoutAnAnswer {
+        app.disconnect()
+        server.holdsEntities = false
+    }
+
+    // The answer for version 3 is stored and that for version 4 never is. A change of another note moves the change
+    // version on, so no connection brings the changes of this note again.
+    private fun sendsALaterEditOnceWithoutAnAnswer(loseTheAnswer: () -> Unit) {
+        val text = START.mine() + "more\n"
+        editTwiceAroundAChangeThatDoesNotFit(secondEdit = text)
+        server.await { server.sendHeldAnswers() }
+        waitForRequest("e:$KEY.4")
+        server.sendOldestHeldEntity()
+        app.waitUntil("version 3 is stored") { copy()?.first == 3 }
+        // Time for what follows the store.
+        settle()
+        val other = server.await {
+            server.change(server.account(ACCOUNT), "note", "other", emptyNote().put("content", "other"))
+        }
+        push(other)
+        waitUntilApplied(other)
+
+        loseTheAnswer()
+        app.reconnect()
+
+        assertSynced(5, THEIRS_TOO.mine() + "more\n")
+        assertStillSyncs()
+        assertNothingStored("note")
+    }
+
+    /**
+     * Two edits of the note, the second waiting behind the first, which reaches the server after two changes that the
+     * app hasn't had. The app gets the second of those alone and asks for version 3. The answers to the first edit and
+     * for the version are held.
+     */
+    private fun editTwiceAroundAChangeThatDoesNotFit(secondEdit: String) {
+        startWithTheNote()
+        val (_, second) = elsewhere(THEIRS, THEIRS_TOO)
+        server.holdsEntities = true
+        server.holdsAnswers = true
+        edit(START.mine())
+        waitForRequest("c:{")
+        edit(secondEdit)
+        app.waitUntil("the second edit waits") { app.queuedChanges("note").isNotEmpty() }
+        push(second)
+        waitForRequest("e:$KEY.3")
+        server.holdsAnswers = false
+    }
+
+    // The bucket's thread sleeps through what arrives until it is woken, as when it misses Simperium's notify.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun holdChangeThread(bucket: String): () -> Unit {
+        app.awaitSleep(bucket)
+        val processor = ReflectionHelpers.getField<Any>(app.channel(bucket), "mChangeProcessor")
+        val asleep = ReflectionHelpers.getField<Any>(processor, "mRunLock")
+        ReflectionHelpers.setField(processor, "mRunLock", Any())
+
+        return { synchronized(asleep) { (asleep as java.lang.Object).notify() } }
+    }
+
+    // The next connection brings the missed changes, and the socket's thread is done with them before the bucket's
+    // thread wakes.
+    private fun reconnectBeforeTheThreadTakesUpWhatWasMissed(bucket: String) {
+        val wake = holdChangeThread(bucket)
+        server.holdsEntities = false
+        app.reconnect()
+        app.waitUntil("what was missed arrives") { app.receivedChanges(bucket).isNotEmpty() }
+        server.await {}
+        wake()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun tags() = app.buckets.getValue("tag") as Bucket<BucketObject>
+
+    private fun tag(): String? = runCatching { tags().get(TAG).properties.getString("name") }.getOrNull()
+
+    private fun renameTag(name: String) {
+        tags().get(TAG).apply { setProperty("name", name) }.save()
+        app.waitUntil("the tag's name is stored") { tag() == name }
+    }
+
+    private fun changeTagElsewhere(name: String, index: Int): JSONObject = server.await {
+        val data = JSONObject().put("name", name).put("index", index)
+        server.change(server.account(ACCOUNT), "tag", TAG, data)
+    }
+
+    private fun tagOnServer(): String? = server.await {
+        server.account(ACCOUNT).entitiesOf("tag")[TAG]?.data?.getString("name")
     }
 
     @Test
@@ -1476,6 +1709,10 @@ class RepeatedChangeTest {
         assertSynced(version + 1, text)
     }
 
+    // What an earlier request had dropped goes too, not only what the last one had.
+    private fun assertNothingStored(bucket: String) =
+        assertEquals("stored changes", emptySet<String>() to emptySet<String>(), app.storedChanges(bucket))
+
     private fun settle() {
         val end = System.currentTimeMillis() + SETTLE_MILLIS
         while (System.currentTimeMillis() < end) {
@@ -1489,6 +1726,7 @@ class RepeatedChangeTest {
     companion object {
         private const val ACCOUNT = "me"
         private const val KEY = "n"
+        private const val TAG = "work"
         private const val START = "line 1\nline 2\nline 3\nline 4\n"
         private const val THEIRS = "line 1 theirs\nline 2\nline 3\nline 4\n"
         private const val THEIRS_TOO = "line 1 theirs\nline 2 theirs\nline 3\nline 4\n"

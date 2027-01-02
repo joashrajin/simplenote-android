@@ -163,6 +163,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val bucketName = asked.bucketName
         val key = asked.key
 
+        // A task has been made to store it.
+        var isHandedOn = false
+
         // Nothing of it is stored.
         var isLeftOut = false
 
@@ -186,7 +189,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         var dropped: List<LocalChange>,
         val copyVersion: Int,
         val hadRow: Boolean,
-    )
+    ) {
+        val version = request.substringAfterLast('.').toIntOrNull()
+
+        fun isFor(bucketName: String, key: String) = bucketName == this.bucketName && key == this.key
+    }
 
     /** [version] is the change version that the server's list of missed changes ends at, once that is in. */
     private class CatchUp {
@@ -314,6 +321,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // What Simperium asked for as it couldn't apply a change, and has no answer yet. It outlasts a connection, as the
     // answer may not. Guarded by itself.
     private val rejected = mutableListOf<Rejected>()
+
+    // Those whose answer with data has come and isn't stored yet. Guarded by [rejected].
+    private val beingStored = mutableListOf<Rejected>()
 
     // The answer that the socket's thread passes on, and the one that a task of Simperium's pool stores.
     private val handedOver = ThreadLocal<EntityAnswer>()
@@ -521,7 +531,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             behind.clear()
             catchingUp.clear()
             ownChanges.clear()
-            synchronized(rejected) { rejected.clear() }
+            synchronized(rejected) {
+                rejected.clear()
+                beingStored.clear()
+            }
             unwrittenRows?.clear()
             deletedByServer.clear()
             closedUntil = 0
@@ -725,6 +738,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // the download's too.
     private fun forHandedOver(task: Runnable): Runnable {
         val answer = handedOver.get() ?: return task
+        answer.isHandedOn = true
 
         return Runnable { synchronized(answer.lock) { store(answer, task) } }
     }
@@ -735,23 +749,29 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
      * out, and what waited to be sent of the note goes back to be sent.
      */
     private fun store(answer: EntityAnswer, task: Runnable) {
-        val channel = channels[CHANGE_THREAD_PREFIX + answer.bucketName] as? Channel
-        // Looked at before the task, which can put back the row of a note that was deleted here.
-        val isMadeAgain = isMadeAgain(answer.asked)
-        answer.isLeftOut = isOvertaken(answer, channel)
+        try {
+            val channel = channels[CHANGE_THREAD_PREFIX + answer.bucketName] as? Channel
+            // Looked at before the task, which can put back the row of a note that was deleted here.
+            val isMadeAgain = isMadeAgain(answer.asked)
+            answer.isLeftOut = isOvertaken(answer, channel)
 
-        // A download counts what its task was given, so that runs too, and writes nothing.
-        if (!answer.isLeftOut || channel?.haveCompleteIndex() == false) {
-            answering.set(answer)
-            try {
-                task.run()
-            } finally {
-                answering.remove()
+            // A download counts what its task was given, so that runs too, and writes nothing.
+            if (!answer.isLeftOut || channel?.haveCompleteIndex() == false) {
+                answering.set(answer)
+                try {
+                    task.run()
+                } finally {
+                    answering.remove()
+                }
             }
-        }
 
-        queueAgain(answer.asked, isMadeAgain)
+            queueAgain(answer.asked, isMadeAgain)
+        } finally {
+            stoppedStoring(answer.asked)
+        }
     }
+
+    private fun stoppedStoring(asked: Rejected) = synchronized(rejected) { beingStored.remove(asked) }
 
     // Behind the synced copy, or at its version with a row that only the task could take something from. A row that a
     // process left behind its copy takes the answer.
@@ -794,6 +814,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val entity = entity(channel, key)
         // A note without a row has been deleted since, or can't be read. What was dropped stays stored then.
         if (!isDeletion && !isDeletionWaiting && entity == null) return
+        if (!isDeletion && !isDeletionWaiting && isAcceptedAhead(asked)) return
 
         unsent.forEach {
             forget(it.change)
@@ -806,6 +827,30 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         } else if (unsent.isNotEmpty() || entity?.isModified == true) {
             channel.queueLocalChange(key)
         }
+    }
+
+    // The server has a change of ours at a version newer than the synced copy and the one asked for, so the edit would
+    // be sent twice. Only while that version is asked for, as its answer then gets here too. An acknowledgement that
+    // has only arrived can still apply, and then nothing asks.
+    private fun isAcceptedAhead(asked: Rejected): Boolean {
+        val own = ownChanges[asked.bucketName to asked.key] ?: return false
+        val have = maxOf(asked.version ?: return false, ghostVersion(asked.bucketName, asked.key))
+
+        return synchronized(rejected) {
+            (rejected + beingStored).any {
+                val version = it.version
+                version != null && version > have && own.containsKey(version) && it.isFor(asked.bucketName, asked.key)
+            }
+        }
+    }
+
+    // Still asked for, and its version is a change of ours that the synced copy doesn't have.
+    private fun isOwnChangeToCome(asked: Rejected): Boolean {
+        val version = asked.version ?: return false
+
+        return synchronized(rejected) { asked in rejected } &&
+            version > ghostVersion(asked.bucketName, asked.key) &&
+            ownChanges[asked.bucketName to asked.key]?.containsKey(version) == true
     }
 
     // Of a note that is gone there is nothing to put back.
@@ -1644,27 +1689,48 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val request = answer.substringBefore('\n')
             if (revisions.isForALoad(request)) return null
 
-            val asked = synchronized(rejected) {
-                rejected.firstOrNull { it.request == request }?.also { rejected.remove(it) }
-            } ?: return null
             val version = request.substringAfterLast('.').toIntOrNull() ?: return null
-            val lock = changeLocks[asked.bucketName] ?: return null
+            // In one step, so that it is found in one list or the other.
+            val asked = synchronized(rejected) {
+                rejected.firstOrNull { it.request == request }?.also {
+                    rejected.remove(it)
+                    beingStored.add(it)
+                }
+            } ?: return null
+            val lock = changeLocks.getValue(asked.bucketName)
             val entityAnswer = EntityAnswer(asked, version, answer, lock)
+            if (entityAnswer.ghost != null) return entityAnswer
 
             // Not in the middle of what the change thread applies, which can make the note again.
-            if (entityAnswer.ghost == null) synchronized(lock) { queueAgain(asked, isMadeAgain(asked)) }
+            synchronized(lock) {
+                queueAgain(asked, isMadeAgain(asked))
+                stoppedStoring(asked)
+            }
+            return null
+        }
 
-            return entityAnswer.takeIf { it.ghost != null }
+        // A disconnect can end the delivery of an answer before Simperium has it. It is then lost with the connection,
+        // and the next one sees to it, see [queueUnanswered].
+        private fun keepAsUnanswered(answer: EntityAnswer) = synchronized(rejected) {
+            if (beingStored.remove(answer.asked)) rejected.add(answer.asked)
         }
 
         // What the answers to an earlier connection's requests would have put back, once this one has told the channel
-        // what it missed.
+        // what it missed. A version with a change of ours that the synced copy lacks is asked for again first, as what
+        // is queued over that copy would send the change twice.
         private fun queueUnanswered(bucketName: String) {
-            val answerless = synchronized(rejected) {
-                unanswered.filter { it.bucketName == bucketName && rejected.remove(it) }
-            }
             val lock = changeLocks[bucketName] ?: return
-            synchronized(lock) { answerless.forEach { queueAgain(it, isMadeAgain(it)) } }
+
+            synchronized(lock) {
+                // Taken off one at a time, as an earlier one is left to a later one of our own version.
+                unanswered.filter { it.bucketName == bucketName }.forEach {
+                    if (isOwnChangeToCome(it)) {
+                        senders[CHANGE_THREAD_PREFIX + bucketName]?.invoke(it.request.substringAfter(':'))
+                    } else if (synchronized(rejected) { rejected.remove(it) }) {
+                        queueAgain(it, isMadeAgain(it))
+                    }
+                }
+            }
         }
 
         // Also when the socket was given up on for going unanswered, so what is still on its way from it may be
@@ -1784,6 +1850,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             try {
                 pass(message)
             } finally {
+                handedOver.get()?.takeUnless { it.isHandedOn }?.let(::keepAsUnanswered)
                 handedOver.remove()
             }
 

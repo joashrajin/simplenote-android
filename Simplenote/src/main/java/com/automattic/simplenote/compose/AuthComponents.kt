@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.util.Patterns
 import android.view.View
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -48,9 +52,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
@@ -83,7 +91,10 @@ private const val NOT_FOCUSED = 0
 private const val FOCUSED = 1
 private const val FOCUSED_WITH_KEYBOARD = 2
 
-internal fun isValidEmail(text: CharSequence): Boolean = Patterns.EMAIL_ADDRESS.matcher(text).matches()
+internal fun isValidEmail(text: CharSequence): Boolean = Patterns.EMAIL_ADDRESS.matcher(text.trim()).matches()
+
+/** The address as it is sent: without the spaces that a paste or a keyboard suggestion can leave around it. */
+internal fun TextFieldState.emailAddress(): String = text.toString().trim()
 
 /**
  * The column of the sign-up and sign-in forms. It scrolls, and on large screens it keeps to the content column.
@@ -116,8 +127,10 @@ internal fun AuthForm(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** [onSubmit] gets the address when the keyboard's Done is pressed on a valid one. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier) {
+internal fun AuthEmailField(state: TextFieldState, onSubmit: (email: String) -> Unit, modifier: Modifier = Modifier) {
     val view = LocalView.current
     val configuration = LocalConfiguration.current
     val focusManager = LocalFocusManager.current
@@ -140,6 +153,12 @@ internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier
     // Read now: the field reports that it has no focus as soon as it is attached.
     val wasFocused = remember { focused }
     val focusRequester = remember { FocusRequester() }
+    // An address that Done could not send is marked until it is edited. Losing the focus does not mark it: the field
+    // reports that it has none as soon as it is attached.
+    var rejected by rememberSaveable { mutableStateOf(false) }
+    val clearsError = remember { InputTransformation { if (changes.changeCount > 0) rejected = false } }
+    // Undo changes the text without an edit that clears the mark, so a valid address is never shown as wrong.
+    val error = if (rejected && !isValidEmail(state.text)) stringResource(R.string.simperium_error_email) else null
     OutlinedTextField(
         state = state,
         modifier = modifier
@@ -155,9 +174,27 @@ internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier
                 }
                 isEnter
             }
-            .semantics { contentType = ContentType.EmailAddress },
+            .semantics {
+                contentType = ContentType.EmailAddress
+                if (error != null) error(error)
+            },
         label = { Text(stringResource(R.string.simperium_hint_email)) },
+        isError = error != null,
+        trailingIcon = error?.let { { Icon(painterResource(R.drawable.ic_warning_24dp), contentDescription = null) } },
+        supportingText = { FieldError(error) },
         lineLimits = TextFieldLineLimits.SingleLine,
+        inputTransformation = clearsError,
+        onKeyboardAction = KeyboardActionHandler { performDefaultAction ->
+            val email = state.emailAddress()
+            when {
+                isValidEmail(email) -> {
+                    performDefaultAction()
+                    onSubmit(email)
+                }
+                email.isEmpty() -> performDefaultAction()
+                else -> rejected = true
+            }
+        },
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.None,
             autoCorrectEnabled = false,
@@ -171,6 +208,20 @@ internal fun AuthEmailField(state: TextFieldState, modifier: Modifier = Modifier
             focusRequester.requestFocus()
         }
     }
+}
+
+/**
+ * The line under a field for its error. It is there without one too, so that nothing moves when one shows, and full
+ * width, so that a screen reader has it then as well and is told when it changes.
+ */
+@Composable
+internal fun FieldError(error: String?) {
+    Text(
+        text = error.orEmpty(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 private fun Configuration.hasHardwareKeyboard(): Boolean =

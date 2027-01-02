@@ -15,6 +15,7 @@ import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.compose.SignInScreen
+import com.automattic.simplenote.compose.emailAddress
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.RestoredNotes
@@ -88,7 +89,7 @@ class SignInFragment : MagicLinkableFragment() {
                     viewModel.resetState()
                     hideDialogProgress()
                     if (state.code == 429) {
-                        launchManualLogin(emailState.text.toString())
+                        launchManualLogin(emailState.emailAddress())
                     }
                     Toast.makeText(context, getString(state.messageRes), Toast.LENGTH_LONG).show()
                 }

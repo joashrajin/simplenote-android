@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -49,6 +50,28 @@ class SignInScreenTest {
 
         node(AuthTags.EMAIL).performTextInput("ada@example.com")
         node(AuthTags.ACTION).assertIsEnabled().performClick()
+
+        assertEquals(listOf("ada@example.com"), loggedIn)
+    }
+
+    @Test
+    fun spacesAroundTheAddressAreNotSent() {
+        setScreen()
+        node(AuthTags.EMAIL).performTextInput("  ada@example.com ")
+
+        node(AuthTags.ACTION).assertIsEnabled().performClick()
+        node(AuthTags.LINK).performClick()
+
+        assertEquals(listOf("ada@example.com"), loggedIn)
+        assertEquals(listOf("ada@example.com"), loggedInManually)
+    }
+
+    @Test
+    fun doneOnAValidAddressLogsIn() {
+        setScreen()
+        node(AuthTags.EMAIL).performTextInput(" ada@example.com ")
+
+        node(AuthTags.EMAIL).performImeAction()
 
         assertEquals(listOf("ada@example.com"), loggedIn)
     }

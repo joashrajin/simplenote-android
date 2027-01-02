@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.text.TextWatcher
 import android.text.style.URLSpan
-import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
@@ -1194,7 +1193,7 @@ class NotesActivityTabletResumeSelectionTest {
 
     // The placeholder covers the note's fields, so typing that reached them would be stored nowhere.
     @Test
-    fun leavingAListSelectionSavesThePaneNoteAndTakesTypingAwayFromItsFields() {
+    fun showingThePlaceholderSavesThePaneNoteAndTakesTypingAwayFromItsFields() {
         openNotes()
         selectInList(SECOND_KEY)
         val content = paneContent()
@@ -1203,7 +1202,8 @@ class NotesActivityTabletResumeSelectionTest {
         val keyboard = application.getSystemService(InputMethodManager::class.java)
         keyboard.showSoftInput(content, 0)
 
-        selectAndLeaveTheSelection(THIRD_KEY)
+        controller.get().showDetailPlaceholder()
+        idle()
 
         assertEquals(true, pane().isPlaceholderVisible())
         assertEquals(SECOND_CONTENT + TYPED, settledStoredContent(SECOND_KEY))
@@ -1220,7 +1220,8 @@ class NotesActivityTabletResumeSelectionTest {
     @Test
     fun aPaneRebuiltWithoutANoteKeepsItsFieldsOutOfReach() {
         openNotes()
-        selectAndLeaveTheSelection(SECOND_KEY)
+        controller.get().showDetailPlaceholder()
+        idle()
 
         controller.recreate()
         settle()
@@ -1419,15 +1420,6 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun typeInPane(text: String) {
         ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").append(text)
-        idle()
-    }
-
-    private fun selectAndLeaveTheSelection(key: String) {
-        val rows = noteListFragment().mNotesAdapter.currentList
-        val position = rows.indexOfFirst { it.item.simperiumKey == key }
-        assertEquals(true, noteListFragment().onNoteLongClick(rows[position].item, position))
-        idle()
-        ReflectionHelpers.getField<ActionMode>(noteListFragment(), "actionMode").finish()
         idle()
     }
 

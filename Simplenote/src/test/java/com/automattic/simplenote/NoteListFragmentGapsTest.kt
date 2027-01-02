@@ -47,6 +47,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -281,7 +282,7 @@ class NoteListFragmentGapsTest {
         val (_, fragment) = launch()
 
         fragment.searchNotes("re", isSubmit = false)
-        waitForSuggestions(fragment)
+        waitForSearch(fragment)
         deliver(fragment, listOf(first))
 
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
@@ -295,7 +296,7 @@ class NoteListFragmentGapsTest {
     fun clearingTheSearchHidesTheFilterChipStrip() {
         val (_, fragment) = launch()
         fragment.searchNotes("re", isSubmit = false)
-        waitForSuggestions(fragment)
+        waitForSearch(fragment)
         assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
 
         fragment.clearSearch()
@@ -558,14 +559,19 @@ class NoteListFragmentGapsTest {
         return clipboard.primaryClip?.getItemAt(0)?.text?.toString()
     }
 
-    // They are read on another thread once the delay after typing is over.
-    private fun waitForSuggestions(fragment: NoteListFragment) {
+    // The suggestions and the results are read on other threads once the delay after typing is over. Results that came
+    // later would replace the notes a test delivers.
+    private fun waitForSearch(fragment: NoteListFragment) {
         shadowOf(Looper.getMainLooper()).idleFor(NoteListViewModel.SEARCH_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (searchChipStrip(fragment).visibility != View.VISIBLE && System.nanoTime() < deadline) {
-            Thread.sleep(5)
+        while (System.nanoTime() < deadline) {
             idle()
+            val results = viewModel(fragment).noteList.value
+            val hasResults = results?.request?.rawSearch == "re" && !results.isPartial
+            if (hasResults && searchChipStrip(fragment).visibility == View.VISIBLE) return
+            Thread.sleep(5)
         }
+        fail("The search did not answer")
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

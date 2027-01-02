@@ -16,12 +16,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.text.style.TextAppearanceSpan
 import android.text.style.URLSpan
 import android.text.util.Linkify
 import android.util.SparseIntArray
@@ -113,6 +115,7 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.syncTextZoom
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
@@ -306,9 +309,16 @@ class NoteEditorFragment :
     // Where the pane's preview goes once an update has rendered it again.
     private var mPreviewScrollOverUpdate: Int? = null
     private var mMarkdownRenderJob: Job? = null
-    private var mLastRenderedMarkdownInput: Pair<String, String>? = null
-    private var mInFlightMarkdownInput: Pair<String, String>? = null
+    private var mLastRenderedMarkdownInput: MarkdownRenderInput? = null
+    private var mInFlightMarkdownInput: MarkdownRenderInput? = null
     private var mIsMarkdownDirty = true
+    private var mIsUpdatingHistoryPreview = false
+    private val mHistoryMarkdownHandler = Handler(Looper.getMainLooper())
+    private val mHistoryMarkdownRunnable = Runnable {
+        if (isAdded && view != null) {
+            updateMarkdownView()
+        }
+    }
     private var mIsPaused = false
 
     // Set from onStop() until the editor starts again.
@@ -605,11 +615,28 @@ class NoteEditorFragment :
             private val mActivity: Activity = requireActivity()
 
             override fun bindView(view: View?, context: Context?, cursor: Cursor?) {
-                (view as TextView).text = convertToString(cursor)
+                val textView = view as TextView
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                if (rawTitle.isBlank()) {
+                    val untitledContext = context ?: mActivity
+                    val untitled = SpannableString(untitledContext.getString(R.string.new_note_list))
+                    untitled.setSpan(
+                        TextAppearanceSpan(untitledContext, R.style.UntitledNoteAppearance),
+                        0,
+                        untitled.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    textView.text = untitled
+                } else {
+                    textView.text = rawTitle
+                }
             }
 
-            override fun convertToString(cursor: Cursor?): CharSequence? {
-                return cursor!!.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME))
+            override fun convertToString(cursor: Cursor?): CharSequence {
+                val rawTitle = cursor?.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)).orEmpty()
+                return rawTitle.ifBlank {
+                    (context ?: mActivity).getString(R.string.new_note_list)
+                }
             }
 
             override fun newView(context: Context?, cursor: Cursor?, parent: ViewGroup?): View? {
@@ -625,7 +652,11 @@ class NoteEditorFragment :
                 val sortOrder = SortOrder.fromPreference(
                     PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(
+                    filter.toString(),
+                    sortOrder,
+                    mNote?.simperiumKey,
+                )
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
@@ -737,6 +768,7 @@ class NoteEditorFragment :
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
                 mMarkdown!!.turnOffLocalAccess()
+                mMarkdown!!.syncTextZoom(resources.configuration.fontScale)
                 // The editor under the preview is as tall as its text, which would still scroll the preview away.
                 mFindViewport = PreviewFindViewport(
                     mMarkdown!!,
@@ -849,6 +881,7 @@ class NoteEditorFragment :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        mMarkdown?.syncTextZoom(newConfig.fontScale)
 
         // If the user changes configuration and is still traversing keywords, we need to keep the scroll to the last
         // keyword checked
@@ -1103,6 +1136,11 @@ class NoteEditorFragment :
             if (mKeyboardState.shouldShowKeyboardOnResume(contentEditText.hasFocus())) {
                 showSoftKeyboard()
             }
+        }
+
+        mMarkdown?.syncTextZoom(resources.configuration.fontScale)
+        if (mIsMarkdownEnabled && isTabletMarkdownVisible()) {
+            loadMarkdownData()
         }
     }
 
@@ -1419,6 +1457,7 @@ class NoteEditorFragment :
     override fun onDestroyView() {
         super.onDestroyView()
         mNoteRead?.cancel()
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         mMarkdownRenderJob?.cancel()
         mMarkdownRenderJob = null
         mInFlightMarkdownInput = null
@@ -1936,6 +1975,7 @@ class NoteEditorFragment :
     }
 
     fun hideMarkdown() {
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         mMarkdownRenderJob?.cancel()
         mMarkdownRenderJob = null
         mInFlightMarkdownInput = null
@@ -2074,7 +2114,8 @@ class NoteEditorFragment :
         val css = mCss ?: return
         val contentEditText = mContentEditText ?: return
         val sourceText = contentEditText.previewTextContent
-        val input = css to sourceText
+        val fontSize = NoteMarkdownFragment.clampFontSize(PrefUtils.getFontSize(requireContext()))
+        val input = MarkdownRenderInput(css, sourceText, fontSize)
 
         if (input == mLastRenderedMarkdownInput && mMarkdownRenderJob?.isActive != true) {
             return
@@ -2087,7 +2128,7 @@ class NoteEditorFragment :
         mInFlightMarkdownInput = input
         mMarkdownRenderJob = viewLifecycleOwner.lifecycleScope.launch {
             val formattedContent = withContext(markdownDispatcher) {
-                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText)
+                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText, fontSize)
             }
             if (!isActive || mInFlightMarkdownInput != input) {
                 return@launch
@@ -2105,6 +2146,7 @@ class NoteEditorFragment :
 
     fun setNote(noteID: String?, matchOffsets: String?) {
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         cancelLinkifyJob()
 
         val endedHistoryPreview = isLeavingNoteOfSheets(noteID) && closeSheetsBeforeNoteChange()
@@ -2596,11 +2638,17 @@ class NoteEditorFragment :
     }
 
     override fun afterTextChanged(editable: Editable) {
+        if (mIsUpdatingHistoryPreview) {
+            return
+        }
         mChecklistTyping?.afterTextChanged(editable)
         setTitleSpan(editable)
     }
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
+        if (mIsUpdatingHistoryPreview) {
+            return
+        }
         mIsMarkdownDirty = true
         mHasTypedSinceShown = true
         markLinksDirty()
@@ -2841,10 +2889,6 @@ class NoteEditorFragment :
         setNote(noteID, null)
     }
 
-    private fun getNoteContentString(): String {
-        return mContentEditText?.text?.toString() ?: ""
-    }
-
     /**
      * Share bottom sheet callbacks
      */
@@ -2879,7 +2923,18 @@ class NoteEditorFragment :
         ) { _, bundle ->
             // A preview that arrives late, e.g. sent to a pane that was removed, must not replace a note's text.
             if (isHistoryPreviewActive() && isHistoryOfOpenNote()) {
-                bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(::onHistoryUpdateNote)
+                val isDragging = bundle.getBoolean(HistoryBottomSheetDialog.RESULT_IS_DRAGGING, false)
+                bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let { content ->
+                    onHistoryUpdateNote(content, isDragging)
+                }
+            }
+        }
+        parentFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_PREVIEW_SETTLED,
+            this,
+        ) { _, _ ->
+            if (isHistoryPreviewActive() && isHistoryOfOpenNote()) {
+                onHistoryPreviewSettled()
             }
         }
     }
@@ -2983,6 +3038,7 @@ class NoteEditorFragment :
     }
 
     fun onHistoryCancelClicked() {
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         // Clear the preview only once the editor shows the note again: until then a sync must not take the revision.
         // A sheet the editor already closed, e.g. before it moved to another note, has no preview to leave.
         if (mIsHistoryPreviewActive) {
@@ -2994,6 +3050,7 @@ class NoteEditorFragment :
     }
 
     fun onHistoryRestoreClicked() {
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         if (mIsHistoryPreviewActive && !isHistoryOfOpenNote()) {
             // Close the sheet as Cancel does, so that the revision is not saved into another note.
             onHistoryCancelClicked()
@@ -3039,6 +3096,7 @@ class NoteEditorFragment :
     }
 
     fun onHistoryDismissed() {
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
         // The dialog reports its dismissal later. When the editor closed the preview itself, it already shows the
         // note again, and may have moved to another note or the placeholder since.
         if (mIsHistoryPreviewActive && historyViewModel?.didTapButton != true) {
@@ -3059,18 +3117,46 @@ class NoteEditorFragment :
         notifyEditorContentChangedForFind()
     }
 
-    fun onHistoryUpdateNote(content: String) {
-        // Looking at a revision isn't typing.
-        val hadTyped = mHasTypedSinceShown
+    fun onHistoryUpdateNote(content: String, isDragging: Boolean = false) {
         // A shorter revision clamps the scroll. Zero can also be an editor just rebuilt, which is left to its load.
         if (mScrollBeforeHistory == null) {
             mScrollBeforeHistory = mScrollView?.scrollY?.takeIf { it > 0 }
         }
-        showInEditor(content)
-        mHasTypedSinceShown = hadTyped
+        // Looking at a revision isn't typing: suppress TextWatcher side effects and keep title styling.
+        mIsUpdatingHistoryPreview = true
+        try {
+            showInEditor(content)
+            mContentEditText?.processChecklistsOutsideUndoHistory()
+        } finally {
+            mIsUpdatingHistoryPreview = false
+        }
+        setTitleSpan(mContentEditText?.text)
         mIsMarkdownDirty = true
-        updateMarkdownView()
+        if (isDragging) {
+            deferHistoryMarkdownUpdate()
+        } else {
+            mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
+            updateMarkdownView()
+        }
         markLinksDirty()
+        notifyEditorContentChangedForFind()
+    }
+
+    private fun deferHistoryMarkdownUpdate() {
+        if (!mIsMarkdownEnabled) {
+            return
+        }
+        mMarkdownRenderJob?.cancel()
+        mMarkdownRenderJob = null
+        mInFlightMarkdownInput = null
+        mNoteMarkdownFragment?.markPreviewDirty(cancelInFlight = true)
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
+        mHistoryMarkdownHandler.postDelayed(mHistoryMarkdownRunnable, HISTORY_MARKDOWN_COALESCE_DELAY_MS)
+    }
+
+    private fun onHistoryPreviewSettled() {
+        mHistoryMarkdownHandler.removeCallbacks(mHistoryMarkdownRunnable)
+        updateMarkdownView()
     }
 
     private fun dismissBottomSheet(bottomSheet: BottomSheetDialogBase?) {
@@ -4378,5 +4464,6 @@ class NoteEditorFragment :
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L
         private const val HISTORY_RELOAD_DELAY = 500L
+        internal const val HISTORY_MARKDOWN_COALESCE_DELAY_MS = 150L
     }
 }

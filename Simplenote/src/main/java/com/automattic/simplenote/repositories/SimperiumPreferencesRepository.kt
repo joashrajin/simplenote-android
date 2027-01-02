@@ -19,9 +19,7 @@ import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
@@ -270,19 +268,8 @@ class SimperiumPreferencesRepository @Inject constructor(
         removedIndex
     }
 
-    override fun preferencesChanged(): Flow<Unit> = callbackFlow {
-        val onSaveListener = Bucket.OnSaveObjectListener<Preferences> { _, _ -> trySend(Unit) }
-        val onDeleteListener = Bucket.OnDeleteObjectListener<Preferences> { _, _ -> trySend(Unit) }
-        val onNetworkChangeListener = Bucket.OnNetworkChangeListener<Preferences> { _, _, _ -> trySend(Unit) }
-        preferencesBucket.addOnSaveObjectListener(onSaveListener)
-        preferencesBucket.addOnDeleteObjectListener(onDeleteListener)
-        preferencesBucket.addOnNetworkChangeListener(onNetworkChangeListener)
-        awaitClose {
-            preferencesBucket.removeOnSaveObjectListener(onSaveListener)
-            preferencesBucket.removeOnDeleteObjectListener(onDeleteListener)
-            preferencesBucket.removeOnNetworkChangeListener(onNetworkChangeListener)
-        }
-    }.conflate().flowOn(ioDispatcher)
+    override fun preferencesChanged(): Flow<Unit> =
+        preferencesBucket.changeSignals(Unit).conflate().flowOn(ioDispatcher)
 
     override suspend fun sortOrder(): SortOrder = withContext(ioDispatcher) {
         val stored = try {

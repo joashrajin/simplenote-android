@@ -129,6 +129,22 @@ class DisplayUtilsTest {
     }
 
     @Test
+    fun calculateTwoPaneListWidthDpRespectsMinAndMaxBounds() {
+        assertEquals(260, DisplayUtils.calculateTwoPaneListWidthDp(600))
+        assertEquals(260, DisplayUtils.calculateTwoPaneListWidthDp(720))
+        assertEquals(294, DisplayUtils.calculateTwoPaneListWidthDp(840))
+        assertEquals(380, DisplayUtils.calculateTwoPaneListWidthDp(1280))
+    }
+
+    @Test
+    fun getTwoPaneListWidthPxReflectsWindowWidthAcrossBreakpoints() {
+        assertEquals(260, twoPaneListWidthPxOn("w600dp-h900dp-port"))
+        assertEquals(260, twoPaneListWidthPxOn("w720dp-h960dp-port"))
+        assertEquals(294, twoPaneListWidthPxOn("w840dp-h600dp-land"))
+        assertEquals(380, twoPaneListWidthPxOn("w1280dp-h800dp-xlarge-land"))
+    }
+
+    @Test
     fun getActionBarHeightHandlesNullAndValidContext() {
         assertEquals(0, DisplayUtils.getActionBarHeight(null))
 
@@ -159,5 +175,10 @@ class DisplayUtilsTest {
     private fun isTwoPaneOn(qualifiers: String): Boolean {
         RuntimeEnvironment.setQualifiers(qualifiers)
         return DisplayUtils.isTwoPane(Robolectric.buildActivity(Activity::class.java).create().get())
+    }
+
+    private fun twoPaneListWidthPxOn(qualifiers: String): Int {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        return DisplayUtils.getTwoPaneListWidthPx(Robolectric.buildActivity(Activity::class.java).create().get())
     }
 }

@@ -10,6 +10,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
+import kotlin.math.roundToInt
 
 /** Opens the links tapped in either Preview. */
 open class PreviewWebViewClient(private val activity: Activity) : WebViewClient() {
@@ -55,4 +56,20 @@ open class PreviewWebViewClient(private val activity: Activity) : WebViewClient(
 fun WebView.turnOffLocalAccess() {
     settings.allowFileAccess = false
     settings.allowContentAccess = false
+}
+
+private const val DEFAULT_TEXT_ZOOM = 100
+internal const val MIN_TEXT_ZOOM = 50
+internal const val MAX_TEXT_ZOOM = 300
+
+internal fun calculateTextZoom(fontScale: Float): Int {
+    if (!fontScale.isFinite()) {
+        return DEFAULT_TEXT_ZOOM
+    }
+    return (fontScale * 100f).roundToInt().coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+}
+
+/** Syncs WebView text zoom with Android system font scaling. */
+fun WebView.syncTextZoom(fontScale: Float) {
+    settings.textZoom = calculateTextZoom(fontScale)
 }

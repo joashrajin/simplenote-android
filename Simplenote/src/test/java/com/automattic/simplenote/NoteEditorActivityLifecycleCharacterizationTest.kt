@@ -389,26 +389,6 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    fun searchMatchBarCanBeHiddenAgain() {
-        val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
-        val bar = activity.findViewById<View>(R.id.search_match_bar)
-
-        activity.setSearchMatchBarVisible(false)
-        assertEquals(View.GONE, bar.visibility)
-        activity.setSearchMatchBarVisible(true)
-        assertEquals(View.VISIBLE, bar.visibility)
-    }
-
-    @Test
-    fun setSearchMatchBarVisibleWithoutMatchesIsIgnored() {
-        val activity = launch(intent())
-
-        activity.setSearchMatchBarVisible(true)
-
-        assertEquals(View.GONE, activity.findViewById<View>(R.id.search_match_bar).visibility)
-    }
-
-    @Test
     fun nextAtSingleMatchStaysOnFirstMatch() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
 

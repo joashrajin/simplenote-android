@@ -116,14 +116,14 @@ class TwoPaneListRowsTest {
             assertEquals(name, expectedWidth, list.width)
         }
 
-        step("two panes", 255) { turn(TWO_PANES) }
-        step("a wider window", 300) { turn("+w1000dp-h533dp") }
-        step("a turn that keeps two panes", 180) { turn("w600dp-h900dp-port") }
-        step("a row that moves", 180) { edit(OTHER, "Second, typed") }
-        step("full screen", 180) { toggleFullScreen() }
+        step("two panes", 299) { turn(TWO_PANES) }
+        step("a wider window", 350) { turn("+w1000dp-h533dp") }
+        step("a turn that keeps two panes", 260) { turn("w600dp-h900dp-port") }
+        step("a row that moves", 260) { edit(OTHER, "Second, typed") }
+        step("full screen", 260) { toggleFullScreen() }
         assertTrue(activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_LIST)!!.isHidden)
-        step("a wider window in full screen", 180) { turn("+w1000dp-h700dp") }
-        step("the list again", 300) { toggleFullScreen() }
+        step("a wider window in full screen", 260) { turn("+w1000dp-h700dp") }
+        step("the list again", 350) { toggleFullScreen() }
         step("one pane", 533) { turn(ONE_PANE) }
 
         assertEquals(emptySet<String>(), inexact)

@@ -44,6 +44,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.fillableData
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +67,7 @@ private const val STATE_PASSWORD = "STATE_PASSWORD"
 private const val STATE_PASSWORD_SELECTION = "STATE_PASSWORD_SELECTION"
 private const val STATE_PASSWORD_MARKED = "STATE_PASSWORD_MARKED"
 private const val STATE_PASSWORD_SHOWN = "STATE_PASSWORD_SHOWN"
+private const val HIDDEN_LETTER = "\u2022"
 
 /**
  * The fields of the password screen and how they are shown. The activity keeps them, so they are there before the
@@ -299,6 +301,7 @@ private fun PasswordField(
     }
     var hadFocus by remember { mutableStateOf(false) }
     var isTextFocused by remember { mutableStateOf(false) }
+    val length = form.password.text.length
     RestoredFocus { restoredFocus ->
         OutlinedSecureTextField(
             state = form.password,
@@ -324,6 +327,8 @@ private fun PasswordField(
                 .testTag(AuthTags.PASSWORD)
                 .semantics {
                     contentType = if (isLogin) ContentType.Password else ContentType.NewPassword
+                    // A secure field gives accessibility services the password itself, also while it shows dots.
+                    if (!form.isPasswordShown) editableText = AnnotatedString(HIDDEN_LETTER.repeat(length))
                     if (error != null) error(error)
                 },
             label = { Text(stringResource(R.string.simperium_hint_password)) },

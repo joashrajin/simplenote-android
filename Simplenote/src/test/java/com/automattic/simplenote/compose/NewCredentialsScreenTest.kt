@@ -316,6 +316,23 @@ class NewCredentialsScreenTest {
     }
 
     @Test
+    fun accessibilityServicesGetDotsWhileThePasswordIsHidden() {
+        setScreen()
+        password().performTextInput("hunter22")
+        val accessibilityText = { password().fetchSemanticsNode().config[SemanticsProperties.EditableText].text }
+
+        assertEquals("\u2022".repeat(8), accessibilityText())
+        // What a password manager saves is still the password.
+        password().assert(SemanticsMatcher("has the password to save") {
+            it.config[SemanticsProperties.FillableData].textValue?.toString() == "hunter22"
+        })
+
+        toggle().performClick()
+
+        assertEquals("hunter22", accessibilityText())
+    }
+
+    @Test
     fun theFieldsAskAutofillForAnAddressAndAPassword() {
         setScreen()
 

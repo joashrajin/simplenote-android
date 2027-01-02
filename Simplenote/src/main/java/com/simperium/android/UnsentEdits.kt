@@ -102,7 +102,8 @@ internal class UnsentEdits(private val database: SQLiteDatabase) {
             if (!isMade) {
                 database.execSQL(
                     "CREATE TABLE IF NOT EXISTS $TABLE " +
-                        "(bucket TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (bucket, key))",
+                        "(bucket TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, " +
+                        "PRIMARY KEY (bucket, key))",
                 )
                 isMade = true
             }

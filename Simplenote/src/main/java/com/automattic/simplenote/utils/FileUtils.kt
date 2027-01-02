@@ -7,6 +7,7 @@ import android.webkit.MimeTypeMap
 import java.io.BufferedReader
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.Locale
 
@@ -16,12 +17,25 @@ object FileUtils {
 
     @JvmStatic
     @Throws(IOException::class)
-    fun readFile(context: Context, uri: Uri): String = buildString {
-        val inputStream = context.contentResolver.openInputStream(uri)
+    fun openInputStream(context: Context, uri: Uri): InputStream =
+        context.contentResolver.openInputStream(uri)
             ?: throw FileNotFoundException("Unable to open input stream")
 
-        BufferedReader(InputStreamReader(inputStream)).use { reader ->
-            reader.forEachLine { line ->
+    @JvmStatic
+    @Throws(IOException::class)
+    fun openReader(context: Context, uri: Uri): BufferedReader =
+        BufferedReader(InputStreamReader(openInputStream(context, uri), Charsets.UTF_8))
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun readFile(context: Context, uri: Uri): String = readText(openReader(context, uri))
+
+    /** The text of [reader] with every line ending as a newline; closes it. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun readText(reader: BufferedReader): String = buildString {
+        reader.use {
+            it.forEachLine { line ->
                 append(line)
                 append("\n")
             }

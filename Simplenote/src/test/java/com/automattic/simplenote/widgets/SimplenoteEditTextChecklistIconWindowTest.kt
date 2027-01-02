@@ -27,6 +27,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 /**
@@ -234,13 +235,76 @@ class SimplenoteEditTextChecklistIconWindowTest {
     }
 
     @Test
-    fun theNoteOpeningStripsMostIconsAndRebuildsTheLayoutOnce() {
-        val (_, editor) = editorInScrollView(CountingEditText(context))
+    fun theNoteOpeningAttachesOnlyInitialViewportIconsAndRebuildsTheLayoutOnce() {
+        val (scroll, editor) = editorInScrollView(CountingEditText(context))
+        val text = requireNotNull(editor.text)
+        var iconsRemoved = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsRemoved++
+                }
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
 
         editor.processChecklists()
         idleIconWindow()
 
+        assertEquals("Expected zero off-screen icon removals on open", 0, iconsRemoved)
         assertEquals(1, editor.fixLineSpacingCount)
+        val limit = iconWindowLimit(scroll, editor, text)
+        assertEquals(checklistStarts(text).takeWhile { it <= limit }, iconStarts(text).sorted())
+        assertTrue("Expected off-screen checklists to stay without icons", iconStarts(text).size < CHECKLIST_COUNT)
+    }
+
+    @Test
+    fun openingBeforeFirstLayoutGivesTheFirstScreenItsIconsAndTrimsThemOnceLaidOut() {
+        val scroll = NestedScrollView(context)
+        val editor = CountingEditText(context)
+        editor.setText(noteContent())
+        scroll.addView(editor)
+        val text = requireNotNull(editor.text)
+        var iconsRemoved = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsRemoved++
+                }
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+
+        editor.processChecklistsOutsideUndoHistory()
+        idleIconWindow()
+        assertEquals("Every checklist is converted", CHECKLIST_COUNT, checklistStarts(text).size)
+        val before = iconStarts(text).sorted()
+        val screenLines = context.resources.displayMetrics.heightPixels / editor.lineHeight
+        assertTrue("Expected icons for a whole display of lines, got ${before.size}", before.size > screenLines)
+        assertTrue("Expected no icons far past the display", before.size < CHECKLIST_COUNT)
+        assertEquals(checklistStarts(text).take(before.size), before)
+
+        relayout(scroll)
+        idleIconWindow()
+
+        val limit = iconWindowLimit(scroll, editor, text)
+        assertEquals(checklistStarts(text).takeWhile { it <= limit }, iconStarts(text).sorted())
+        assertEquals("Expected only the surplus to be taken away", before.size - iconStarts(text).size, iconsRemoved)
+        assertEquals(0, editor.fixLineSpacingCount)
+        assertTrue("Expected visible icons after layout", iconStarts(text).isNotEmpty())
+        assertTrue("Expected off-screen checklists to stay without icons", iconStarts(text).size < CHECKLIST_COUNT)
     }
 
     @Test
@@ -253,6 +317,162 @@ class SimplenoteEditTextChecklistIconWindowTest {
         assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack { editor, scroll ->
             editor.scrollViewportToOffset(scroll, 0, false)
         }
+    }
+
+    @Test
+    fun openingAtANonZeroSavedPositionLandsOnTheTargetWithoutAddingIconsBackAfterScroll() {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val editor = CountingEditText(activity)
+        val scroll = NestedScrollView(activity)
+        editor.setText(noteContent())
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        scroll.addView(editor)
+        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        relayout(scroll)
+        idleIconWindow()
+        val targetScrollY = HEIGHT * 2
+        Handler(Looper.getMainLooper()).post { editor.scrollViewportTo(scroll, targetScrollY) }
+        editor.processChecklists()
+
+        idleIconWindow()
+        relayout(scroll)
+        val text = requireNotNull(editor.text)
+        var iconsAddedAfterScroll = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsAddedAfterScroll++
+                }
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        assertEquals(targetScrollY, scroll.scrollY)
+        assertEquals("Icons added back after the saved-position scroll", 0, iconsAddedAfterScroll)
+        assertTrue(
+            "Expected off-screen checklists below viewport to stay without icons",
+            iconStarts(text).size < CHECKLIST_COUNT
+        )
+        controller.pause().stop().destroy()
+        idleIconWindow()
+    }
+
+    @Test
+    fun openingAtANonZeroSearchMatchLandsOnTheTargetLineWithoutAddingIconsBackAfterScroll() {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val editor = CountingEditText(activity)
+        val scroll = NestedScrollView(activity)
+        editor.setText(noteContent())
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        scroll.addView(editor)
+        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        relayout(scroll)
+        idleIconWindow()
+        var targetOffset = 0
+        Handler(Looper.getMainLooper()).post {
+            targetOffset = checklistStarts(requireNotNull(editor.text))[40]
+            editor.scrollViewportToOffset(scroll, targetOffset, false)
+        }
+        editor.processChecklists()
+
+        idleIconWindow()
+        relayout(scroll)
+        editor.updateChecklistIconWindow()
+        val text = requireNotNull(editor.text)
+        var iconsAddedAfterScroll = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsAddedAfterScroll++
+                }
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        val layout = requireNotNull(editor.layout)
+        val expectedTop = layout.getLineTop(layout.getLineForOffset(targetOffset))
+        assertEquals(expectedTop, scroll.scrollY)
+        assertEquals("Icons added back after the search-match scroll", 0, iconsAddedAfterScroll)
+        assertTrue("Expected icons up to the target offset", iconStarts(text).contains(targetOffset))
+        assertTrue(
+            "Expected off-screen checklists below viewport to stay without icons",
+            iconStarts(text).size < CHECKLIST_COUNT
+        )
+        controller.pause().stop().destroy()
+        idleIconWindow()
+    }
+
+    @Test
+    fun typingOneChecklistUnderALayoutDoesNotRebuildIt() {
+        val (_, editor) = editorInScrollView(CountingEditText(context), "first\nsecond")
+
+        requireNotNull(editor.text).insert(0, "- [ ] ")
+        editor.processChecklists()
+        idleIconWindow()
+
+        assertEquals(1, iconStarts(requireNotNull(editor.text)).size)
+        assertEquals(0, editor.fixLineSpacingCount)
+    }
+
+    /** Native graphics, for lines that are lower than an icon. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun restoringASavedPositionBeforeTheFirstIconUpdateDoesNotJumpToTheCursor() {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val editor = SimplenoteEditText(activity)
+        val scroll = NestedScrollView(activity)
+        // Lines lower than an icon, so that giving icons and taking them away changes the height of the layout.
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, LOWER_THAN_AN_ICON_SP)
+        editor.setText((0 until 2 * CHECKLIST_COUNT).joinToString("\n") { "- [ ] item $it" })
+        scroll.addView(editor)
+        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        editor.processChecklistsOutsideUndoHistory()
+        assertTrue(editor.requestFocus())
+        editor.setSelection(checklistStarts(requireNotNull(editor.text))[85] + 2)
+        val target = HEIGHT * 16
+        // The first layout and draw scroll to the cursor. The restoring scroll then runs ahead of the icon update
+        // that the layout asked for, and the next layout ahead of that scroll.
+        relayout(scroll)
+        editor.viewTreeObserver.dispatchOnPreDraw()
+        editor.scrollViewportTo(scroll, target)
+        relayout(scroll)
+        idleIconWindow()
+        relayout(scroll)
+        // The hold ends and the surplus icons go. A scroll to the cursor is a smooth one, which frames compute.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        relayout(scroll)
+        editor.viewTreeObserver.dispatchOnPreDraw()
+        repeat(FRAMES) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            scroll.computeScroll()
+        }
+
+        assertEquals(target, scroll.scrollY)
+        controller.pause().stop().destroy()
+        idleIconWindow()
     }
 
     @Test
@@ -300,6 +520,69 @@ class SimplenoteEditTextChecklistIconWindowTest {
         assertEquals(0, toggledCount)
     }
 
+    @Test
+    fun benchmarkOpeningLargeChecklistNote() {
+        val content = (0 until BENCHMARK_CHECKLIST_COUNT).joinToString("\n") { "- [ ] item $it" }
+
+        // Warmup
+        repeat(2) {
+            val (_, warmupEditor) = editorInScrollView(CountingEditText(context), content)
+            warmupEditor.processChecklistsOutsideUndoHistory()
+            idleIconWindow()
+        }
+
+        val iterations = 5
+        var totalElapsedMs = 0.0
+        var lastCreated = 0
+        var lastRemoved = 0
+        var lastFixLineSpacing = 0
+        var lastFinalIcons = 0
+
+        repeat(iterations) {
+            val (_, editor) = editorInScrollView(CountingEditText(context), content)
+            val text = requireNotNull(editor.text)
+            var created = 0
+            var removed = 0
+            text.setSpan(
+                object : SpanWatcher {
+                    override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                        if (what is CenteredImageSpan) created++
+                    }
+
+                    override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                        if (what is CenteredImageSpan) removed++
+                    }
+
+                    override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+                },
+                0,
+                text.length,
+                Spanned.SPAN_INCLUSIVE_INCLUSIVE
+            )
+
+            val startNs = System.nanoTime()
+            editor.processChecklistsOutsideUndoHistory()
+            idleIconWindow()
+            totalElapsedMs += (System.nanoTime() - startNs) / 1_000_000.0
+
+            lastCreated = created
+            lastRemoved = removed
+            lastFixLineSpacing = editor.fixLineSpacingCount
+            lastFinalIcons = iconStarts(text).size
+        }
+
+        println(
+            "Checklist note open benchmark ($BENCHMARK_CHECKLIST_COUNT items, $iterations iters): " +
+                "avg=${"%.2f".format(totalElapsedMs / iterations)}ms, " +
+                "createdIcons=$lastCreated, removedIcons=$lastRemoved, " +
+                "finalIcons=$lastFinalIcons, fixLineSpacing=$lastFixLineSpacing"
+        )
+        assertEquals("Expected zero off-screen icon removals on open", 0, lastRemoved)
+        assertEquals("Expected one fixLineSpacing rebuild on open", 1, lastFixLineSpacing)
+        assertEquals("Expected created icons to equal final visible icons", lastFinalIcons, lastCreated)
+        assertTrue("Expected far fewer icons than checklists", lastFinalIcons < BENCHMARK_CHECKLIST_COUNT)
+    }
+
     /** The note editor posts its scroll before it converts the checklists, so the scroll runs ahead of the update. */
     private fun assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack(
         scrollOnOpen: (SimplenoteEditText, NestedScrollView) -> Unit
@@ -314,13 +597,16 @@ class SimplenoteEditTextChecklistIconWindowTest {
         editor.processChecklists()
         val text = requireNotNull(editor.text)
         var iconsAdded = 0
+        var iconsRemoved = 0
         text.setSpan(
             object : SpanWatcher {
                 override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
                     if (what is CenteredImageSpan) iconsAdded++
                 }
 
-                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsRemoved++
+                }
 
                 override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
             },
@@ -335,6 +621,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
 
         assertEquals("Icons added back after the scroll took them away", 0, iconsAdded)
+        assertEquals("Icons removed after initial viewport attachment", 0, iconsRemoved)
         assertEquals(1, editor.fixLineSpacingCount)
         assertTrue("Expected the note to be cut short of its end", iconStarts(text).size < CHECKLIST_COUNT)
     }
@@ -347,9 +634,12 @@ class SimplenoteEditTextChecklistIconWindowTest {
         scroll.layout(0, 0, WIDTH, HEIGHT)
     }
 
-    private fun <T : SimplenoteEditText> editorInScrollView(editor: T): Pair<NestedScrollView, T> {
+    private fun <T : SimplenoteEditText> editorInScrollView(
+        editor: T,
+        content: String = noteContent()
+    ): Pair<NestedScrollView, T> {
         val scroll = NestedScrollView(context)
-        editor.setText(noteContent())
+        editor.setText(content)
         scroll.addView(editor)
         scroll.measure(
             View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
@@ -401,7 +691,10 @@ class SimplenoteEditTextChecklistIconWindowTest {
         const val WIDTH = 400
         const val HEIGHT = 200
         const val CHECKLIST_COUNT = 100
+        const val BENCHMARK_CHECKLIST_COUNT = 500
         const val SMALL_MOVE = 300
         const val LINE_SPACING_EXTRA = 4f
+        const val LOWER_THAN_AN_ICON_SP = 14f
+        const val FRAMES = 10
     }
 }

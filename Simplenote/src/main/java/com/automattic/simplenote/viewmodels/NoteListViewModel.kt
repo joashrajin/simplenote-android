@@ -422,7 +422,7 @@ class NoteListViewModel @Inject constructor(
         if (searchString.isEmpty()) {
             loadRecentOrTopTagSuggestions()
         } else {
-            loadTagSuggestions(searchString)
+            loadTagSuggestions(searchString, debounce = !isSubmit)
         }
 
         if (isSubmit) refreshForSubmit() else refreshListForSearch(debounce = true)
@@ -432,6 +432,7 @@ class NoteListViewModel @Inject constructor(
         isSearching = false
         refreshJob?.cancel()
         queryJob?.cancel()
+        suggestionsJob?.cancel()
         isQueryDropped = false
         _searchScope.value = NoteFilter.AllNotes
     }
@@ -476,12 +477,14 @@ class NoteListViewModel @Inject constructor(
         suggestionsJob = viewModelScope.launch {
             val recents = preferencesRepository.recentSearches()
             if (recents.isNotEmpty()) {
+                ensureActive()
                 _suggestions.value = SuggestionsUpdate(
                     recents.map { recent -> Suggestion(recent, Suggestion.Type.HISTORY) },
                     isRecentSearches = true,
                 )
             } else {
                 val topTags = tagsRepository.suggestTags(SearchQueryBuilder.TAG_PREFIX)
+                ensureActive()
                 _suggestions.value = SuggestionsUpdate(
                     topTags.map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) },
                     isRecentSearches = false,
@@ -490,12 +493,16 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private fun loadTagSuggestions(query: String) {
+    private fun loadTagSuggestions(query: String, debounce: Boolean = true) {
         suggestionsJob?.cancel()
         suggestionsJob = viewModelScope.launch {
+            if (debounce) {
+                delay(SEARCH_DEBOUNCE_MS)
+            }
             val tagQuery = extractTagSuggestionQuery(query)
             val suggestions = tagsRepository.suggestTags(tagQuery)
                 .map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) }
+            ensureActive()
             _suggestions.value = SuggestionsUpdate(suggestions, isRecentSearches = false)
         }
     }

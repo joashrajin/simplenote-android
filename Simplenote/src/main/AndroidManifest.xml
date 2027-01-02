@@ -257,13 +257,13 @@
         <activity
             android:name="org.wordpress.passcodelock.PasscodeUnlockActivity"
             android:exported="false"
-            android:theme="@style/Theme.Simplestyle.Passcode"
+            android:theme="@style/Theme.Simplestyle"
             android:windowSoftInputMode="stateHidden" />
 
         <activity
             android:name="org.wordpress.passcodelock.PasscodeManagePasswordActivity"
             android:exported="false"
-            android:theme="@style/Theme.Simplestyle.Passcode"
+            android:theme="@style/Theme.Simplestyle"
             android:windowSoftInputMode="stateHidden" />
 
         <receiver

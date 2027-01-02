@@ -9,6 +9,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -49,6 +50,7 @@ import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.compose.AuthTags
+import com.automattic.simplenote.compose.PasscodeScreenTags
 import com.automattic.simplenote.compose.SettingsScreenTags
 import com.google.android.material.textfield.TextInputLayout
 import org.hamcrest.Description
@@ -194,7 +196,7 @@ class ScreenshotTest {
     }
 
     private fun enterThenDisablePasscodeIfNeeded() {
-        if (!isViewDisplayed(getViewById(R.id.button1))) {
+        if (!isPasscodeKeypadDisplayed()) {
             return
         }
 
@@ -483,7 +485,16 @@ class ScreenshotTest {
     }
 
     private fun tapPasscodeKeypad() {
-        onView(withId(R.id.button1)).perform(click())
+        compose.onNodeWithTag(PasscodeScreenTags.digitTag("1")).performClick()
+    }
+
+    private fun isPasscodeKeypadDisplayed(): Boolean {
+        return try {
+            compose.onNodeWithTag(PasscodeScreenTags.digitTag("1")).assertIsDisplayed()
+            true
+        } catch (e: Throwable) {
+            false
+        }
     }
 
     // Utils

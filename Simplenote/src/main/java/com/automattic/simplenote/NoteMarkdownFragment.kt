@@ -316,7 +316,10 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         }
     }
 
-    internal fun markPreviewDirty() {
+    internal fun markPreviewDirty(cancelInFlight: Boolean = false) {
+        if (cancelInFlight) {
+            mMarkdownPreviewRenderer.cancelInFlight()
+        }
         mIsPreviewDirty = true
         mPendingMarkdownText = null
     }

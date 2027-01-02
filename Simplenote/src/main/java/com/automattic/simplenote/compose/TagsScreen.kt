@@ -112,6 +112,7 @@ fun DeleteTagDialog(
         dismissRes = R.string.no,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+        destructive = true,
     )
 }
 

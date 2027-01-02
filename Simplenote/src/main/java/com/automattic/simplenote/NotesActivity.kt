@@ -186,6 +186,7 @@ class NotesActivity :
 
     // Menu drawer
     private var mDrawerLayout: DrawerLayout? = null
+    private var mNavigationView: NavigationView? = null
     private var mNavigationMenu: Menu? = null
     private var mDrawerToggle: ActionBarDrawerToggle? = null
     private var mTagsAdapter: TagsAdapter? = null
@@ -690,7 +691,7 @@ class NotesActivity :
 
     private fun showUnsyncedNotesDialog() {
         mAlreadyLoggedInDialog?.dismiss()
-        mLoginLinkWarning = MaterialAlertDialogBuilder(this)
+        mLoginLinkWarning = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
@@ -755,7 +756,7 @@ class NotesActivity :
     }
 
     private fun showRejectedLoginWarning() {
-        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this)
+        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAfterRejectedLogin() }
@@ -981,7 +982,8 @@ class NotesActivity :
         val textSelector = getTextSelector()
         mDrawerLayout = findViewById(R.id.drawer_layout)
         val navigationView = findViewById<NavigationView>(R.id.navigation_view)
-        navigationView.layoutParams.width = ThemeUtils.getOptimalDrawerWidth(this)
+        mNavigationView = navigationView
+        updateNavigationDrawerWidth()
         navigationView.setItemIconTintList(iconSelector)
         navigationView.setItemTextColor(textSelector)
         navigationView.setNavigationItemSelectedListener { item ->
@@ -1047,6 +1049,12 @@ class NotesActivity :
         }
 
         mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
+    }
+
+    private fun updateNavigationDrawerWidth() {
+        val navigationView = mNavigationView ?: return
+        navigationView.layoutParams.width = ThemeUtils.getOptimalDrawerWidth(this)
+        navigationView.requestLayout()
     }
 
     // The New Note button, and the room the list leaves for it. Trash has neither, and nor does a search.
@@ -1601,9 +1609,13 @@ class NotesActivity :
     private fun applyPaneLayoutParams(fragment: Fragment, view: View, isTwoPane: Boolean) {
         val params = when {
             isTwoPane && fragment is NoteListFragment ->
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, LIST_PANE_WEIGHT)
+                LinearLayout.LayoutParams(
+                    DisplayUtils.getTwoPaneListWidthPx(this),
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0f
+                )
             isTwoPane && fragment is NoteEditorFragment ->
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, EDITOR_PANE_WEIGHT)
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             fragment is NoteListFragment ->
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1877,7 +1889,7 @@ class NotesActivity :
 
             return true
         } else if (itemId == R.id.menu_empty_trash) {
-            val alert = MaterialAlertDialogBuilder(this)
+            val alert = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
 
             alert.setTitle(R.string.empty_trash)
             alert.setMessage(R.string.confirm_empty_trash)
@@ -2409,6 +2421,7 @@ class NotesActivity :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         mDrawerToggle!!.onConfigurationChanged(newConfig)
+        updateNavigationDrawerWidth()
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
@@ -2817,8 +2830,6 @@ class NotesActivity :
 
     companion object {
         private const val SYNC_COUNT_INTERVAL_MILLIS = 3_000L
-        private const val LIST_PANE_WEIGHT = 3f
-        private const val EDITOR_PANE_WEIGHT = 7f
         const val TAG_NOTE_LIST = "noteList"
         const val TAG_NOTE_EDITOR = "noteEditor"
 

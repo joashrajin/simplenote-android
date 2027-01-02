@@ -295,12 +295,121 @@ class HistoryBottomSheetDialogBehaviorTest {
         val robot = HistorySheetRobot(showLoadedSheet(older = 4))
 
         robot.drag(from = 1f, to = 0f)
-        assertEquals(listOf("Version 3", "Version 2", "Version 1", "Version 0"), updatedContents)
+        assertTrue("expected coalesced live updates, got $updatedContents", updatedContents.size in 1..4)
+        assertEquals("Version 0", updatedContents.last())
         assertEquals(0, robot.position)
 
         updatedContents.clear()
         robot.drag(from = 0f, to = 1f)
-        assertEquals(listOf("Version 1", "Version 2", "Version 3", "Current body"), updatedContents)
+        assertTrue("expected coalesced live updates, got $updatedContents", updatedContents.size in 1..4)
+        assertEquals("Current body", updatedContents.last())
+        assertEquals(4, robot.position)
+    }
+
+    @Test
+    fun aFastDragAcrossManyRevisionsCoalescesContentUpdatesAndDeliversFinalVersion() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 24))
+
+        robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L)
+
+        assertEquals(0, robot.position)
+        assertEquals(dateOfDay(1), robot.date)
+        assertTrue(
+            "expected bounded coalesced emissions (< 10 of 24), got ${updatedContents.size}: $updatedContents",
+            updatedContents.size in 1..10,
+        )
+        assertEquals("Version 0", updatedContents.last())
+    }
+
+    @Test
+    fun tappingRestoreBeforeThrottleFiresFlushesSelectedRevisionBeforeRestoreAction() {
+        val events = mutableListOf<String>()
+        activity.supportFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_ACTION,
+            host,
+        ) { _, bundle ->
+            bundle.getString(HistoryBottomSheetDialog.RESULT_ACTION)?.let { events.add("action:$it") }
+        }
+        activity.supportFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_UPDATE_NOTE,
+            host,
+        ) { _, bundle ->
+            bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let { events.add("content:$it") }
+        }
+
+        val robot = HistorySheetRobot(showLoadedSheet(older = 24))
+        events.clear()
+
+        // Fast drag without lifting finger leaves the final revision queued in the throttle window.
+        robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
+        assertFalse(
+            "final version should still be pending before release/throttle",
+            events.contains("content:Version 0"),
+        )
+
+        robot.tapRestoreImmediately()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val flushIndex = events.indexOfLast { it == "content:Version 0" }
+        val restoreIndex = events.indexOfLast { it == "action:${HistoryBottomSheetDialog.ACTION_RESTORE}" }
+        assertTrue("expected pending content flush before ACTION_RESTORE, got $events", flushIndex >= 0)
+        assertTrue("expected flush before restore, got $events", flushIndex < restoreIndex)
+    }
+
+    @Test
+    fun aPreviewWaitingWhenTheHostStopsReachesTheEditorWhenItStartsAgain() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 24))
+        updatedContents.clear()
+        robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
+        assertFalse(updatedContents.contains("Version 0"))
+
+        controller.pause().stop()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        controller.restart().start().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("Version 0", updatedContents.last())
+    }
+
+    @Test
+    fun restoreSendsTheShownVersionAgainBeforeTheRestoreAction() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.moveTo(1)
+        updatedContents.clear()
+        actions.clear()
+
+        robot.tapRestore()
+
+        assertEquals(listOf("Version 1"), updatedContents)
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_RESTORE), actions)
+    }
+
+    @Test
+    fun cancelAndDismissCancelPendingThrottledPreviewUpdates() {
+        val sheet = showLoadedSheet(older = 24)
+        val robot = HistorySheetRobot(sheet)
+        updatedContents.clear()
+
+        robot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
+        val countBeforeCancel = updatedContents.size
+        robot.tapCancelImmediately()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+        assertEquals(countBeforeCancel, updatedContents.size)
+
+        sheet.requireDialog().dismiss()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val secondSheet = showLoadedSheet(older = 24)
+        val secondRobot = HistorySheetRobot(secondSheet)
+        updatedContents.clear()
+
+        secondRobot.dragAcrossTrack(from = 1f, to = 0f, stepDelayMs = 0L, release = false)
+        val countBeforeDismiss = updatedContents.size
+        secondSheet.requireDialog().dismiss()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+        assertEquals(countBeforeDismiss, updatedContents.size)
     }
 
     @Test

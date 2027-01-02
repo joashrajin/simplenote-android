@@ -394,7 +394,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
         }
-        MaterialAlertDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_dialog_title)
             .setMessage(message)
             .setNegativeButton(R.string.cancel, null)
@@ -407,12 +407,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val openNote = activatedNoteId
         val removesOpenNote = openNote != null && openNote in noteIds
         val noteToOpen = if (removesOpenNote) beginLocalRemoval(noteIds) else null
-        val wasSelecting = actionMode != null
         actionMode?.finish()
-        // Ending a selection empties the two-pane editor.
-        if (wasSelecting && !removesOpenNote) {
-            finishLocalRemoval(openNote)
-        }
         mViewModel.permanentlyDeleteNotes(noteIds) { kept ->
             if (!isDetached && isAdded) {
                 // The pane emptied before the delete; leave a note the user opened meanwhile.
@@ -656,12 +651,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         mViewModel.clearSelection()
         if (activity != null) {
             setActivateOnItemClick(DisplayUtils.isTwoPane(activity))
-            if (pendingSelectedNoteId == null && activity is NotesActivity) {
+            if (activity is NotesActivity && !hasValidOpenNote(activity)) {
                 activity.showDetailPlaceholder()
             }
         } else {
             submitAdapterRows()
         }
+    }
+
+    private fun hasValidOpenNote(activity: NotesActivity): Boolean {
+        if (pendingSelectedNoteId != null) {
+            return true
+        }
+        val activated = activatedNoteId ?: return false
+        return activity.currentNoteKey() == activated || currentItems.any { it.simperiumKey == activated }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

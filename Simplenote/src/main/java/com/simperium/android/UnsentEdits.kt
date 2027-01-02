@@ -8,22 +8,26 @@ import com.automattic.simplenote.utils.AppLog
  * The edits made here that may not be in Simperium's queue of changes. Simperium stores an edit and then queues it in
  * another commit, so a process that dies between the two leaves a note that is sent only if it is edited again.
  *
- * An edit is marked before it is stored, with the version of the synced copy, and a trigger drops the mark once a
- * change of the note is queued. A mark that a start of the app finds is queued, unless the synced copy has moved: the
- * stored note could then lack what the server has, and sending it would undo that. Rows that differ from their synced
- * copy without a mark are left alone, as the difference doesn't tell which of the two is newer.
+ * An edit is marked before it is stored, with the version of the synced copy it was made from, and a trigger drops the
+ * mark once a change of the note is queued. A mark that a start of the app finds is queued, unless that is not the
+ * version of the synced copy any more: the stored note could then lack what the server has, and sending it would undo
+ * that. Rows that differ from their synced copy without a mark are left alone, as the difference doesn't tell which of
+ * the two is newer.
  */
 internal class UnsentEdits(private val database: SQLiteDatabase) {
     @Volatile
     private var isMade = false
 
-    /** Before [key] is stored. */
-    fun mark(bucketName: String, key: String) {
+    /**
+     * Before [key] is stored by a save that was made from [version] of its synced copy. That can be behind the stored
+     * copy, if a change from another device has arrived while the save waited.
+     */
+    fun mark(bucketName: String, key: String, version: Int) {
         attempt {
             database.execSQL(
                 "INSERT OR REPLACE INTO $TABLE (bucket, key, version) " +
-                    "SELECT bucketName, simperiumKey, version FROM ghosts WHERE bucketName = ? AND simperiumKey = ?",
-                arrayOf(bucketName, key),
+                    "SELECT bucketName, simperiumKey, ? FROM ghosts WHERE bucketName = ? AND simperiumKey = ?",
+                arrayOf<Any>(version, bucketName, key),
             )
         }
     }

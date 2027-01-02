@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
 
 /** An edit that was stored while the process died before its change was queued. */
 @RunWith(RobolectricTestRunner::class)
@@ -26,6 +27,10 @@ class UnsentEditTest {
     /** Stands for a process that is gone before the queue's commit. */
     @Volatile
     private var isQueueingLost = false
+
+    /** Holds the next queue commit for good, as if the process had ended there. */
+    @Volatile
+    private var diesBeforeQueueing: CountDownLatch? = null
 
     private lateinit var app: SyncedApp
 
@@ -81,15 +86,38 @@ class UnsentEditTest {
         app.waitUntil("the server has both lines") { serverContent() == "one\ntwo\n" }
         app.assertSyncedWith(ACCOUNT)
         editAndDie("one, here\ntwo\n")
-        server.await {
-            val data = JSONObject(server.account(ACCOUNT).entitiesOf("note").getValue(KEY).data.toString())
-            server.change(server.account(ACCOUNT), "note", KEY, data.put("content", "one\ntwo, elsewhere\n"))
-        }
+        changeElsewhere("one\ntwo, elsewhere\n")
 
         restart()
 
         app.waitUntil("both edits are on the server") { serverContent() == "one, here\ntwo, elsewhere\n" }
         app.assertSyncedWith(ACCOUNT)
+    }
+
+    @Test
+    fun aSaveStoredOverAChangeFromElsewhereIsNotSentAfterARestart() {
+        save("one\ntwo\n")
+        app.waitUntil("the server has both lines") { serverContent() == "one\ntwo\n" }
+        app.assertSyncedWith(ACCOUNT)
+
+        // The save waits in the pool while another device's change is stored, then lands on top of it.
+        val pool = app.holdPool()
+        save("one, here\ntwo\n")
+        changeElsewhere("one\ntwo, elsewhere\n")
+        app.waitUntil("the two are merged") { app.content(KEY) == "one, here\ntwo, elsewhere\n" }
+        app.disconnect()
+        diesBeforeQueueing = CountDownLatch(1)
+        pool.release(app.pool.corePoolSize)
+        app.waitUntil("the save has landed") { diesBeforeQueueing?.count == 0L }
+        assertEquals("one, here\ntwo\n", app.content(KEY))
+        app.kill()
+        diesBeforeQueueing = null
+
+        restart()
+        save("after", "another")
+
+        app.waitUntil("the queue has been sent") { serverContent("another") == "after" }
+        assertEquals("one\ntwo, elsewhere\n", serverContent())
     }
 
     @Test
@@ -169,6 +197,11 @@ class UnsentEditTest {
 
     private fun losing(queue: Channel.Serializer) = object : Channel.Serializer by queue {
         override fun onQueueChange(change: Change) {
+            diesBeforeQueueing?.let {
+                it.countDown()
+                // Until the pool is shut down.
+                Thread.sleep(Long.MAX_VALUE)
+            }
             if (!isQueueingLost) queue.onQueueChange(change)
         }
     }
@@ -178,6 +211,15 @@ class UnsentEditTest {
         val note = runCatching { bucket.get(key) }.getOrElse { bucket.newObject(key) }
         note.setProperty("content", content)
         note.save()
+    }
+
+    private fun changeElsewhere(content: String) {
+        val change = server.await {
+            val account = server.account(ACCOUNT)
+            val data = JSONObject(account.entitiesOf("note").getValue(KEY).data.toString()).put("content", content)
+            server.change(account, "note", KEY, data)
+        }
+        server.push(server.account(ACCOUNT), "note", change)
     }
 
     private fun editAndDie(content: String, key: String = KEY) {

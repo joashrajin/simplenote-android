@@ -136,7 +136,7 @@ object DisplayUtils {
     // Disable screenshots if app PIN lock is on
     @JvmStatic
     fun disableScreenshotsIfLocked(activity: Activity) {
-        disableScreenshotsIfLocked(activity.window)
+        activity.window?.let { disableScreenshotsIfLocked(it) }
     }
 
     fun disableScreenshotsIfLocked(window: Window) {

@@ -50,6 +50,11 @@ class AddTagActivity : AppCompatActivity() {
 
     }
 
+    override fun onResume() {
+        super.onResume()
+        DisplayUtils.disableScreenshotsIfLocked(this)
+    }
+
     override fun onPause() {
         keyboardHandler.removeCallbacksAndMessages(null)
         super.onPause()
@@ -144,7 +149,11 @@ class AddTagActivity : AppCompatActivity() {
                 )
             )
             .setPositiveButton(android.R.string.ok, null)
-            .show()
+            .create()
+            .apply {
+                window?.let { DisplayUtils.disableScreenshotsIfLocked(it) }
+                show()
+            }
 
         dialog.findViewById<TextView>(android.R.id.message)?.movementMethod = LinkMovementMethod.getInstance()
     }

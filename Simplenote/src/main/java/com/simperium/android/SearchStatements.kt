@@ -25,8 +25,31 @@ class SearchStatements<T : Syncable>(
     private val fullText = "`${bucketName}_ft`"
 
     /** The rows of [query] in its order. */
-    fun allRows(query: Query<T>, signal: CancellationSignal): Cursor {
+    fun allRows(query: Query<T>, signal: CancellationSignal): Cursor =
+        allRowsInternal(query, signal, null)
+
+    /** The rows of [query] in its order, excluding the object with [excludeKey]. */
+    fun allRows(query: Query<T>, signal: CancellationSignal, excludeKey: String): Cursor =
+        allRowsInternal(query, signal, excludeKey)
+
+    private fun allRowsInternal(query: Query<T>, signal: CancellationSignal, excludeKey: String?): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
+        val statement: String
+        val args: Array<String>
+        if (excludeKey != null) {
+            val orderIndex = builder.mStatement.lastIndexOf("ORDER BY")
+            statement = if (orderIndex >= 0) {
+                builder.mStatement.substring(0, orderIndex) +
+                    " AND objects.key != ? " +
+                    builder.mStatement.substring(orderIndex)
+            } else {
+                builder.mStatement + " AND objects.key != ?"
+            }
+            args = builder.mArgs + excludeKey
+        } else {
+            statement = builder.mStatement
+            args = builder.mArgs
+        }
         val limit = if (query.hasLimit()) {
             buildString {
                 append(" LIMIT ")
@@ -39,7 +62,7 @@ class SearchStatements<T : Syncable>(
         } else {
             ""
         }
-        return database.rawQuery(columns(builder) + builder.mStatement + limit, builder.mArgs, signal)
+        return database.rawQuery(columns(builder) + statement + limit, args, signal)
     }
 
     /** Whether a note is stored, without reading its data, which can be too long to read. */

@@ -39,7 +39,6 @@ Language: ru
     <string name="invalid_collaborator">Пожалуйста, введите корректный Email</string>
     <string name="accept">Принять</string>
     <string name="email_address">Адрес электронной почты</string>
-    <string name="remove_collaborator_message">Вы уверены, что хотите удалить этого соавтора?</string>
     <string name="remove">Удалить</string>
     <string name="collaborators">Соавторы</string>
     <string name="remove_collaborator">Удалить соавтора</string>
@@ -54,7 +53,6 @@ Language: ru
     <string name="simperium_account_verification">Требуется подтверждение учётной записи</string>
     <string name="import_setting">Импорт данных</string>
     <string name="import_unknown">Неизвестный формат</string>
-    <string name="import_message_success">Данные загружены</string>
     <string name="import_error_parse">Не удалось выполнить анализ файла</string>
     <string name="import_error_file">Не удалось прочитать файл</string>
     <string name="requesting_message">Запрос выполняется…</string>
@@ -195,13 +193,11 @@ Language: ru
     <string name="note_list_widget_dark">Список заметок (тёмная версия)</string>
     <string name="retry">Повторить попытку</string>
     <string name="link_copied">Ссылка скопирована.</string>
-    <string name="of">из</string>
     <string name="next">Вперёд</string>
     <string name="previous">Назад</string>
     <string name="more_options">Дополнительные параметры</string>
     <string name="list_show">Развернуть список</string>
     <string name="list_hide">Свернуть список</string>
-    <string name="toggle_pin">Переключатель «Закрепить вверху»</string>
     <string name="search_tags_hint">Поиск меток</string>
     <string name="search_tags">Поиск меток</string>
     <string name="copy_link">Копировать ссылку</string>

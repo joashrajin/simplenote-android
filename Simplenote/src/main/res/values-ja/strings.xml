@@ -39,7 +39,6 @@ Language: ja_JP
     <string name="invalid_collaborator">有効なメールアドレスを入力してください</string>
     <string name="accept">はい</string>
     <string name="email_address">メールアドレス</string>
-    <string name="remove_collaborator_message">この共同編集者を削除してよろしいですか ?</string>
     <string name="remove">削除</string>
     <string name="collaborators">共同編集者</string>
     <string name="remove_collaborator">共同編集者を削除</string>
@@ -54,7 +53,6 @@ Language: ja_JP
     <string name="simperium_account_verification">アカウント認証が必要</string>
     <string name="import_setting">データのインポート</string>
     <string name="import_unknown">不明なフォーマット</string>
-    <string name="import_message_success">データを読み込みました</string>
     <string name="import_error_parse">ファイルを解析できません</string>
     <string name="import_error_file">ファイルを読み取れません</string>
     <string name="requesting_message">リクエストしています…</string>
@@ -195,13 +193,11 @@ Language: ja_JP
     <string name="note_list_widget_dark">メモリスト (ダーク)</string>
     <string name="retry">再試行</string>
     <string name="link_copied">リンクをコピーしました。</string>
-    <string name="of">/</string>
     <string name="next">次へ</string>
     <string name="previous">前へ</string>
     <string name="more_options">追加オプション</string>
     <string name="list_show">リストを表示</string>
     <string name="list_hide">リストを非表示</string>
-    <string name="toggle_pin">「上部に固定」に切り替える</string>
     <string name="search_tags_hint">タグを検索</string>
     <string name="search_tags">タグを検索</string>
     <string name="copy_link">リンクをコピー</string>

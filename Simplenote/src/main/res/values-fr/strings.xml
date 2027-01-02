@@ -39,7 +39,6 @@ Language: fr
     <string name="invalid_collaborator">Veuillez saisir une adresse e-mail valide</string>
     <string name="accept">Accepter</string>
     <string name="email_address">Adresse e-mail</string>
-    <string name="remove_collaborator_message">Voulez-vous vraiment supprimer ce collaborateur ?</string>
     <string name="remove">Supprimer</string>
     <string name="collaborators">Collaborateurs</string>
     <string name="remove_collaborator">Supprimer le collaborateur</string>
@@ -54,7 +53,6 @@ Language: fr
     <string name="simperium_account_verification">Vérification de compte requise</string>
     <string name="import_setting">Importer des données</string>
     <string name="import_unknown">Format inconnu</string>
-    <string name="import_message_success">Données chargées</string>
     <string name="import_error_parse">Impossible d’analyser le fichier</string>
     <string name="import_error_file">Impossible de lire le fichier</string>
     <string name="requesting_message">Demande en cours…</string>
@@ -195,13 +193,11 @@ Language: fr
     <string name="note_list_widget_dark">Liste de notes (affichage foncé)</string>
     <string name="retry">Réessayer</string>
     <string name="link_copied">Lien copié !</string>
-    <string name="of">sur</string>
     <string name="next">Suivant</string>
     <string name="previous">Précédent</string>
     <string name="more_options">Plus d\'options</string>
     <string name="list_show">Afficher la liste</string>
     <string name="list_hide">Masquer la liste</string>
-    <string name="toggle_pin">Activer/désactiver Épingler en haut</string>
     <string name="search_tags_hint">Rechercher dans les étiquettes</string>
     <string name="search_tags">Rechercher dans les étiquettes</string>
     <string name="copy_link">Copier le lien</string>

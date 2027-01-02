@@ -25,7 +25,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -160,6 +166,43 @@ class WordPressDialogFragmentPostingTest {
         assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_fields).visibility)
         assertEquals(View.VISIBLE, section(R.id.wp_dialog_sites_error_banner).visibility)
         assertFalse(postButton().isEnabled)
+
+        show()
+        val third = argumentCaptor<Callback>()
+        wordPressUtils.verify({ WordPressUtils.getSites(any(), third.capture()) }, atLeastOnce())
+        third.lastValue.onResponse(mock<Call>(), failingReadResponse(200))
+        idle()
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_fields).visibility)
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_sites_error_banner).visibility)
+        assertFalse(postButton().isEnabled)
+    }
+
+    @Test
+    fun canceledSitesCallbacksDoNotUpdateTheDialog() {
+        val callback = argumentCaptor<Callback>()
+        show()
+        wordPressUtils.verify({ WordPressUtils.getSites(any(), callback.capture()) }, atLeastOnce())
+
+        val canceledCall = mock<Call> {
+            on { isCanceled() }.thenReturn(true)
+        }
+
+        callback.lastValue.onFailure(canceledCall, IOException("canceled"))
+        idle()
+        assertEquals(View.GONE, section(R.id.wp_dialog_sites_error_banner).visibility)
+
+        callback.lastValue.onResponse(
+            canceledCall,
+            response(200, """{"sites":[{"name":"Blog A","URL":"https://a.example.com"}]}"""),
+        )
+        idle()
+        assertEquals(0, siteList().adapter?.count ?: 0)
+        assertNull(PrefUtils.getStringPref(context, PrefUtils.PREF_WORDPRESS_SITES, null))
+
+        callback.lastValue.onResponse(canceledCall, response(401, "{}"))
+        idle()
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_fields).visibility)
+        assertEquals(View.GONE, section(R.id.wp_dialog_section_connect).visibility)
     }
 
     // Publishing
@@ -262,7 +305,7 @@ class WordPressDialogFragmentPostingTest {
 
     @Test
     fun serverErrorsAndUnreadableResultsReturnToTheForm() {
-        listOf(response(500, "{}"), response(200, "not json")).forEach { failure ->
+        listOf(response(500, "{}"), response(200, "not json"), failingReadResponse(200)).forEach { failure ->
             ShadowToast.reset()
             val callback = publish()
 
@@ -331,6 +374,25 @@ class WordPressDialogFragmentPostingTest {
         .message("status")
         .body(body.toResponseBody("application/json".toMediaType()))
         .build()
+
+    private fun failingReadResponse(code: Int): Response {
+        val failingBody = object : ResponseBody() {
+            override fun contentType() = "application/json".toMediaType()
+            override fun contentLength() = 1L
+            override fun source(): BufferedSource = object : Source {
+                override fun read(sink: Buffer, byteCount: Long): Long = throw IOException("read failed")
+                override fun timeout(): Timeout = Timeout.NONE
+                override fun close() = Unit
+            }.buffer()
+        }
+        return Response.Builder()
+            .request(Request.Builder().url("https://public-api.wordpress.com/").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("status")
+            .body(failingBody)
+            .build()
+    }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 }

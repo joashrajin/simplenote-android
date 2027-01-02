@@ -39,7 +39,6 @@ Language: sv_SE
     <string name="invalid_collaborator">Ange en giltig e-postadress</string>
     <string name="accept">Acceptera</string>
     <string name="email_address">E-postadress</string>
-    <string name="remove_collaborator_message">Är du säker på att du vill ta bort denna medarbetare?</string>
     <string name="remove">Ta bort</string>
     <string name="collaborators">Medarbetare</string>
     <string name="remove_collaborator">Ta bort medarbetare</string>
@@ -54,7 +53,6 @@ Language: sv_SE
     <string name="simperium_account_verification">Verifiering av konto krävs</string>
     <string name="import_setting">Importera data</string>
     <string name="import_unknown">Okänt format</string>
-    <string name="import_message_success">Data laddat</string>
     <string name="import_error_parse">Kan inte analysera fil</string>
     <string name="import_error_file">Kan inte läsa fil</string>
     <string name="requesting_message">Begär …</string>
@@ -195,13 +193,11 @@ Language: sv_SE
     <string name="note_list_widget_dark">Anteckningslista (mörk)</string>
     <string name="retry">Försök igen</string>
     <string name="link_copied">Länk kopierad!</string>
-    <string name="of">av</string>
     <string name="next">Nästa</string>
     <string name="previous">Föregående</string>
     <string name="more_options">Fler alternativ</string>
     <string name="list_show">Visa lista</string>
     <string name="list_hide">Dölj lista</string>
-    <string name="toggle_pin">Slå på/av fäst till toppen</string>
     <string name="search_tags_hint">Sök etiketter</string>
     <string name="search_tags">Sök etiketter</string>
     <string name="copy_link">Kopiera länk</string>

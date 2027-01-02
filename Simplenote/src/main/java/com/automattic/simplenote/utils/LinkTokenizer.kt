@@ -8,11 +8,15 @@ import android.widget.MultiAutoCompleteTextView
 
 class LinkTokenizer : MultiAutoCompleteTextView.Tokenizer {
     override fun findTokenEnd(text: CharSequence, cursor: Int): Int {
-        var i = cursor
+        var i = cursor.coerceIn(0, text.length)
         val length = text.length
 
         while (i < length) {
-            if (text[i] == CHARACTER_BRACKET_CLOSE) {
+            val character = text[i]
+            if (character == CHARACTER_BRACKET_CLOSE ||
+                character == CHARACTER_NEWLINE ||
+                character == CHARACTER_CARRIAGE_RETURN
+            ) {
                 return i
             }
             i++
@@ -22,17 +26,29 @@ class LinkTokenizer : MultiAutoCompleteTextView.Tokenizer {
     }
 
     override fun findTokenStart(text: CharSequence, cursor: Int): Int {
-        var i = cursor
+        var i = cursor.coerceIn(0, text.length)
 
-        while (i > 0 && text[i - 1] != CHARACTER_BRACKET_OPEN) {
+        while (i > 0) {
+            when (text[i - 1]) {
+                CHARACTER_NEWLINE, CHARACTER_CARRIAGE_RETURN, CHARACTER_BRACKET_CLOSE -> return cursor
+                CHARACTER_BRACKET_OPEN -> {
+                    return if (isEscaped(text, i - 1)) cursor else i
+                }
+            }
             i--
         }
 
-        if (i < 1 || text[i - 1] != CHARACTER_BRACKET_OPEN) {
-            return cursor
-        }
+        return cursor
+    }
 
-        return i
+    private fun isEscaped(text: CharSequence, index: Int): Boolean {
+        var backslashes = 0
+        var i = index - 1
+        while (i >= 0 && text[i] == CHARACTER_BACKSLASH) {
+            backslashes++
+            i--
+        }
+        return backslashes % 2 == 1
     }
 
     override fun terminateToken(text: CharSequence?): CharSequence {
@@ -72,5 +88,7 @@ class LinkTokenizer : MultiAutoCompleteTextView.Tokenizer {
         const val CHARACTER_BACKSLASH = '\\'
         const val CHARACTER_BRACKET_CLOSE = ']'
         const val CHARACTER_BRACKET_OPEN = '['
+        const val CHARACTER_CARRIAGE_RETURN = '\r'
+        const val CHARACTER_NEWLINE = '\n'
     }
 }

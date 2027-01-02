@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +18,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,13 +32,17 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDecoration
 import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
@@ -61,6 +67,7 @@ class SignupScreenTest {
     private val email = TextFieldState()
     private val signedUp = mutableListOf<String>()
     private var termsOpened = 0
+    private var timesHidden = 0
 
     @Test
     fun signUpIsDisabledUntilTheEmailIsValid() {
@@ -85,6 +92,121 @@ class SignupScreenTest {
         action().performClick()
 
         assertEquals(listOf("ada@example.com"), signedUp)
+    }
+
+    @Test
+    fun spacesAroundTheAddressAreNotSent() {
+        setScreen()
+        field().performTextInput("  ada@example.com ")
+
+        action().assertIsEnabled().performClick()
+
+        assertEquals(listOf("ada@example.com"), signedUp)
+    }
+
+    @Test
+    fun doneOnAValidAddressClosesTheKeyboardAndSignsUp() {
+        setScreenWithKeyboard()
+        field().performTextInput(" ada@example.com ")
+
+        field().performImeAction()
+
+        assertEquals(listOf("ada@example.com"), signedUp)
+        assertEquals(1, timesHidden)
+    }
+
+    @Test
+    fun doneOnAnInvalidAddressShowsTheErrorAndKeepsTheKeyboard() {
+        setScreenWithKeyboard()
+        field().performTextInput("ada@example")
+
+        field().performImeAction()
+
+        assertError(string(R.string.simperium_error_email))
+        composeRule.onNodeWithText(string(R.string.simperium_error_email), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertEquals(emptyList<String>(), signedUp)
+        assertEquals(0, timesHidden)
+    }
+
+    @Test
+    fun editingTheAddressClearsTheError() {
+        setScreen()
+        field().performTextInput("ada@example")
+        field().performImeAction()
+        assertError(string(R.string.simperium_error_email))
+        field().performTextInputSelection(TextRange(0))
+        assertError(string(R.string.simperium_error_email))
+
+        field().performTextInput("x")
+
+        assertError(null)
+        composeRule.onNodeWithText(string(R.string.simperium_error_email), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun anUndoBackToAValidAddressShowsNoError() {
+        setScreen()
+        field().performTextInput("ada@example.com")
+        field().performTextReplacement("ada")
+        field().performImeAction()
+        assertError(string(R.string.simperium_error_email))
+
+        composeRule.runOnIdle { email.undoState.undo() }
+
+        composeRule.runOnIdle { assertEquals("ada@example.com", email.text.toString()) }
+        assertError(null)
+    }
+
+    @Test
+    fun doneOnAnEmptyFieldOnlyClosesTheKeyboard() {
+        setScreenWithKeyboard()
+        field().performTextInput("  ")
+
+        field().performImeAction()
+
+        assertError(null)
+        assertEquals(emptyList<String>(), signedUp)
+        assertEquals(1, timesHidden)
+    }
+
+    @Test
+    fun movingOnFromAHalfTypedAddressShowsNoError() {
+        setScreenForAHardwareKeyboard()
+        field().performTextInput("ada")
+
+        field().performKeyInput { pressKey(Key.Enter) }
+
+        link().assertIsFocused()
+        assertError(null)
+    }
+
+    @Test
+    @Config(qualifiers = "+keysexposed-qwerty")
+    fun aRebuildDoesNotMarkAHalfTypedAddress() {
+        val tester = StateRestorationTester(composeRule)
+        tester.setContent { Screen() }
+        field().performClick()
+        field().performTextInput("ada")
+
+        tester.emulateSavedInstanceStateRestore()
+
+        field().assertIsFocused()
+        assertError(null)
+    }
+
+    @Test
+    fun theErrorIsStillThereAfterARebuild() {
+        val tester = StateRestorationTester(composeRule)
+        tester.setContent { Screen() }
+        field().performTextInput("ada")
+        field().performImeAction()
+
+        tester.emulateSavedInstanceStateRestore()
+
+        assertError(string(R.string.simperium_error_email))
     }
 
     @Test
@@ -153,17 +275,7 @@ class SignupScreenTest {
 
     @Test
     fun enterInTouchModeClosesTheKeyboard() {
-        var timesHidden = 0
-        val keyboard = object : SoftwareKeyboardController {
-            override fun show() = Unit
-
-            override fun hide() {
-                timesHidden++
-            }
-        }
-        composeRule.setContent {
-            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) { Screen() }
-        }
+        setScreenWithKeyboard()
         field().performTextInput("ada@example.com")
 
         field().performKeyInput { pressKey(Key.Enter) }
@@ -230,6 +342,26 @@ class SignupScreenTest {
     }
 
     private fun setScreen() = composeRule.setContent { Screen() }
+
+    private fun setScreenWithKeyboard() {
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() = Unit
+
+            override fun hide() {
+                timesHidden++
+            }
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) { Screen() }
+        }
+    }
+
+    private fun assertError(message: String?) {
+        field().assert(
+            message?.let { SemanticsMatcher.expectValue(SemanticsProperties.Error, it) }
+                ?: SemanticsMatcher.keyNotDefined(SemanticsProperties.Error),
+        )
+    }
 
     // Buttons take the focus only outside touch mode, which the first key press on a hardware keyboard leaves.
     private fun setScreenForAHardwareKeyboard() {

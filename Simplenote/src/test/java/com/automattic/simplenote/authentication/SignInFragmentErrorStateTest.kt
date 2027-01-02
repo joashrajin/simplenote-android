@@ -2,6 +2,8 @@ package com.automattic.simplenote.authentication
 
 import android.content.Intent
 import android.os.Looper
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
@@ -21,6 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * The login-code request's view model outlives a configuration change, so an error it reported must be
@@ -45,6 +48,18 @@ class SignInFragmentErrorStateTest {
         recreate(controller)
 
         assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    @Test
+    fun rateLimitErrorTakesTheAddressToThePasswordScreenWithoutItsSpaces() {
+        val controller = launchSignIn()
+        ReflectionHelpers.getField<TextFieldState>(signInFragment(controller), "emailState")
+            .setTextAndPlaceCursorAtEnd(" ada@example.com ")
+
+        setState(controller, MagicLinkRequestUiState.Error(429, TOO_MANY_REQUESTS))
+
+        val started = shadowOf(controller.get()).nextStartedActivity
+        assertEquals("ada@example.com", started?.getStringExtra(Intent.EXTRA_EMAIL))
     }
 
     @Test

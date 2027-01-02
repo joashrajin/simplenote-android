@@ -34,16 +34,16 @@ internal fun SignInScreen(
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp),
             )
         }
-        AuthEmailField(email, Modifier.testTag(AuthTags.EMAIL))
+        AuthEmailField(email, onSubmit = onLogIn, modifier = Modifier.testTag(AuthTags.EMAIL))
         AuthButton(
             text = stringResource(R.string.magic_link_login),
             enabled = isValidEmail(email.text),
-            onClick = { onLogIn(email.text.toString()) },
+            onClick = { onLogIn(email.emailAddress()) },
             modifier = Modifier.testTag(AuthTags.ACTION),
         )
         AuthLinkRow(
             textRes = R.string.signin_login_with_email_manually,
-            onClick = { onLogInManually(email.text.toString()) },
+            onClick = { onLogInManually(email.emailAddress()) },
             modifier = Modifier.testTag(AuthTags.LINK),
         )
         OrDivider()

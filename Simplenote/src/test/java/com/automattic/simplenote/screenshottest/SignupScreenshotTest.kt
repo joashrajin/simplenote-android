@@ -2,6 +2,7 @@ package com.automattic.simplenote.screenshottest
 
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import com.automattic.simplenote.authentication.SimplenoteSignupActivity
 import com.automattic.simplenote.compose.AuthTags
@@ -19,7 +20,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Goldens for the sign-up screen with its toolbar: empty, where Sign Up is disabled, and with an address typed, in
- * light and dark Default and Black. The other pictures each cover one difference.
+ * light and dark Default and Black. The other pictures each cover one difference, such as a rejected address.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -47,6 +48,9 @@ class SignupScreenshotTest {
     fun darkBlackTyped() = capture("dark_black_typed", style = AppStyle.BLACK, darkMode = true, email = EMAIL)
 
     @Test
+    fun lightRejected() = capture("light_rejected", email = "you@example", done = true)
+
+    @Test
     @Config(qualifiers = "w800dp-h1280dp-large-mdpi")
     fun largeScreen() = capture("large_screen")
 
@@ -62,10 +66,15 @@ class SignupScreenshotTest {
         style: AppStyle = AppStyle.DEFAULT,
         darkMode: Boolean = false,
         email: String? = null,
+        done: Boolean = false,
     ) {
         ScreenshotHarness.launchSettled(SimplenoteSignupActivity::class.java, style, darkMode).use { scenario ->
             if (email != null) {
                 composeRule.onNodeWithTag(AuthTags.EMAIL).performTextInput(email)
+                ScreenshotHarness.settle()
+            }
+            if (done) {
+                composeRule.onNodeWithTag(AuthTags.EMAIL).performImeAction()
                 ScreenshotHarness.settle()
             }
             composeRule.waitForIdle()

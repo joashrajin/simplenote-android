@@ -14,11 +14,11 @@ internal fun SignupScreen(
     onTermsClick: () -> Unit,
 ) {
     AuthForm {
-        AuthEmailField(email, Modifier.testTag(AuthTags.EMAIL))
+        AuthEmailField(email, onSubmit = onSignUp, modifier = Modifier.testTag(AuthTags.EMAIL))
         AuthButton(
             text = stringResource(R.string.simperium_button_signup),
             enabled = isValidEmail(email.text),
-            onClick = { onSignUp(email.text.toString()) },
+            onClick = { onSignUp(email.emailAddress()) },
             modifier = Modifier.testTag(AuthTags.ACTION),
         )
         AuthLinkRow(R.string.simperium_footer_signup, onTermsClick, Modifier.testTag(AuthTags.LINK))

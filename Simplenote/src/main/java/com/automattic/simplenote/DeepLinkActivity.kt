@@ -135,6 +135,14 @@ class DeepLinkActivity : AppCompatActivity() {
         }
     }
 
+    // A link that arrives while this screen still waits, for example on the login dialog, comes to this instance.
+    // Start over, so that the new link is the one handled, also after a configuration change.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        finish()
+        startActivity(intent)
+    }
+
     override fun onDestroy() {
         // dismiss() does not fire the cancel listener, so a configuration change only
         // re-shows the dialog from the recreated activity's onCreate.

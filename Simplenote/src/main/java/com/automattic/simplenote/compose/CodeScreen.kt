@@ -8,7 +8,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -25,13 +24,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.maxTextLength
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -129,19 +125,8 @@ private fun CodeField(code: TextFieldState, error: String?) {
                     },
                 label = { Text(stringResource(R.string.magic_link_code_hint)) },
                 isError = error != null,
-                trailingIcon = error?.let {
-                    { Icon(painterResource(R.drawable.ic_warning_24dp), contentDescription = null) }
-                },
-                // The line is there without an error too, so that nothing moves when one shows. It is full width, so
-                // that a screen reader has it then as well and is told when it changes.
-                supportingText = {
-                    Text(
-                        text = error.orEmpty(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                },
+                trailingIcon = error?.let { { FieldErrorIcon() } },
+                supportingText = { FieldError(error) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 inputTransformation = CodeInput,
                 keyboardOptions = KeyboardOptions(

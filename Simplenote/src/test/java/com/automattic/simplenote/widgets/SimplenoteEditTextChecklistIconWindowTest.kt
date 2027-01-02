@@ -235,7 +235,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     }
 
     @Test
-    fun theNoteOpeningAttachesOnlyInitialViewportIconsWithoutRebuildingLayout() {
+    fun theNoteOpeningAttachesOnlyInitialViewportIconsAndRebuildsTheLayoutOnce() {
         val (scroll, editor) = editorInScrollView(CountingEditText(context))
         val text = requireNotNull(editor.text)
         var iconsRemoved = 0
@@ -258,14 +258,14 @@ class SimplenoteEditTextChecklistIconWindowTest {
         idleIconWindow()
 
         assertEquals("Expected zero off-screen icon removals on open", 0, iconsRemoved)
-        assertEquals(0, editor.fixLineSpacingCount)
+        assertEquals(1, editor.fixLineSpacingCount)
         val limit = iconWindowLimit(scroll, editor, text)
         assertEquals(checklistStarts(text).takeWhile { it <= limit }, iconStarts(text).sorted())
         assertTrue("Expected off-screen checklists to stay without icons", iconStarts(text).size < CHECKLIST_COUNT)
     }
 
     @Test
-    fun openingBeforeFirstLayoutDefersIconsUntilLaidOutWithoutStrippingAny() {
+    fun openingBeforeFirstLayoutGivesTheFirstScreenItsIconsAndTrimsThemOnceLaidOut() {
         val scroll = NestedScrollView(context)
         val editor = CountingEditText(context)
         editor.setText(noteContent())
@@ -289,26 +289,32 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
         editor.processChecklistsOutsideUndoHistory()
         idleIconWindow()
-        assertEquals("Expected all CheckableSpans to be created pre-layout", CHECKLIST_COUNT, checklistStarts(text).size)
-        assertEquals("Expected zero icons before layout exists", 0, iconStarts(text).size)
+        assertEquals("Every checklist is converted", CHECKLIST_COUNT, checklistStarts(text).size)
+        val before = iconStarts(text).sorted()
+        val screenLines = context.resources.displayMetrics.heightPixels / editor.lineHeight
+        assertTrue("Expected icons for a whole display of lines, got ${before.size}", before.size > screenLines)
+        assertTrue("Expected no icons far past the display", before.size < CHECKLIST_COUNT)
+        assertEquals(checklistStarts(text).take(before.size), before)
 
         relayout(scroll)
         idleIconWindow()
 
-        assertEquals("Expected zero off-screen icon removals after layout", 0, iconsRemoved)
+        val limit = iconWindowLimit(scroll, editor, text)
+        assertEquals(checklistStarts(text).takeWhile { it <= limit }, iconStarts(text).sorted())
+        assertEquals("Expected only the surplus to be taken away", before.size - iconStarts(text).size, iconsRemoved)
         assertEquals(0, editor.fixLineSpacingCount)
         assertTrue("Expected visible icons after layout", iconStarts(text).isNotEmpty())
         assertTrue("Expected off-screen checklists to stay without icons", iconStarts(text).size < CHECKLIST_COUNT)
     }
 
     @Test
-    fun openingAtASavedPositionDoesNotRebuildLayoutAndAddsNoIconBack() {
-        assertOpeningDoesNotRebuildLayoutAndAddsNoIconBack { editor, scroll -> editor.scrollViewportTo(scroll, 0) }
+    fun openingAtASavedPositionRebuildsTheLayoutOnceAndAddsNoIconBack() {
+        assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack { editor, scroll -> editor.scrollViewportTo(scroll, 0) }
     }
 
     @Test
-    fun openingAtASearchMatchDoesNotRebuildLayoutAndAddsNoIconBack() {
-        assertOpeningDoesNotRebuildLayoutAndAddsNoIconBack { editor, scroll ->
+    fun openingAtASearchMatchRebuildsTheLayoutOnceAndAddsNoIconBack() {
+        assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack { editor, scroll ->
             editor.scrollViewportToOffset(scroll, 0, false)
         }
     }
@@ -414,6 +420,18 @@ class SimplenoteEditTextChecklistIconWindowTest {
         )
         controller.pause().stop().destroy()
         idleIconWindow()
+    }
+
+    @Test
+    fun typingOneChecklistUnderALayoutDoesNotRebuildIt() {
+        val (_, editor) = editorInScrollView(CountingEditText(context), "first\nsecond")
+
+        requireNotNull(editor.text).insert(0, "- [ ] ")
+        editor.processChecklists()
+        idleIconWindow()
+
+        assertEquals(1, iconStarts(requireNotNull(editor.text)).size)
+        assertEquals(0, editor.fixLineSpacingCount)
     }
 
     /** Native graphics, for lines that are lower than an icon. */
@@ -560,13 +578,13 @@ class SimplenoteEditTextChecklistIconWindowTest {
                 "finalIcons=$lastFinalIcons, fixLineSpacing=$lastFixLineSpacing"
         )
         assertEquals("Expected zero off-screen icon removals on open", 0, lastRemoved)
-        assertEquals("Expected zero fixLineSpacing rebuilds on open", 0, lastFixLineSpacing)
+        assertEquals("Expected one fixLineSpacing rebuild on open", 1, lastFixLineSpacing)
         assertEquals("Expected created icons to equal final visible icons", lastFinalIcons, lastCreated)
-        assertTrue("Expected visible icons to be far fewer than total checklists", lastFinalIcons < BENCHMARK_CHECKLIST_COUNT)
+        assertTrue("Expected far fewer icons than checklists", lastFinalIcons < BENCHMARK_CHECKLIST_COUNT)
     }
 
     /** The note editor posts its scroll before it converts the checklists, so the scroll runs ahead of the update. */
-    private fun assertOpeningDoesNotRebuildLayoutAndAddsNoIconBack(
+    private fun assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack(
         scrollOnOpen: (SimplenoteEditText, NestedScrollView) -> Unit
     ) {
         val (scroll, editor) = editorInScrollView(CountingEditText(context))
@@ -604,7 +622,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
         assertEquals("Icons added back after the scroll took them away", 0, iconsAdded)
         assertEquals("Icons removed after initial viewport attachment", 0, iconsRemoved)
-        assertEquals(0, editor.fixLineSpacingCount)
+        assertEquals(1, editor.fixLineSpacingCount)
         assertTrue("Expected the note to be cut short of its end", iconStarts(text).size < CHECKLIST_COUNT)
     }
 

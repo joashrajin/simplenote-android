@@ -303,7 +303,7 @@ class ChecklistUtilsTest {
         val rangeStart = content.indexOf("- [x] first")
         val rangeEnd = content.indexOf("- [ ] second") + "- [ ] second".length
 
-        // In the range, "- [x] first" becomes "\u00a0 first" at offset 13, and "- [ ] second" becomes "\u00a0 second" at 21.
+        // In the range, "- [x] first" becomes a box at offset 13, and "- [ ] second" a box at offset 21.
         val count = ChecklistUtils.addEditorChecklistSpans(
             context = context,
             editable = editable,

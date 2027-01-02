@@ -39,7 +39,6 @@ Language: ar
     <string name="invalid_collaborator">الرجاء إدخال عنوان بريد إلكتروني صحيح</string>
     <string name="accept">موافقة</string>
     <string name="email_address">البريد الإلكتروني</string>
-    <string name="remove_collaborator_message">هل تريد بالتأكيد إزالة هذا المتعاون؟</string>
     <string name="remove">إزالة</string>
     <string name="collaborators">المتعاونون</string>
     <string name="remove_collaborator">إزالة المتعاون</string>
@@ -54,7 +53,6 @@ Language: ar
     <string name="simperium_account_verification">يلزم التحقُّق من الحساب</string>
     <string name="import_setting">استيراد البيانات</string>
     <string name="import_unknown">تنسيق غير معروف</string>
-    <string name="import_message_success">تم تحميل البيانات</string>
     <string name="import_error_parse">يتعذر تحليل الملف</string>
     <string name="import_error_file">تتعذر قراءة الملف</string>
     <string name="requesting_message">جارٍ الطلب…</string>
@@ -195,13 +193,11 @@ Language: ar
     <string name="note_list_widget_dark">قائمة الملحوظات (غامق)</string>
     <string name="retry">إعادة المحاولة</string>
     <string name="link_copied">تم نسخ الرابط!</string>
-    <string name="of">من</string>
     <string name="next">التالي</string>
     <string name="previous">السابق</string>
     <string name="more_options">مزيد من الخيارات</string>
     <string name="list_show">عرض القائمة</string>
     <string name="list_hide">إخفاء القائمة</string>
-    <string name="toggle_pin">تبديل التثبيت في الأعلى</string>
     <string name="search_tags_hint">البحث عن الوسوم</string>
     <string name="search_tags">البحث عن الوسوم</string>
     <string name="copy_link">نسخ الرابط</string>

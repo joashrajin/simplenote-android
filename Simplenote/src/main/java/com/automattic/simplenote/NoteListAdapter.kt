@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.style.AbsoluteSizeSpan
@@ -11,6 +12,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -100,6 +103,7 @@ class NoteListAdapter @JvmOverloads constructor(
         private var isInMultiSelectMode: Boolean = false
         private var isMultiSelected: Boolean = false
         private var isTwoPaneActive: Boolean = false
+        private var boundKey: String? = null
 
         init {
             ViewCompat.setAccessibilityDelegate(
@@ -156,6 +160,10 @@ class NoteListAdapter @JvmOverloads constructor(
         }
 
         fun bindActivated(row: NoteListRow) {
+            // A holder taken over by another note has no earlier state to report a change from.
+            val selectionChanged = boundKey == row.item.simperiumKey &&
+                (isInMultiSelectMode != row.isInMultiSelectMode || isMultiSelected != row.isSelected)
+            boundKey = row.item.simperiumKey
             isInMultiSelectMode = row.isInMultiSelectMode
             isMultiSelected = row.isSelected
             isTwoPaneActive = row.isTwoPaneActive
@@ -172,6 +180,26 @@ class NoteListAdapter @JvmOverloads constructor(
                     null
                 },
             )
+            if (selectionChanged) {
+                sendSelectionStateChanged()
+            }
+        }
+
+        // The checked state is only in the node info, so no framework setter reports a change of it. The rows are
+        // compared in the background, so this can also come after the event for the tap.
+        private fun sendSelectionStateChanged() {
+            val manager = itemView.context.getSystemService(AccessibilityManager::class.java)
+            if (!manager.isEnabled) {
+                return
+            }
+            @Suppress("DEPRECATION")
+            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            var changeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                changeTypes = changeTypes or AccessibilityEvent.CONTENT_CHANGE_TYPE_CHECKED
+            }
+            event.contentChangeTypes = changeTypes
+            itemView.sendAccessibilityEventUnchecked(event)
         }
 
         fun bind(row: NoteListRow) {

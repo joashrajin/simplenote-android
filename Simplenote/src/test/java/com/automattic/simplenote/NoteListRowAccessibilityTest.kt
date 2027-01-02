@@ -1,10 +1,13 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.app.Application
 import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.view.LayoutInflater
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.appcompat.view.ContextThemeWrapper
@@ -23,10 +26,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.Executor
 
@@ -233,6 +238,49 @@ class NoteListRowAccessibilityTest {
             R.color.text_title_disabled,
         )
         assertEquals("Checked Alpha Unchecked Beta", ChecklistUtils.toSpokenText(context, snippet))
+    }
+
+    @Test
+    fun selectionChangesOnABoundRowSendAStateChangeEvent() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+        val changeTypes = mutableListOf<Int>()
+        parent = object : FrameLayout(context) {
+            override fun requestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                    changeTypes.add(event.contentChangeTypes)
+                }
+                return false
+            }
+        }
+        activity.setContentView(parent)
+        val unselected = NoteListRow(
+            item = NoteListItem(simperiumKey = "n1", title = "Groceries", contentPreview = "Milk"),
+            displayConfig = defaultConfig(),
+            isActivated = false,
+            isInMultiSelectMode = true,
+        )
+        val selected = unselected.copy(isActivated = true, isSelected = true)
+        val holder = bindSingleRow(unselected)
+        parent.addView(holder.itemView)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        fun rebind(row: NoteListRow): List<Int> {
+            adapter.submitList(listOf(row))
+            shadowOf(Looper.getMainLooper()).idle()
+            changeTypes.clear()
+            adapter.onBindViewHolder(holder, 0, mutableListOf(NoteListAdapter.PAYLOAD_ACTIVATED))
+            // Content change events are held back and sent together.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            return changeTypes.toList()
+        }
+
+        val stateChange = listOf(AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION)
+        assertEquals(stateChange, rebind(selected))
+        assertEquals(emptyList<Int>(), rebind(selected.copy()))
+        assertEquals(stateChange, rebind(unselected))
+        val otherNote = selected.copy(item = selected.item.copy(simperiumKey = "n2"))
+        assertEquals(emptyList<Int>(), rebind(otherNote))
     }
 
     private fun bindSingleRow(row: NoteListRow): NoteListAdapter.NoteViewHolder {

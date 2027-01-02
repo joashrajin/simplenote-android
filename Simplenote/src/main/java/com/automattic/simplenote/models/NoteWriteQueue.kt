@@ -683,7 +683,8 @@ class NoteWriteQueue private constructor(
     private fun isTurnedDown(failed: Note): Boolean {
         val arrived = arriving.get()?.takeIf { it.note.simperiumKey == failed.simperiumKey } ?: return false
         val before = arrived.before ?: return false
-        return !failed.isOlderThan(before) && isSyncedCopy(failed.simperiumKey, before)
+        // A copy too long to read counts as stored, so that the text is kept apart.
+        return !failed.isOlderThan(before) && nullIfTooLong { isSyncedCopy(failed.simperiumKey, before) } == true
     }
 
     /**

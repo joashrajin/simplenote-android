@@ -148,10 +148,24 @@ class NoteWriteQueueCarryTest {
         assertEquals("notes", 2, fixture.store.rows.size)
     }
 
+    @Test
+    fun aFailedSaveStaysApartWhenTheSyncedCopyIsTooLongToRead() {
+        addNote("one")
+        edit { content = "one\ntwo" }
+        failTheNextSave()
+
+        turnDownAChange { fixture.ghosts.tooLong = KEY }
+        makeRoomAndRetry()
+
+        assertEquals("one", fixture.storedContent(KEY))
+        assertEquals("notes", 2, fixture.store.rows.size)
+    }
+
     /** What the queue hears of a change that found no room: the row and the synced copy are as they were. */
-    private fun turnDownAChange() {
+    private fun turnDownAChange(beforeItIsReported: () -> Unit = {}) {
         val note = stored()
         queue.onBeforeUpdateObject(bucket, note)
+        beforeItIsReported()
         note.mergeBase = null
         queue.onNetworkChange(bucket, Bucket.ChangeType.MODIFY, KEY)
     }
